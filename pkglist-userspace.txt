@@ -289,6 +289,10 @@ vhs                   # not: media-center
 isd
 lnav
 pueue
+# ast-grep: code search and rewrite by syntax tree, for agents' refactors (only `ast-grep`: Arch drops the `sg` alias, which
+# is shadow's). watchexec: rerun a command when files change. (Ben 2026-11-29, station-maintenance fleet 59.)
+ast-grep
+watchexec
 # The showcase's fetch rotation (Ben 2026-11-12); fastfetch is listed above. python-pyte measures what each one draws.
 hyfetch
 screenfetch
