@@ -64,6 +64,7 @@ stop() { # the guest's shutdown over ssh (90 s), then the ACPI power button, the
 
 case $cmd in
   up)    v=${one:-win11}; check "$v"
+         touch "$root/$v/lease"   # before run.sh: testvm-idle saw a booting VM with no lease and stopped it (2026-11-29)
          if ! pid "$v" >/dev/null; then touch "$root/$v/used"; (cd "$root/$v" && ./run.sh >/dev/null) || { echo "$v: run.sh failed" >&2; exit 1; }; echo "$v: starting"; fi
          touch "$root/$v/lease"
          for i in $(seq 120); do sshd "$v" && break; sleep 5; done
