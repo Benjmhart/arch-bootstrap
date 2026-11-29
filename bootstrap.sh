@@ -2218,24 +2218,39 @@ install_keybind_find() {
   fi
 }
 
-# terminactory (`tfac`; gitlab.com/snipedbywifi/terminactory, Ben 2026-11-15): an idle factory game for the terminal, played
-# beside the agents. A stranger's repo with no tags, so it is PINNED to a commit read before it went in (2026-11-15:
-# build.rs only embeds the game's .md pages; no network; it runs pbcopy/wl-copy/xclip for its Copy button and nothing
-# else; deps ratatui, serde, signal-hook, libc). A bump is a commit here, so fpush shows it. Hosts with a window manager,
-# like keybind-find. Not wired to Claude's Stop hook (`tfac hook`).
-TERMINACTORY_URL=https://gitlab.com/snipedbywifi/terminactory.git
-TERMINACTORY_REV=6d76220bddef2ab8d8885a5df85dfe47235f7bb6
-install_terminactory() {
-  have Xorg || have sway || { info "terminactory: no window manager here, skipped"; return 0; }
-  have cargo || { warn "terminactory: no cargo -- not installed"; return 0; }
-  local have_t; have_t=$(cargo install --list 2>/dev/null | grep '^terminactory ' || true)
-  if [[ $have_t == *"?rev=$TERMINACTORY_REV#"* ]]; then
-    ok "terminactory at ${TERMINACTORY_REV:0:7}"
-  else
-    run cargo install --locked --force --git "$TERMINACTORY_URL" --rev "$TERMINACTORY_REV" terminactory \
-      && did "terminactory at ${TERMINACTORY_REV:0:7}" \
-      || warn "terminactory: build failed -- next run"
-  fi
+# Idle terminal games (Ben 2026-11-29: "idle terminal games are my priority"), played beside the agents. Strangers'
+# repos, so each is PINNED to a commit read before it went in; a bump is a commit here, so fpush shows it. Hosts with
+# a window manager, like keybind-find. Each built with cargo --locked; at idle priority so nobody at the desk feels it.
+#  - terminactory (`tfac`, gitlab.com/snipedbywifi/terminactory, 2026-11-15): idle factory. build.rs only embeds the
+#    game's .md pages; no network; runs pbcopy/wl-copy/xclip for its Copy button; ratatui, serde, signal-hook, libc.
+#    Not wired to Claude's Stop hook (`tfac hook`).
+#  - termfarm (github indium114, 2026-11-29, v2.2.1): idle farming. No build.rs, no network, runs nothing; ratatui,
+#    clap, serde, rand; the save is in the home folder.
+#  - incrust (github Antiz96, an Arch package maintainer; 2026-11-29, v1.1.2): idle game about compiling. No build.rs,
+#    no network; runs `genact` (pkglist-userspace) for its compile animation, if installed; state in XDG state/runtime.
+#  - skylode (github Enoal-Fauchille-Bolle, 2026-11-29, v0.2.0): idle mining, three worlds, prestige. Workspace; the
+#    binary is the skylode-tui crate. No build.rs, no network, runs nothing; saves in XDG data. Needs Rust 1.88.
+#  name crate url rev
+IDLE_GAMES=(
+  "terminactory terminactory https://gitlab.com/snipedbywifi/terminactory.git 6d76220bddef2ab8d8885a5df85dfe47235f7bb6"
+  "termfarm termfarm https://github.com/indium114/termfarm.git ac63b3b78256af2309b30739e3e5a709a0f6c86e"
+  "incrust incrust https://github.com/Antiz96/incrust.git 7d8f0f3f43e37df49e78821b220a278c8d8db4eb"
+  "skylode skylode-tui https://github.com/Enoal-Fauchille-Bolle/Skylode.git fd94a01d254f7f54df4609f3fda02b2a3d2a6fe3"
+)
+install_idle_games() {
+  have Xorg || have sway || { info "idle games: no window manager here, skipped"; return 0; }
+  have cargo || { warn "idle games: no cargo -- not installed"; return 0; }
+  local g name crate url rev list; list=$(cargo install --list 2>/dev/null || true)
+  for g in "${IDLE_GAMES[@]}"; do
+    read -r name crate url rev <<< "$g"
+    if grep -q "^$crate .*?rev=$rev#" <<< "$list"; then
+      ok "$name at ${rev:0:7}"
+    else
+      run nice -n 19 ionice -c3 cargo install --locked --force --git "$url" --rev "$rev" "$crate" \
+        && did "$name at ${rev:0:7}" \
+        || warn "$name: build failed -- next run"
+    fi
+  done
 }
 
 # voxl (tembo/voxl, crate voxl-server; station-maintenance fleet 60, Ben 2026-11-28): this machine's screen in a browser
@@ -6660,7 +6675,7 @@ stage_services() {
   install_tui_plugins
   install_agent_upgrade
   install_keybind_find
-  install_terminactory
+  install_idle_games
   install_voxl
   set_default_pdf_viewer
   set_default_browser_lean
