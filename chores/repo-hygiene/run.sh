@@ -93,13 +93,18 @@ if "${dot[@]}" rev-parse -q --git-dir >/dev/null 2>&1; then
   # (editor state), herdr-auto-title (runtime state), .keymapp (Keymapp's sqlite), streamdeck-ui (window geometry),
   # tailscale (its own known_hosts); pi and youtube-sync (links into an install / a repo). mlabs holds credentials:
   # the work repos' business, never dotfiles.
+  # Also not (2026-11-29, beast-arch 134): voxl (this machine's own password, made at first start), antigravity (agy's
+  # sign-in), zoom* (Zoom's own state), io.datasette.llm (llm's plugin state), agent-upgrade (its setup writes env with
+  # this machine's herdr socket), parsedmarc (a uv tool link), __pycache__ (Python's bytecode cache).
   done < <(find "$HOME/.config" "$HOME/bin" "$HOME/.local/bin" -mindepth 1 -maxdepth 1 -mtime -14 \
              -not -name '*.lock' -not -name '*.log' -not -name '*.sock' \
              -not -name dconf -not -name QtProject.conf -not -name procps \
              -not -name mimeapps.list -not -name BraveSoftware -not -name microsoft-edge -not -name opera \
              -not -name autostart -not -name godot -not -name herdr-auto-title -not -name .keymapp \
              -not -name streamdeck-ui -not -name tailscale -not -name pi -not -name youtube-sync \
-             -not -name mlabs 2>/dev/null | sort)
+             -not -name mlabs -not -name voxl -not -name antigravity -not -name 'zoom*' \
+             -not -name io.datasette.llm -not -name agent-upgrade -not -name parsedmarc \
+             -not -name __pycache__ 2>/dev/null | sort)
 fi
 
 # 4. Loose files in ~ (scratch belongs in $OPS, work in a repo).
