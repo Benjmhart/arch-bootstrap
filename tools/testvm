@@ -6,10 +6,11 @@
 # The protocol, for every agent that uses a test VM (from beast-arch or anywhere: ssh surfboard first):
 #   ~/projects/arch-bootstrap/tools/testvm up win11      start it if needed, wait for its sshd, take a 10-min lease
 #   ~/projects/arch-bootstrap/tools/testvm touch win11   renew the lease (work with no open ssh/VNC for >10 min)
+#     (a run over 2 h: touch every few min too; an ssh connection older than 2 h counts only while the lease is fresh)
 #   ~/projects/arch-bootstrap/tools/testvm down win11    when you are done (guest shutdown over ssh, then ACPI)
 #   ~/projects/arch-bootstrap/tools/testvm status        every VM: running, lease age, live connections
 # Never start one with its run.sh directly, and never leave an ssh session hanging into it: an open connection from a
-# client younger than 2 h counts as use; older ones are ignored (a hung session kept this VM up for 23 h).
+# client younger than 2 h counts as use; older ones only while the lease is fresh (a hung session kept this VM up 23 h).
 # The chore testvm-idle (every 2 min, surfboard) runs `testvm idle`: a running VM with no lease touched in
 # TESTVM_IDLE_MIN (10) minutes and no live connection is shut down; so is one whose lease is kept fresh with no live
 # connection for TESTVM_HELD_MIN (30) minutes (a lease touched in a loop is not use), and the next `testvm` command
@@ -26,10 +27,11 @@ vncp()  { local n; n=$(grep -oP -- '-vnc 127\.0\.0\.1:\K[0-9]+' "$root/$1/run.sh
 sshd()  { timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/$(port "$1") && head -c4 <&3" 2>/dev/null | grep -q '^SSH-'; }
 age()   { local m; m=$(stat -c %Y "$1" 2>/dev/null) || { echo 99999; return; }; echo $(( ($(date +%s) - m) / 60 )); }
 lease() { age "$root/$1/lease"; }
-# live connections: clients of the VM's ssh/VNC port whose process started within the last 2 h
-live()  { local p c n=0 e; for p in $(port "$1") $(vncp "$1"); do
+# live connections: clients of the VM's ssh/VNC port whose process started within the last 2 h, or earlier while the
+# lease is fresh: a run over 2 h renews it (testvm touch, every few min); a forgotten hung ssh does not (castiron 0.15)
+live()  { local p c n=0 e f=0; (( $(lease "$1") < idle )) && f=1; for p in $(port "$1") $(vncp "$1"); do
             for c in $(ss -tnpH state established "( dport = :$p )" | grep -oP 'pid=\K[0-9]+' | sort -u); do
-              e=$(ps -o etimes= -p "$c" 2>/dev/null) && (( e < 7200 )) && n=$((n + 1))
+              e=$(ps -o etimes= -p "$c" 2>/dev/null) && (( e < 7200 || f )) && n=$((n + 1))
             done; done; echo "$n"; }
 mon()   { python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); time.sleep(.3); s.recv(4096)
 s.sendall(sys.argv[2].encode()+b"\n"); time.sleep(1); s.close()' "$root/$1/mon.sock" "$2" 2>/dev/null; }   # no socat on surfboard
