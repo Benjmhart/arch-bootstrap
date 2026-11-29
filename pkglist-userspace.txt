@@ -278,6 +278,10 @@ asciiquarium
 nyancat
 cmatrix
 astroterm             # the starfield toy (Ben 2026-11-12)
+# Cataclysm: Dark Days Ahead (Ben 2026-11-29, after Brogue and ToME): `cataclysm` in a terminal, `cataclysm-tiles` with
+# graphics. ~400 MB with the tiles. Not on media-center, like the other roguelikes.
+cataclysm-dda         # not: media-center
+cataclysm-dda-tiles   # not: media-center
 # The showcase's fetch rotation (Ben 2026-11-12); fastfetch is listed above. python-pyte measures what each one draws.
 hyfetch
 screenfetch
