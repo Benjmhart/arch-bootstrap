@@ -299,6 +299,9 @@ if [[ -d $DOTDIR ]]; then
   # wallpaper-rotate is the old script until restarted.
   # systemd keeps the old user units (and drop-ins: dunst's display check, fleet 18) until told.
   reload user-units   '' .config/systemd/user 'systemctl --user daemon-reload' 'user units changed: systemd reloaded'
+  # pueued (fleet 59): wanted in the dotfiles, so it starts at login; started here once pueue is installed (the first
+  # fpush installs it after this runs, so the next one or a login starts it).
+  reload pueued       'command -v pueued && ! systemctl --user -q is-active pueued.service' '' 'systemctl --user start pueued.service' 'pueued started (pueue: a queue for long commands)'
   reload herdr        '[[ -n $herdr ]] && pgrep -x herdr' .config/herdr '"$herdr" server reload-config >/dev/null' 'herdr config reloaded'
   reload theme-gsettings '[[ -x ~/bin/theme-gsettings ]]' '' '~/bin/theme-gsettings >/dev/null' 'theme gsettings applied'
   reload handy-settings '[[ -x ~/.local/bin/handy-settings ]]' '' '~/.local/bin/handy-settings' 'handy'

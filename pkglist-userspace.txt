@@ -282,6 +282,13 @@ astroterm             # the starfield toy (Ben 2026-11-12)
 # graphics. ~400 MB with the tiles. Not on media-center, like the other roguelikes.
 cataclysm-dda         # not: media-center
 cataclysm-dda-tiles   # not: media-center
+# Terminal tools (Ben 2026-11-29, station-maintenance fleet 59): vhs records a scripted terminal session as a GIF (for
+# the public repos' READMEs; ffmpeg + ttyd), isd a TUI for systemd units, lnav one timeline over the journal and $OPS
+# logs, pueue a queue for long commands that outlives the shell (pueued: a user unit, wanted in the dotfiles).
+vhs                   # not: media-center
+isd
+lnav
+pueue
 # The showcase's fetch rotation (Ben 2026-11-12); fastfetch is listed above. python-pyte measures what each one draws.
 hyfetch
 screenfetch
