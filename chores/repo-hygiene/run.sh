@@ -3,7 +3,7 @@
 # (station-maintenance beast-arch 134; Ben 2026-11-01: push to GitHub, fpush and pulls bring the machines up to
 # date; a report in $OPS that maintenance agents act on). Daily on every machine.
 #
-# Pushes: every branch with an upstream that is ahead and not behind (after a fetch), never forced, and only when
+# Pushes: every branch with a same-named upstream that is ahead and not behind (after a fetch), never forced, and only when
 # tools/secret-scan finds nothing in the outgoing commits. ~/.dot and ~/secrets are reported, never pushed: they
 # move through fpush. Writes $OPS/<host>-repo-hygiene-<date>.log. Exit 75 (notify) when something needs a person:
 # a push held by the secret scan, a diverged or failed push. REPO_HYGIENE_DRY=1: fetch and report, push nothing.
@@ -12,7 +12,7 @@ here=$(dirname "$(readlink -f "$0")")
 scan=$here/../../tools/secret-scan
 host=$(uname -n)
 ops=${OPS:-$HOME/.local/state/ops}; mkdir -p "$ops"
-log=$ops/$host-repo-hygiene-$(date +%Y%m%d).log
+log=$ops/$host-repo-hygiene-$(date +%Y%m%d)${REPO_HYGIENE_DRY:+-dry}.log   # a dry run never overwrites the real one
 export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=20" GIT_TERMINAL_PROMPT=0
 pushed=0 attention=0 suggest=0
 declare -A need=()   # project repo dir -> why, for section 5
@@ -48,6 +48,8 @@ for d in "$HOME"/projects/*/; do
     hits=$("${g[@]}" log -p --no-renames --format= "$u..$b" | python3 "$scan")
     if [[ -n $hits ]]; then out "HELD $p: $b not pushed, the secret scan flagged: ${hits//$'\n'/; }"; (( attention++ )); continue; fi
     remote=${u%%/*}
+    # only a branch into its own name: story/6.27 tracking origin/staging pushed unreviewed work into staging (2026-11-30)
+    if [[ ${u#*/} != "$b" ]]; then out "SUGGEST $p: $b ($ahead commit(s)) tracks $u, a different branch -- not pushed; its agent pushes it to origin/$b or merges by the repo's convention"; (( suggest++ )); continue; fi
     if [[ -n ${REPO_HYGIENE_DRY:-} ]]; then out "WOULD-PUSH $p: $b ($ahead commit(s)) -> $u"; continue; fi
     if err=$(timeout 120 "${g[@]}" push -q "$remote" "refs/heads/$b:refs/heads/${u#*/}" 2>&1); then
       out "PUSHED $p: $b ($ahead commit(s)) -> $u, now $("${g[@]}" rev-parse --short "$b")"; (( pushed++ ))
