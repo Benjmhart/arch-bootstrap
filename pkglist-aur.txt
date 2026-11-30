@@ -29,7 +29,7 @@ sunshine                             28deb52da8498102b32a46e792676b27c73a1c01   
 # catt for CastIron's Chromecast backend (station-maintenance media-center 7): /usr/bin/catt, readable by its service user
 # (media-system's catt is in a venv under ~ben, mode 700). Its dependencies are all in the repos.
 catt                                 832f34616aba26531d35938d182e7c02f9654f68   # only: media-center
-localsend-bin                        e615f0a72110cb68a3ca753678f5f251557944c3
+localsend-bin                        c5a8b546e3325afdec83f9ec7f16765112d2842f
 otf-hasklig                          4284295c6f73dcf3ffd60e00662159eb9a1f0a11
 pacmixer                             138b40fef079b75acc8a812811e2a7fde99cab3b
 pam_rssh                             88dedd0b7b7f1ff2e3f69d357efff676826c4769
