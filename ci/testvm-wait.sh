@@ -12,6 +12,21 @@ busy() {
   pgrep -x qemu-system-x86 >/dev/null && { why="a test VM is running"; return 0; }
   pgrep -f '[S]teamLaunch AppId=' >/dev/null && { why="a game is being played"; return 0; }
   [ -s "${CI_HOLD:-/run/ci-hold}" ] && { why=$(cat "${CI_HOLD:-/run/ci-hold}"); return 0; }   # game-priority.sh: the desk or a shell
+  older_job && { why="another Actions job is running (one at a time)"; return 0; }
+  return 1
+}
+# One Actions job at a time (Ben 2026-11-30): parallel jobs from several runners kept the SSD 100% busy and a runner
+# lost contact with GitHub (nihongo-smash PR #167). Each job waits for every Runner.Worker older than its own, so the
+# oldest runs and none deadlock. ponytail: GitLab jobs (gitlab-runner) are not counted.
+me=$$; while [ "$me" -gt 1 ] && [ "$(ps -o comm= -p "$me")" != Runner.Worker ]; do me=$(ps -o ppid= -p "$me" | tr -d ' '); done
+older_job() {
+  [ "$me" -gt 1 ] || return 1
+  mine=$(ps -o etimes= -p "$me" | tr -d ' ')
+  for w in $(pgrep -x Runner.Worker); do
+    [ "$w" = "$me" ] && continue
+    e=$(ps -o etimes= -p "$w" | tr -d ' ') || continue
+    { [ "$e" -gt "$mine" ] || { [ "$e" -eq "$mine" ] && [ "$w" -lt "$me" ]; }; } && return 0
+  done
   return 1
 }
 end=$(( $(date +%s) + 7200 ))
