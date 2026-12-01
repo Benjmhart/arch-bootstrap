@@ -196,7 +196,8 @@ draw() {  # the review screen, fitted to the terminal
 review_all() {  # review_all <base-ab> <base-dot> <base-sec>: one screen, one prompt; sets ab dot sec
   local ans tok r k; local -A ex=()
   { list_repo ab "$1"; list_repo dot "$2"; list_repo sec "$3"
-    [[ -s ${PKGDIR:-}/holds.txt ]] && cat "$PKGDIR/holds.txt"; } > "$REV"
+    [[ -s ${PKGDIR:-}/holds.txt ]] && cat "$PKGDIR/holds.txt"
+    [[ -s ${PKGDIR:-}/advisories.txt ]] && cat "$PKGDIR/advisories.txt"; } > "$REV"
   for r in ab dot sec; do [[ -n ${HEADS[$r]:-} ]] || die "$(title "$r"): review failed (see above)"; done
   while :; do
     draw
@@ -238,6 +239,47 @@ pkgvers() {  # pkgvers <date> <dir>: "name version" for every package in that da
   done | awk '{ n = split($0, a, "-"); v = a[n-1] "-" a[n]; print substr($0, 1, length($0) - length(v) - 1), v }' | sort -u
 }
 
+pkg_names() { grep -vE '^[[:space:]]*(#|$)' | awk '{print $1}'; }
+fleet_pkgs() {  # this machine's packages and every pkglist's, one name a line
+  { pacman -Qq; for f in $(gitr ab ls-tree --name-only origin/main | grep '^pkglist'); do
+      gitr ab show "origin/main:$f" | pkg_names; done; } | sort -u
+}
+
+# Packages open to a known security issue, checked BEFORE they are installed (station-maintenance fleet 59; Ben
+# 2026-11-30: "can we audit packages before we install them?"): the fleet's packages at the archive date about to be
+# applied, against the Arch security tracker (tools/pkg-advisories, arch-audit's rule). Two kinds matter here: a fix
+# exists in a newer version than the pinned date has (move the date), and a package newly added to a pkglist since
+# the last approved snapshot that has any open issue (decide before it lands). Old issues with no fix anywhere are
+# counted, not listed: the tracker holds years-old ones (perl, linux, wget) that no date can fix. AUR packages are
+# not in the tracker; they get aur-pin's cooldown and red flags instead.
+show_advisories() {
+  local date base f nfix nnew nold
+  date=$(gitr ab show origin/main:repo-date 2>/dev/null) || return 0
+  PKGDIR=${PKGDIR:-$(mktemp -d)}
+  [[ -s $PKGDIR/date ]] || pkgvers "$date" "$PKGDIR" > "$PKGDIR/date"
+  [[ -s $PKGDIR/date ]] || { SUMMARY+=("security  the archive's package list did not answer: not checked"); return 0; }
+  if [[ -s $SNAPS ]]; then base=$(awk 'END { print $2 }' "$SNAPS"); else base=$(gitr ab rev-parse HEAD); fi
+  for f in $(gitr ab ls-tree --name-only origin/main | grep '^pkglist'); do
+    comm -13 <(gitr ab show "$base:$f" 2>/dev/null | pkg_names | sort -u) <(gitr ab show "origin/main:$f" | pkg_names | sort -u)
+  done | sort -u > "$PKGDIR/added"
+  awk 'NR == FNR { o[$1]; next } $1 in o' <(fleet_pkgs) "$PKGDIR/date" \
+    | "$here/pkg-advisories" > "$PKGDIR/adv" 2>/dev/null \
+    || { SUMMARY+=("security  the Arch security tracker did not answer: not checked"); return 0; }
+  awk 'NR == FNR { a[$1]; next } ($1 in a)' "$PKGDIR/added" "$PKGDIR/adv" > "$PKGDIR/adv-new"
+  grep 'fixed in' "$PKGDIR/adv" | grep -vxFf "$PKGDIR/adv-new" > "$PKGDIR/adv-fix" || true
+  nnew=$(wc -l < "$PKGDIR/adv-new"); nfix=$(wc -l < "$PKGDIR/adv-fix")
+  nold=$(( $(wc -l < "$PKGDIR/adv") - nnew - nfix ))
+  { echo; echo "=== security: the fleet's packages at the archive of $date (security.archlinux.org)"
+    (( nnew )) && { echo "  NEW to a pkglist, with an open issue (decide before it lands):"; sed 's/^/    /' "$PKGDIR/adv-new"; }
+    (( nfix )) && { echo "  fixed in a newer version than $date has (a newer date fixes them):"; sed 's/^/    /' "$PKGDIR/adv-fix"; }
+    echo "  $nold older open issue(s) with no fix anywhere yet, not listed (pkg-advisories shows them)"
+  } > "$PKGDIR/advisories.txt"
+  cat "$PKGDIR/advisories.txt"
+  if (( nnew )); then SUMMARY+=("security  NEW package(s) with an open issue: $(awk '{print $1}' "$PKGDIR/adv-new" | sort -u | paste -sd' '); l lists them")
+  elif (( nfix )); then SUMMARY+=("security  $nfix issue(s) fixed after $date: a newer date fixes them; l lists them")
+  else SUMMARY+=("security  nothing new; no fix waiting past $date"); fi
+}
+
 bump_date() {  # offer the newest archive day; a yes commits it to arch-bootstrap and pushes. Sets PKGDIR
   local cur new d tmp ans n
   gitr ab fetch -q origin || die "arch-bootstrap: fetch failed"
@@ -252,8 +294,7 @@ bump_date() {  # offer the newest archive day; a yes commits it to arch-bootstra
   pkgvers "$cur" "$PKGDIR" > "$PKGDIR/old"; pkgvers "$new" "$PKGDIR" > "$PKGDIR/new"
   [[ -s $PKGDIR/old && -s $PKGDIR/new ]] || { echo "note  could not read the archive's package lists: the date stays $cur"; aur_ready; return 0; }
   # Only what the fleet has: this machine's packages and every pkglist.
-  { pacman -Qq; for f in $(gitr ab ls-tree --name-only origin/main | grep '^pkglist'); do
-      gitr ab show "origin/main:$f" | grep -vE '^[[:space:]]*(#|$)' | awk '{print $1}'; done; } | sort -u > "$PKGDIR/ours"
+  fleet_pkgs > "$PKGDIR/ours"
   awk 'FILENAME == ARGV[1] { o[$1]; next } FILENAME == ARGV[2] { a[$1] = $2; next }
        ($1 in o) && a[$1] != $2 { print $1, ($1 in a ? a[$1] : "(new)"), "->", $2 }' \
     "$PKGDIR/ours" "$PKGDIR/old" "$PKGDIR/new" > "$PKGDIR/changes"
@@ -739,7 +780,7 @@ push)
   else SUMMARY+=("secrets   every machine's own commits are pushed"); fi
 
   # 2. The weekly package date, if it is time (its commit then shows in the review), and every hold.
-  bump_date; show_holds; canary_line
+  bump_date; show_holds; canary_line; show_advisories
 
   # 3. Review against the last approved snapshot (the first time: what micro has checked out).
   if [[ -s $SNAPS ]]; then read -r _ b_ab b_dot b_sec _ < <(tail -1 "$SNAPS")

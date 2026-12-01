@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""pkg-advisories [AVG_JSON]: which packages are open to a known security issue, BEFORE they are installed.
+
+Reads "name version" lines on stdin (tools/fleet feeds the fleet's packages at the archive date about to be applied)
+and the Arch security tracker's advisory groups (https://security.archlinux.org/issues/all.json, or the file given).
+Prints one line per hit: "name version AVG-n severity type; fixed in X" (or "no fix yet"). The same rule as
+arch-audit, which checks what is already installed: a group (not "Not affected") hits a version >= its affected
+version and below its fixed version. Versions are compared by pacman's own vercmp. Exit 0 always; nothing on
+stdout means nothing known. Station-maintenance fleet 59 (Ben 2026-11-30: "can we audit packages before we install
+them?").
+"""
+import json, subprocess, sys, urllib.request
+
+URL = "https://security.archlinux.org/issues/all.json"
+
+
+def vercmp(a, b):
+    return int(subprocess.run(["vercmp", a, b], capture_output=True, text=True, check=True).stdout)
+
+
+def hits(groups, pkgs):
+    for g in groups:
+        if g.get("status") == "Not affected" or not g.get("affected"):
+            continue
+        for name in g.get("packages", []):
+            v = pkgs.get(name)
+            if v is None or vercmp(v, g["affected"]) < 0:
+                continue
+            if g.get("fixed") and vercmp(v, g["fixed"]) >= 0:
+                continue
+            fix = f"fixed in {g['fixed']}" if g.get("fixed") else "no fix yet"
+            yield f"{name} {v} {g['name']} {g.get('severity', '?')} {g.get('type', '?')}; {fix}"
+
+
+def main():
+    src = sys.argv[1] if len(sys.argv) > 1 else URL
+    try:
+        if src.startswith("http"):
+            with urllib.request.urlopen(src, timeout=60) as r:
+                groups = json.load(r)
+        else:
+            groups = json.load(open(src))
+    except Exception as e:
+        print(f"pkg-advisories: could not read {src}: {e}", file=sys.stderr)
+        return 1
+    pkgs = dict(l.split()[:2] for l in sys.stdin if len(l.split()) >= 2)
+    for line in sorted(set(hits(groups, pkgs))):
+        print(line)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

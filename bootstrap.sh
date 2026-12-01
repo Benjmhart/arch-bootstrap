@@ -4739,6 +4739,36 @@ zram_only_swap() {
   ! awk 'NR>1 && $1 !~ /^\/dev\/zram/' /proc/swaps | grep -q .
 }
 
+# Kernel hardening from the 2026-11-30 lynis audit (station-maintenance fleet 59; Ben: "accept your recommendations").
+# Four network protocols nothing here uses, often the home of kernel holes, can't be loaded (install -> /bin/false
+# also stops a socket() autoloading them). Sysctls lynis flagged that cost nothing here: no ICMP redirects (carbon on
+# public wifi), hardened BPF JIT, kernel pointers hidden from non-root, stricter files in shared sticky dirs, no TTY
+# line-discipline autoload. Left alone on purpose: ip_forward and the loose rp_filter (tailscale, docker, the VMs),
+# sysrq (Arch's sync-only 16), modules_disabled. A "-" key is skipped where the kernel lacks it.
+harden_kernel() {
+  put_etc_file /etc/modprobe.d/90-unused-protocols.conf \
+"# Written by arch-bootstrap (station-maintenance fleet 59): protocols nothing on this fleet uses.
+install dccp /bin/false
+install sctp /bin/false
+install rds /bin/false
+install tipc /bin/false" "unused network protocols (dccp sctp rds tipc) blocked" || true
+  if put_etc_file /etc/sysctl.d/90-hardening.conf \
+"# Written by arch-bootstrap (station-maintenance fleet 59, lynis 2026-11-30).
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+-net.core.bpf_jit_harden = 2
+kernel.kptr_restrict = 1
+fs.protected_fifos = 2
+fs.protected_regular = 2
+dev.tty.ldisc_autoload = 0" "kernel hardening sysctls"; then
+    run sudo sysctl -q -p /etc/sysctl.d/90-hardening.conf || warn "sysctl: hardening applies at the next boot"
+  fi
+}
+
 # Disk stalls on a desktop that also builds CI (station-maintenance fleet 39, 2026-11-26; Ben: "yes go ahead with 1 + 2"):
 # CI wrote 113 G to beast-arch's system SSD in 21 h and every fsync/read on the box queued behind it in the drive, where
 # bfq's IOWeight can't reach (herdr and Rambox typing, xmonad workspace switches). Two caps:
@@ -6553,6 +6583,7 @@ stage_services() {
   install_browser_search_policy
   tune_storage_and_swap
   tune_disk_stalls
+  harden_kernel
   setup_ci_desk_yield
   apply_lean_profile
   set_console_font

@@ -10,6 +10,8 @@
 #            tailnet address moves yesterday
 #   PROBLEM  (fleet 17) smartd not running, or it warned in the last day; (fleet 20) a tailnet node key expiring in
 #            30 days or less, read from micro's own `tailscale status`
+#   PROBLEM  (fleet 59) an installed package with a High/Critical security issue already fixed in a newer version
+#            (arch-audit -u); NOTE for the counts and lower severities
 #   NEWS     Arch news newer than the fleet's pinned repo-date: manual interventions are announced there, so read
 #            them before the next fpush moves the date (Ben 2026-11-10: "put it in the fleet health report")
 set -uo pipefail
@@ -43,6 +45,12 @@ if systemctl is-active --quiet smartd 2>/dev/null; then
   w=$(journalctl -u smartd --since -1d -p warning -q --no-pager -o cat 2>/dev/null | sed 's/^Device: //' | sort -u)
   echo "smart $(grep -c . <<<"$w") $(head -4 <<<"$w" | paste -sd ';' | cut -c1-240)"
 else echo "no-smartd"; fi
+# installed packages with a known security issue (arch-audit; fleet 59): how many, and which are already fixed in a
+# newer version (the next archive date brings those), with the worst severity first
+if command -v arch-audit >/dev/null; then
+  a=$(arch-audit -f '%n %s' 2>/dev/null) && echo "vuln-all $(grep -c . <<<"$a")"
+  u=$(arch-audit -u -f '%n %s' 2>/dev/null) && echo "vuln-fixed $(grep -c . <<<"$u") $(sort -k2 <<<"$u" | awk 'NF {print $1 "(" $2 ")"}' | paste -sd' ' | cut -c1-200)"
+fi
 P
 }
 
@@ -67,6 +75,9 @@ for h in $hosts; do
       tailnet)        echo "NOTE    $h: tailnet $v" ;;
       no-smartd)      echo "PROBLEM $h: SMART not watched (smartd not running)" ;;
       smart)          (( ${v%% *} > 0 )) && echo "PROBLEM $h: smartd warnings in the last day: ${v#* }" ;;
+      vuln-all)       echo "NOTE    $h: arch-audit: $v installed package(s) with an open security issue" ;;
+      vuln-fixed)     (( ${v%% *} > 0 )) && { [[ $v == *'(High)'* || $v == *'(Critical)'* ]] && l=PROBLEM || l='NOTE   '
+                        echo "$l $h: arch-audit: fixed in a newer version, the next archive date brings them: ${v#* }"; } ;;
     esac
   done <<<"$r"
 done

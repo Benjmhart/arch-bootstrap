@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# tests/pkg-advisories -- tools/pkg-advisories against a fixed advisory list (no network).
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; echo "$out" | sed 's/^/        /'; fi; }
+cat > "$t/avg.json" <<'J'
+[{"name":"AVG-1","packages":["open"],"status":"Vulnerable","severity":"High","type":"rce","affected":"1.0-1","fixed":null},
+ {"name":"AVG-2","packages":["fixd","other"],"status":"Fixed","severity":"Medium","type":"dos","affected":"2.0-1","fixed":"2.1-1"},
+ {"name":"AVG-3","packages":["nope"],"status":"Not affected","severity":"Low","type":"x","affected":"1-1","fixed":null}]
+J
+out=$(printf 'open 1.2-1\nfixd 2.0-3\nother 2.1-1\nnope 5-1\nold 0.9-1\n' | "$root/tools/pkg-advisories" "$t/avg.json")
+check "open advisory, no fix: listed"          'grep -qx "open 1.2-1 AVG-1 High rce; no fix yet" <<<"$out"'
+check "below the fixed version: listed"         'grep -qx "fixd 2.0-3 AVG-2 Medium dos; fixed in 2.1-1" <<<"$out"'
+check "at the fixed version: not listed"        '! grep -q "^other " <<<"$out"'
+check "Not affected: not listed"                '! grep -q "^nope " <<<"$out"'
+check "exactly two hits"                        '[[ $(wc -l <<<"$out") == 2 ]]'
+out=$(printf 'open 0.9-1\n' | "$root/tools/pkg-advisories" "$t/avg.json")
+check "below the affected version: clean"       '[[ -z $out ]]'
+out=$(printf 'x 1-1\n' | "$root/tools/pkg-advisories" "$t/missing.json" 2>&1); rc=$?
+check "unreadable list: exit 1, says so"        '(( rc == 1 )) && grep -q "could not read" <<<"$out"'
+echo; echo "$pass passed, $fail failed"; (( fail == 0 ))

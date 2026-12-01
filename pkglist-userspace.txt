@@ -300,6 +300,8 @@ watchexec
 # lynis: a read-only security audit (Ben 2026-11-29, station-maintenance fleet 59); run as root by a $OPS script, a
 # report per host. Installs nothing else, changes nothing.
 lynis
+# arch-audit: installed packages with a known security issue, for fleet-health (Ben 2026-11-30, fleet 59).
+arch-audit
 # The showcase's fetch rotation (Ben 2026-11-12); fastfetch is listed above. python-pyte measures what each one draws.
 hyfetch
 screenfetch
