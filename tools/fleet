@@ -411,6 +411,17 @@ apply_one() {
   return "$rc"
 }
 
+# warm_cache <ab> <hosts...>: fetch what those machines will upgrade through media-center's pacoloco, two files at a
+# time, BEFORE they upgrade together. Four machines pulling the same uncached files at once stalled pacoloco's archive
+# fetches past pacman's 10-s timeout: every machine but micro failed (2026-11-28, 11-30, 12-01; fleet 63). Best effort.
+CACHE_URL=${FLEET_CACHE_URL-http://media-center:9129/repo/archive}
+warm_cache() {
+  local ab=$1 h date; shift; [[ -n $CACHE_URL ]] || return 0
+  date=$(gitr ab show "$ab:repo-date" 2>/dev/null) || return 0
+  echo "=== 📦 filling the package cache for $* (archive of $date) ..."
+  { for h in "$@"; do on "$h" pkgs 2>/dev/null; done; } | timeout 1800 "$here/cache-warm" "$CACHE_URL" "$date" || true
+}
+
 # apply_all <ab> <dot> <sec> <hosts...> -- stages in $stages, password in $pw. Fills result[]. micro first and alone
 # (nothing else is tried if it fails); the rest in parallel (Ben 2026-11-04), so the slowest machine sets the time.
 apply_all() {
@@ -427,11 +438,15 @@ apply_all() {
       apply_one "$h" || micro_ok=0
       result[$h]=$(< "$STATE/result-$h")
     else
-      par+=("$h"); rm -f "$STATE/block-$h"
-      { apply_one "$h" > "$STATE/block-$h.part"; mv "$STATE/block-$h.part" "$STATE/block-$h"; } &
+      par+=("$h")
     fi
   done
   (( ${#par[@]} )) || return 0
+  warm_cache "$ab" "${par[@]}"
+  for h in "${par[@]}"; do
+    rm -f "$STATE/block-$h"
+    { apply_one "$h" > "$STATE/block-$h.part"; mv "$STATE/block-$h.part" "$STATE/block-$h"; } &
+  done
   printf '=== 🚀 applying in parallel: %s\n' "${par[*]}"
   # Each machine's block as it finishes, a progress bar between (the blocks go through files: a background job printing
   # straight to the screen would land in the middle of the bar's line).

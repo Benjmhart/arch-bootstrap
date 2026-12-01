@@ -6,6 +6,7 @@
 # accepts "pw-ok" on stdin for -v and then answers -n from a ticket file (sudo's per-pty cache).
 # Never touches the real HOME, real sudo or another machine.
 set -uo pipefail
+export FLEET_CACHE_URL=   # no cache warm-up against the real media-center
 root=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t

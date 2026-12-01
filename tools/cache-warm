@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""cache-warm CACHE_URL DATE: fill the LAN package cache before the machines upgrade in parallel.
+
+stdin: "name version" lines, one per package a machine has or should have (fleet push sends every machine's
+`pacman -Q` and every pkglist name, version "-"). For each one whose version at DATE differs, its package file and
+.sig are fetched through CACHE_URL (the pacoloco on media-center), two at a time, and thrown away: what matters is
+that pacoloco now holds them.
+
+Why (station-maintenance fleet 53/63, 2026-12-01): four machines upgrading at once made pacoloco fetch the same
+uncached files from archive.archlinux.org together; those fetches crawled, pacman's 10-s no-progress timeout fired,
+and every machine but micro (which goes first, alone) failed: 2026-11-28, 11-30, 12-01. Warmed one or two at a time
+the same 253 packages took 3 minutes.
+
+Prints one summary line; exit 0 even when some fail (the apply's own retry still runs), 1 if the cache's package
+lists can't be read.
+"""
+import concurrent.futures as cf, io, sys, tarfile, urllib.request
+
+cache, date = sys.argv[1].rstrip("/"), sys.argv[2].replace("-", "/")
+REPOS = ("core", "extra", "multilib")
+
+
+def get(url, timeout=600):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        while r.read(1 << 20):
+            pass
+
+
+def db(repo):
+    """name -> (version, filename) from the repo's .db at DATE."""
+    with urllib.request.urlopen(f"{cache}/{date}/{repo}/os/x86_64/{repo}.db", timeout=300) as r:
+        data = r.read()
+    out = {}
+    with tarfile.open(fileobj=io.BytesIO(data)) as t:
+        for m in t:
+            if not m.name.endswith("/desc"):
+                continue
+            f, key = {}, None
+            for line in t.extractfile(m).read().decode(errors="replace").splitlines():
+                if line.startswith("%") and line.endswith("%"):
+                    key = line.strip("%")
+                elif line and key:
+                    f.setdefault(key, line)
+            if "NAME" in f:
+                out[f["NAME"]] = (f.get("VERSION"), f.get("FILENAME"), repo)
+    return out
+
+
+def main():
+    try:
+        avail = {}
+        for repo in REPOS:
+            avail.update(db(repo))
+    except Exception as e:
+        print(f"cache-warm: could not read the package lists at {cache}/{date}: {e}")
+        return 1
+    want = set()
+    for line in sys.stdin:
+        p = line.split()
+        if len(p) >= 2 and p[0] in avail and avail[p[0]][0] != p[1]:
+            want.add(p[0])
+    urls = [f"{cache}/{date}/{avail[n][2]}/os/x86_64/{avail[n][1]}{s}" for n in sorted(want) for s in ("", ".sig")]
+    bad = []
+
+    def one(u):
+        for _ in range(3):
+            try:
+                get(u); return None
+            except Exception:
+                pass
+        return u
+
+    with cf.ThreadPoolExecutor(2) as ex:
+        bad = [u for u in ex.map(one, urls) if u]
+    print(f"cache warmed: {len(want)} package(s) at {sys.argv[2]}" + (f", {len(bad)} file(s) failed: "
+          + " ".join(u.rsplit("/", 1)[1] for u in bad[:5]) if bad else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
