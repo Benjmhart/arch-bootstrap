@@ -2161,7 +2161,7 @@ install_herdr_decide() {
       && did "herdr-decide at $tag" || { warn "herdr-decide: checkout of $tag failed -- next run"; return 0; }
   fi
   if [[ $(readlink "$HOME/.local/bin/decide") == "$d/decide.py" ]]; then ok "decide on PATH"
-  else run mkdir -p "$HOME/.local/bin" && run ln -sfn "$d/decide.py" "$HOME/.local/bin/decide" && did "decide on PATH"; fi
+  else run mkdir -p "$HOME/.local/bin" && run ln -sfn "$d/decide.py" "$HOME/.local/bin/decide" && did "decide on PATH" || warn "decide: link into ~/.local/bin failed -- next run"; fi
 }
 
 # agent-upgrade (Ben's own, Benjmhart/agent-upgrade; station-maintenance fleet 40): restarts Claude Code sessions onto
