@@ -21,3 +21,4 @@ id_ed25519*
 # Machine-specific, like bootstrap.conf -- the authoritative copies live in the
 # private station-maintenance repo.
 pkglist-exclude*.txt
+__pycache__/
