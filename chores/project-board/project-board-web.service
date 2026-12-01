@@ -1,0 +1,14 @@
+# The project board on the tailnet only (Ben 2026-12-01, fleet 39): http://beast-arch:8780 from carbon or micro.
+# Read-only static files, bound to this machine's tailscale address, so nothing on the LAN or the internet reaches it.
+# Not `tailscale serve`: that needs HTTPS turned on for the whole tailnet, and its certificates publish the machine names.
+[Unit]
+Description=project board on the tailnet (port 8780)
+After=network-online.target
+
+[Service]
+ExecStart=/bin/sh -c 'exec python3 -m http.server 8780 --bind "$(tailscale ip -4)" -d "$HOME/.local/share/project-board"'
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target
