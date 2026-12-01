@@ -2143,6 +2143,23 @@ install_tui_plugins() {
   fi
 }
 
+# herdr-decide (Ben's own, Benjmhart/herdr-decide; station-maintenance fleet 62): `decide` shows every agent's pending
+# decision on every machine, one at a time, and answers it. Agents write theirs with `decide ask`; the Claude hooks
+# (dotfiles settings.json) record AskUserQuestion. Release copy at the newest v* tag, as agent-upgrade; on PATH as decide.
+install_herdr_decide() {
+  local d=$HOME/.local/share/herdr-decide url=https://github.com/Benjmhart/herdr-decide tag
+  have python3 || return 0
+  tag=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git ls-remote --tags --refs "$url" 'v*' 2>/dev/null </dev/null | sed 's#.*/##' | sort -V | tail -1)
+  [[ -n $tag ]] || { warn "herdr-decide: no release tag found -- left as is"; return 0; }
+  [[ -d $d/.git ]] || run git clone -q "$url" "$d" || { warn "herdr-decide: clone failed -- next run"; return 0; }
+  if [[ $(git -C "$d" describe --tags --exact-match 2>/dev/null) == "$tag" ]]; then ok "herdr-decide at $tag"
+  else run git -C "$d" fetch -q --tags && run git -C "$d" -c advice.detachedHead=false checkout -q "$tag" \
+      && did "herdr-decide at $tag" || { warn "herdr-decide: checkout of $tag failed -- next run"; return 0; }
+  fi
+  if [[ $(readlink "$HOME/.local/bin/decide") == "$d/decide.py" ]]; then ok "decide on PATH"
+  else run mkdir -p "$HOME/.local/bin" && run ln -sfn "$d/decide.py" "$HOME/.local/bin/decide" && did "decide on PATH"; fi
+}
+
 # agent-upgrade (Ben's own, Benjmhart/agent-upgrade; station-maintenance fleet 40): restarts Claude Code sessions onto
 # the installed version gracefully (winds down loops and background work, Remote Control, /loop typed back). Replaced
 # chores/claude-restart 2026-11-23 (Ben: "1 thru 4"). The release copy sits at the newest v* tag, as HERDR_PLUGINS do;
@@ -6713,6 +6730,7 @@ stage_services() {
   # Here, not in toolchains: fpush runs this stage by default, so plugins follow their releases (beast-arch 118/119).
   install_tui_plugins
   install_agent_upgrade
+  install_herdr_decide
   install_keybind_find
   install_idle_games
   install_voxl
