@@ -14,7 +14,8 @@ mkrepo foo "1.0 1" "1.1 1" "1.1 2"
 mkrepo bar "2.24 5 1"
 mkdir -p "$t/bin"; printf '#!/bin/sh\n[ "$1" = -Q ] && grep "^$2 " "%s/installed" && exit 0; exit 1\n' "$t" > "$t/bin/pacman"; chmod +x "$t/bin/pacman"
 export PATH="$t/bin:$PATH" AUR_URL="$t/aur" XDG_CACHE_HOME="$t/cache" AUR_PIN_LIST="$t/list"
-ap() { python3 "$root/tools/aur-pin" "$@"; }
+# Buffered: `ap auto | grep -q` closed the pipe at the first match and could kill aur-pin before it saved the list.
+ap() { local o rc; o=$(python3 "$root/tools/aur-pin" "$@"); rc=$?; [[ -n $o ]] && printf "%s\n" "$o"; return $rc; }
 c11=$(git -C "$t/aur/foo.git" log --format=%H --skip=1 -1)   # foo 1.1-1
 cbar=$(git -C "$t/aur/bar.git" rev-parse HEAD)
 printf '# comment\nbar %s\nfoo %s\n' "$cbar" "$c11" > "$t/list"
@@ -60,5 +61,21 @@ printf 'foo %s  # hold: broke at 1.1\n' "$npm" > "$t/list"
 check "auto: '# hold' keeps the pin"               'ap auto | grep -q "^hold   foo: broke at 1.1" && grep -q "^foo $npm" "$t/list"'
 printf 'foo %s\n' "$npm" > "$t/list"; AUR_PIN_COOLDOWN_DAYS=1
 check "auto: commits first seen under the cooldown wait" 'ap auto | grep -q "^wait   foo" && grep -q "^foo $npm" "$t/list"'
+
+# ================= test (fleet 53): a commit whose build fails is never pinned
+# stub makepkg: --printsrcinfo names a dependency only when PKGBUILD says "needs-dep"; a build fails on "boom"
+printf '#!/bin/sh\ncase " $* " in *" --printsrcinfo "*) grep -q needs-dep PKGBUILD && printf "\\tmakedepends = rare-dep\\n"; exit 0;; esac\n! grep -q boom PKGBUILD\n' > "$t/bin/makepkg"
+printf '#!/bin/sh\n[ "$1" = -T ] && { shift; for d; do [ "$d" = rare-dep ] && echo "$d"; done; exit 0; }\n[ "$1" = -Q ] && grep "^$2 " "%s/installed" && exit 0; exit 1\n' "$t" > "$t/bin/pacman"
+chmod +x "$t/bin/makepkg" "$t/bin/pacman"; AUR_PIN_COOLDOWN_DAYS=0
+printf 'foo %s\n' "$inst" > "$t/list"
+bad=$(up PKGBUILD 'build() { boom; }')
+check "test: a failing build is recorded broken"   'ap test | grep -q "^broken   foo"'
+check "auto: a broken commit is not pinned"        'ap auto | grep -q "^avoid  foo.*build failed" && grep -q "^foo $inst" "$t/list"'
+fixed=$(sed -i "/boom/d" "$src/PKGBUILD"; up PKGBUILD 'build() { :; }')
+check "test: the AUR's fix builds ok"               'ap test | grep -q "^ok       foo"'
+check "auto: moves past the broken one to the fix" 'ap auto | grep -q "^move   foo" && ! ap auto | grep -q untested; grep -q "^foo $fixed" "$t/list"'
+dep=$(up PKGBUILD '# needs-dep'); boom=$(up PKGBUILD 'build() { boom; }')
+check "test: failing with a dependency missing here is untested, not broken" 'ap test | grep -q "^untested foo.*missing here: rare-dep"'
+check "auto: an untested commit moves, marked"     'ap auto | grep -q "^move   foo.*(build untested: missing here: rare-dep)"'
 
 echo; echo "$pass passed, $fail failed"; (( fail == 0 ))

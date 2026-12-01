@@ -1,0 +1,10 @@
+[Unit]
+Description=Nightly on micro: test-build the AUR commits the pins would move to (arch-bootstrap chores/aur-pin-test)
+
+[Timer]
+OnCalendar=*-*-* 03:30
+Persistent=true
+Unit=chore@aur-pin-test.service
+
+[Install]
+WantedBy=timers.target
