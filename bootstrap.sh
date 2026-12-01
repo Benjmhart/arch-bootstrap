@@ -4276,6 +4276,7 @@ install_chores() {
   [[ $(uname -n) == "${TESTVM_HOST:-surfboard}" ]] && extra+=" testvm-idle"   # the shared test VMs: stopped when idle (fleet 37/39)
   command -v steam >/dev/null && extra+=" steam-watch"   # a runaway steamwebhelper is stopped (fleet 39, 2026-11-30)
   [[ $(uname -n) == "${COMMS_CHECK_HOST:-beast-arch}" ]] && extra+=" comms-check"   # the morning /comms-check in the personal-comms pane (fleet 53)
+  [[ $(uname -n) == "${PROJECT_BOARD_HOST:-beast-arch}" ]] && extra+=" project-board"   # BMAD plan/CI/deploy page (fleet 39)
   [[ " ${HOME_ONLY_HOSTS:-carbon} " == *" $(uname -n) "* ]] && extra+=" home-only"   # heavy work only at home, on AC (fleet 45)
   for c in low-disk virus-scan repo-hygiene clipboard-wipe vivaldi-theme boot-time reminders tailnet-paths cpu-temp build-prune $extra $CHORES; do
     [[ -f $d/$c/chore-$c.timer ]] || { warn "CHORES names '$c', but there is no chores/$c/chore-$c.timer"; continue; }

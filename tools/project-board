@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""project-board -- one page for every BMAD project: plan progress, CI, staging/production (Ben 2026-11-30: "a project
+tracker that shows progress through a project's plan, and issues like failed ci jobs and production/staging status";
+station-maintenance fleet 39). Writes ~/.local/share/project-board/index.html (chore project-board, every 15 min).
+
+Projects: ~/projects/*/ with bmad-output/sprint-status.yaml (or _bmad-output/implementation-artifacts/). Code repos:
+the table in the project's .claude/bmad-pony.md (`name` | github|gitlab | `owner/repo` | `branch`), else its origin.
+CI: gh (GitHub) or the GitLab API with ~/.config/gitlab/read_api_token. Deploys: GitHub deployments (latest per
+environment). ponytail: GitLab environments and production health checks are not read; add when a project needs them.
+"""
+import html, json, os, re, subprocess, sys, time, urllib.request
+from collections import Counter
+from pathlib import Path
+import yaml
+
+HOME = Path.home(); P = HOME / "projects"
+OUT = Path(os.environ.get("PROJECT_BOARD_OUT", HOME / ".local/share/project-board/index.html"))
+DONE = {"done", "cancelled"}
+EP = re.compile(r"^epic-?\d+[a-z]?$")   # an epic; epic-3-retro-item-5, epic-2-retrospective are neither epic nor story
+
+def sh(*a, timeout=30):
+    try: return subprocess.run(a, capture_output=True, text=True, timeout=timeout).stdout
+    except Exception: return ""
+
+def plan(f):
+    """(epics, stories) as lists of (id, status, title) from either sprint-status shape."""
+    d = yaml.safe_load(f.read_text()) or {}
+    eps, sts = [], []
+    def walk(o):
+        if isinstance(o, dict):
+            i = str(o.get("id") or o.get("key") or ""); s = o.get("status")
+            if i and s and (EP.match(i) or not i.startswith("epic")): (eps if EP.match(i) else sts).append((i, str(s).split()[0], o.get("title") or o.get("name") or ""))
+            for k, v in o.items():
+                if isinstance(v, str) and not isinstance(k, int) and k not in ("status", "id", "key", "title", "name") and \
+                   re.match(r"^(backlog|ready-for-dev|in-progress|review|done|optional|cancelled|drafted|contexted|blocked)$", v.split()[0] if v.split() else ""):
+                    if EP.match(str(k)) or not str(k).startswith("epic"): (eps if EP.match(str(k)) else sts).append((str(k), v.split()[0], ""))
+                else: walk(v)
+        elif isinstance(o, list):
+            for v in o: walk(v)
+    walk(d)
+    sts = [s for s in sts if not s[0].endswith("retrospective")]
+    return eps, sts
+
+def repos(proj):
+    t = (proj / ".claude/bmad-pony.md")
+    rows = re.findall(r"^\s*\|\s*`([^`]+)`\s*\|\s*(github|gitlab)\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`", t.read_text(), re.M) if t.exists() else []
+    if rows: return [(n if n != "." else proj.name, h, r, b) for n, h, r, b in rows]
+    u = sh("git", "-C", str(proj), "remote", "get-url", "origin").strip()
+    m = re.search(r"(github|gitlab)[^:/]*[:/](.+?)(?:\.git)?$", u)
+    return [(proj.name, m.group(1), m.group(2), "main")] if m else []
+
+def gitlab(path):
+    tok = (HOME / ".config/gitlab/read_api_token")
+    if not tok.exists(): return None
+    req = urllib.request.Request("https://gitlab.com/api/v4/" + path, headers={"PRIVATE-TOKEN": tok.read_text().strip()})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r: return json.load(r)
+    except Exception: return None
+
+def ci(host, repo, branch):
+    """[(branch, status, when, url)] for the integration branch and main, plus failures in the last day on any branch."""
+    out, fails = [], []
+    if host == "github":
+        runs = json.loads(sh("gh", "run", "list", "-R", repo, "-L", "40", "--json",
+                             "headBranch,conclusion,status,createdAt,url,workflowName,event") or "[]")
+        for b in dict.fromkeys([branch, "main"]):
+            r = next((r for r in runs if r["headBranch"] == b and r["event"] != "pull_request"), None)
+            if r: out.append((b, r["conclusion"] or r["status"], r["createdAt"], r["url"], r["workflowName"]))
+        day = time.strftime("%Y-%m-%dT%H:%M", time.gmtime(time.time() - 86400))
+        fails = [(r["headBranch"], r["workflowName"], r["createdAt"], r["url"]) for r in runs
+                 if r["conclusion"] in ("failure", "timed_out", "startup_failure") and r["createdAt"] > day]
+    else:
+        pid = repo.replace("/", "%2F")
+        for b in dict.fromkeys([branch, "main"]):
+            p = gitlab(f"projects/{pid}/pipelines?ref={b}&per_page=1") or []
+            if p: out.append((b, p[0]["status"], p[0]["created_at"], p[0]["web_url"], "pipeline"))
+        day = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 86400))
+        fails = [(p["ref"], "pipeline", p["created_at"], p["web_url"]) for p in
+                 (gitlab(f"projects/{pid}/pipelines?status=failed&updated_after={day}&per_page=20") or [])]
+    return out, fails
+
+def deploys(host, repo):
+    if host != "github": return []
+    ds = json.loads(sh("gh", "api", f"repos/{repo}/deployments?per_page=30") or "[]")
+    seen, out = set(), []
+    for d in ds if isinstance(ds, list) else []:
+        if d["environment"] in seen: continue
+        seen.add(d["environment"])
+        st = json.loads(sh("gh", "api", f"repos/{repo}/deployments/{d['id']}/statuses?per_page=1") or "[]")
+        out.append((d["environment"], st[0]["state"] if st else "?", d["sha"][:7], d["created_at"],
+                    (st[0].get("environment_url") or st[0].get("target_url") or "") if st else ""))
+    return out
+
+def badge(s):
+    good = s in ("success", "done", "active", "inactive")   # inactive = an older deployment, superseded
+    bad = s in ("failure", "failed", "error", "timed_out", "startup_failure", "canceled", "cancelled")
+    return f'<span class="b {"g" if good else "r" if bad else "y"}">{html.escape(s)}</span>'
+
+def ago(t):
+    try: s = time.time() - time.mktime(time.strptime(t[:19], "%Y-%m-%dT%H:%M:%S")) + time.timezone
+    except Exception: return t
+    return f"{int(s // 60)} min ago" if s < 3600 else f"{int(s // 3600)} h ago" if s < 172800 else f"{int(s // 86400)} d ago"
+
+def main():
+    cards = []
+    for f in sorted(list(P.glob("*/bmad-output/sprint-status.yaml")) + list(P.glob("*/_bmad-output/implementation-artifacts/sprint-status.yaml"))):
+        proj = f.parents[1] if f.parent.name == "bmad-output" else f.parents[2]
+        if proj.name.startswith(".") or "-loop" in proj.name: continue
+        try: eps, sts = plan(f)
+        except Exception as e: cards.append(f"<section><h2>{proj.name}</h2><p>plan unreadable: {html.escape(str(e))}</p></section>"); continue
+        c = Counter(s for _, s, _ in sts); n = sum(v for k, v in c.items() if k != "cancelled"); done = c.get("done", 0)
+        pct = round(100 * done / n) if n else 0
+        upd = time.strftime("%Y-%m-%d", time.localtime(f.stat().st_mtime))
+        now = [i for i, s, _ in sts if s in ("in-progress", "review")]
+        ready = [i for i, s, _ in sts if s == "ready-for-dev"]
+        open_eps = [f"{i} {t}".strip() for i, s, t in eps if s not in DONE]
+        h = [f'<section><h2>{proj.name}</h2><div class="bar"><i style="width:{pct}%"></i></div>',
+             f'<p class="m">{done} of {n} stories done ({pct}%) · {len(open_eps)} open epics · plan updated {upd}</p>']
+        if now: h.append(f"<p><b>Now:</b> {html.escape(', '.join(now))}</p>")
+        if ready: h.append(f"<p><b>Ready:</b> {html.escape(', '.join(ready[:6]))}{' …' if len(ready) > 6 else ''}</p>")
+        if open_eps: h.append(f'<details><summary>Open epics</summary><ul>{"".join(f"<li>{html.escape(e)}</li>" for e in open_eps)}</ul></details>')
+        for name, host, repo, br in repos(proj):
+            runs, fails = ci(host, repo, br)
+            h.append(f'<h3>{html.escape(name)} <small>{host}:{html.escape(repo)}</small></h3><table>')
+            for b, s, t, u, w in runs:
+                h.append(f'<tr><td>CI {html.escape(b)}</td><td>{badge(s)}</td><td><a href="{u}">{html.escape(w)}</a> · {ago(t)}</td></tr>')
+            for e, s, sha, t, u in deploys(host, repo):
+                link = f' · <a href="{html.escape(u)}">{html.escape(u)}</a>' if u else ""
+                h.append(f'<tr><td>deploy {html.escape(e)}</td><td>{badge(s)}</td><td>{sha} · {ago(t)}{link}</td></tr>')
+            h.append("</table>")
+            if fails:
+                h.append(f'<p class="warn">{len(fails)} failed CI run(s) in the last day: ' + ", ".join(
+                    f'<a href="{u}">{html.escape(b)} {html.escape(w)}</a> ({ago(t)})' for b, w, t, u in fails[:5]) + "</p>")
+        cards.append("".join(h) + "</section>")
+    page = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta http-equiv="refresh" content="300"><title>Project board</title><style>
+body{{font:15px/1.45 system-ui,sans-serif;margin:24px;background:#16161e;color:#d8d8e0}}
+main{{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px}}
+section{{background:#1f1f2b;border-radius:10px;padding:14px 18px}} h1{{font-size:20px}} h2{{margin:0 0 8px}}
+h3{{margin:14px 0 4px;font-size:15px}} small,.m{{color:#9a9aae}} a{{color:#8ab4f8}} td{{padding:2px 10px 2px 0}}
+.bar{{height:8px;background:#33334a;border-radius:4px}} .bar i{{display:block;height:100%;background:#5fb37a;border-radius:4px}}
+.b{{padding:1px 7px;border-radius:9px;font-size:13px}} .g{{background:#24452f}} .r{{background:#5a2626}} .y{{background:#4a4224}}
+.warn{{color:#f0a0a0}}</style></head><body><h1>Project board</h1>
+<p class="m">Generated {time.strftime("%Y-%m-%d %H:%M")} on {os.uname().nodename} by arch-bootstrap tools/project-board; reloads every 5 min.</p>
+<main>{"".join(cards)}</main></body></html>"""
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    tmp = OUT.with_suffix(".tmp"); tmp.write_text(page); tmp.replace(OUT)
+    print(OUT)
+
+if __name__ == "__main__":
+    main()

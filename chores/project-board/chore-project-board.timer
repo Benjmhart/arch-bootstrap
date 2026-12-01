@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 15 minutes: regenerate the project board (arch-bootstrap chores/project-board, tools/project-board)
+
+[Timer]
+OnCalendar=*:0/15
+Unit=chore@project-board.service
+
+[Install]
+WantedBy=timers.target
