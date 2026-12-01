@@ -1317,8 +1317,12 @@ stage_packages() {
       # from both media-center:9129 and the archive, 2026-11-25 01:29: micro's fpush failed, Ben -2). The files already
       # fetched stay in the cache, so the second try fetches only what failed.
       run sudo pacman -Suu --needed --noconfirm ${ignore:+--ignore "$ignore"} ${missing[@]+"${missing[@]}"} || {
-        warn "pacman's upgrade failed (above); trying once more in 30 s"; sleep 30
-        run sudo pacman -Suu --needed --noconfirm ${ignore:+--ignore "$ignore"} ${missing[@]+"${missing[@]}"}
+        # The retry waits out slow downloads (2026-12-01 14:51: beast-arch, carbon, media-center and surfboard all asked
+        # media-center's pacoloco for the same 276 changes at once; it fetches each file once from the slow archive while
+        # the others' pacman gave up after 10 s at <1 B/s, on both tries: packages failed on three hosts and their later
+        # stages, chores among them, never ran; station-maintenance fleet 39).
+        warn "pacman's upgrade failed (above); trying once more in 30 s, without the download timeout"; sleep 30
+        run sudo pacman -Suu --needed --noconfirm --disable-download-timeout ${ignore:+--ignore "$ignore"} ${missing[@]+"${missing[@]}"}
       } || return 1
       did "packages at the archive of $date${missing[0]:+; installed ${#missing[@]}: ${missing[*]}}"
     elif (( ${#missing[@]} == 0 )) && synced_since_pin; then
