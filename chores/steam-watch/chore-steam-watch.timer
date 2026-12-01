@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 10 minutes where Steam is installed: stop a runaway steamwebhelper (arch-bootstrap chores/steam-watch)
+
+[Timer]
+OnCalendar=*:0/10
+Unit=chore@steam-watch.service
+
+[Install]
+WantedBy=timers.target
