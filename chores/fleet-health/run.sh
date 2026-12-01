@@ -112,6 +112,14 @@ tailscale status --json 2>/dev/null | jq -r --argjson now "$(date +%s)" '
   if $t - $now < 30*86400 then "PROBLEM \(.HostName): tailnet key expires \(.KeyExpiry[:10])"
   else "NOTE    \(.HostName): tailnet key expires \(.KeyExpiry[:10])" end'
 
+# Fleet pushes, DORA (fleet 63): one NOTE line; PROBLEM when shipped work waits more than a day and a half (lead time
+# for changes is what the fleet optimizes; it grows with every hour a pushed commit sits unshipped).
+if d=$("$repo/tools/dora" --days 30 --json 2>/dev/null); then
+  echo "NOTE    fleet: $("$repo/tools/dora" --days 30 --line)"
+  w=$(jq -r '.waiting_oldest_s // 0 | floor' <<<"$d"); n=$(jq -r .waiting_commits <<<"$d")
+  (( w > 36 * 3600 )) && echo "PROBLEM fleet: $n commit(s) pushed but not shipped, the oldest $(( w / 3600 )) h: run fpush"
+fi
+
 # Arch news newer than the pinned date of the last approved snapshot (what the fleet runs).
 snaps=${FLEET_SNAPSHOTS:-$HOME/.local/state/fleet/snapshots}
 ab=$(tail -1 "$snaps" 2>/dev/null | cut -d' ' -f2)

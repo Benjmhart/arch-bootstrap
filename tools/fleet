@@ -722,6 +722,20 @@ pre_run() { if [[ $1 == "$SELF" ]]; then (cd ~ && bash -s <<<"$2" 2>/dev/null)
 net_wait() { local i; for i in {1..30}; do getent hosts github.com >/dev/null && return 0
   (( i == 1 )) && echo "waiting for the network (up to 60 s)..."; sleep 2; done; return 0; }
 
+# One line per fpush / rollback in $STATE/deploys.jsonl, for tools/dora's change failure rate and time to restore
+# (station-maintenance fleet 63; Ben 2026-12-01: "implement and optimize for dora metrics"). ok = every machine ok
+# or skipped as offline / already there.
+record_deploy() {  # record_deploy <kind> <started> <ab> <dot> <sec>
+  local h hosts_json='{}' ok=true
+  for h in "${!result[@]}"; do
+    hosts_json=$(jq -c --arg h "$h" --arg r "${result[$h]}" '. + {($h): $r}' <<<"$hosts_json")
+    [[ ${result[$h]} == ok || ${result[$h]} == skip* ]] || ok=false
+  done
+  jq -nc --arg k "$1" --arg s "$2" --arg f "$(date -Iseconds)" --arg ab "$3" --arg dot "$4" --arg sec "$5" \
+     --argjson ok "$ok" --argjson hosts "$hosts_json" \
+     '{kind:$k, started:$s, finished:$f, ab:$ab, dot:$dot, sec:$sec, ok:$ok, hosts:$hosts}' >> "$STATE/deploys.jsonl" || true
+}
+
 cmd=${1:-status}; shift || true
 case $cmd in
 setup)
@@ -757,7 +771,7 @@ preflight)
   ;;
 push)
   stages=("$@")
-  mkdir -p "$STATE"
+  mkdir -p "$STATE"; started=$(date -Iseconds)
   net_wait; preflight || exit 1   # before the password and the review: a blocker costs Ben nothing yet
   exec 3<"$IN" || die "no terminal for the review ($IN)"
   unlock
@@ -806,7 +820,8 @@ push)
   attention_report
   verify || true   # each machine as it is now (fleet 35); informs, never changes the push's result
   table "fleet push: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}"; rc=$?
-  echo
+  [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec"   # a partial push (stages, keys) isn't a deploy
+  echo; "$here/dora" --days 30 --line 2>/dev/null || true
   if (( rc == 0 )); then finish "FPUSH OK -- every machine is at this snapshot"
   else printf '%s!!!  ❌ FPUSH FAILED -- see the lines above; full logs: %s/apply-<machine>.log%s\n' "$_R" "$STATE" "$_0"; fi
   exit $rc
@@ -823,7 +838,9 @@ rollback)
   if [[ $scope == all ]]; then unlock; targets=("$SELF" "${hosts[@]}")
   else sudo_login || die "no login password (or sudo refused it although it checked out)"; pw=${_SECRET[login]}
        targets=("$SELF"); for h in "${hosts[@]}"; do result[$h]="not touched (rollback micro)"; done; fi
+  started=$(date -Iseconds)
   apply_all "$ab" "$dot" "$sec" "${targets[@]}"
+  record_deploy "rollback-$scope" "$started" "$ab" "$dot" "$sec"
   [[ ${result[$SELF]} == ok ]] && echo "$(date -Iseconds) $ab $dot $sec rollback-of-$(tail -1 "$SNAPS" | cut -d' ' -f1)" >> "$SNAPS"
   unset pw; forget_secrets
   table "fleet rollback ($scope) to $t"
@@ -865,5 +882,6 @@ stick)
   RESCUE_USB_DISK=$disk FLEET_SNAPSHOTS=$SNAPS SECRETS_DIR=$SECRETS "$wt/chores/rescue-usb/run.sh"
   ;;
 verify) verify ;;
-*) die "usage: fleet status | push [stage ...|keys] | verify | rollback [all] | stick | setup" ;;
+dora) exec "$here/dora" "$@" ;;
+*) die "usage: fleet status | push [stage ...|keys] | verify | rollback [all] | stick | setup | dora [--days N] [--line]" ;;
 esac

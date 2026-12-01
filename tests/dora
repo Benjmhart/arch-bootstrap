@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# tests/dora -- tools/dora on a made-up history (no git objects needed for the outcome metrics).
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; echo "$out" | sed 's/^/        /'; fi; }
+now=$(date -d 2026-12-01T12:00:00-05:00 +%s)
+cat > "$t/snapshots" <<S
+2026-10-08T12:00:00-04:00 a0 d0 s0 baseline:x
+2026-11-30T10:00:00-05:00 a1 d1 s1
+2026-11-30T13:00:00-05:00 a2 d2 s2
+2026-11-30T14:00:00-05:00 a2 d2 s2 rollback-of-x
+S
+cat > "$t/deploys.jsonl" <<J
+{"kind":"fpush","finished":"2026-11-30T10:40:00-05:00","ok":false}
+{"kind":"fpush","finished":"2026-11-30T12:10:00-05:00","ok":false}
+{"kind":"fpush","finished":"2026-11-30T13:30:00-05:00","ok":true}
+{"kind":"fpush","finished":"2026-11-30T20:00:00-05:00","ok":true}
+J
+d() { python3 -I "$root/tools/dora" --state "$t" --ab "$t/none" --dot "$t/none" --now "$now" "$@"; }
+out=$(d --json)
+check "frequency: 2 deploys (baseline and rollback not counted)" '[[ $(jq .deploys <<<"$out") == 2 ]]'
+check "change failure rate: 2 of 4"                             '[[ $(jq .cfr <<<"$out") == 0.5 ]]'
+check "restore: first failure 10:40 to ok 13:30 = 170 min"     '[[ $(jq ".restore_median_s | floor" <<<"$out") == 10200 ]]'
+check "nothing failing now"                                     '[[ $(jq .failing_for_s <<<"$out") == null ]]'
+echo '{"kind":"fpush","finished":"2026-12-01T11:00:00-05:00","ok":false}' >> "$t/deploys.jsonl"
+out=$(d --line)
+check "a failure not yet restored shows as FAILING for 1.0 h"     'grep -q "FAILING for 1.0 h" <<<"$out"'
+rm "$t/deploys.jsonl"; out=$(d --line)
+check "no outcomes yet: says so"                                'grep -q "fail not recorded yet" <<<"$out"'
+echo; echo "$pass passed, $fail failed"; (( fail == 0 ))

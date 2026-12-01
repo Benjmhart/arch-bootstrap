@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+"""dora [--days N] [--line] [--json]: the four DORA metrics for fleet pushes (station-maintenance fleet 63;
+Ben 2026-12-01: "implement and optimize for dora metrics when doing fpushes and other deployments").
+
+  deployment frequency  fpushes that applied on micro, per week (fleet's snapshots file, since 2026-10-08)
+  lead time for changes from each arch-bootstrap / dotfiles commit to the fpush that shipped it: median and p90
+  change failure rate   fpushes where any machine failed, of all fpushes (deploys.jsonl, written by `fleet push` since
+                        2026-12-01; no earlier record exists)
+  time to restore       from a failed fpush to the next one where every machine is ok: median
+  waiting               commits on origin not yet shipped, and the oldest one's age: lead time that is accruing now
+
+Read-only: it reads the files and git; it never fetches. --line is one line for the fpush summary, fleet-health and
+the brief. Bands are the DORA report's (elite/high/medium/low), so "optimize" has a target.
+"""
+import argparse, json, os, statistics, subprocess, sys, time
+from datetime import datetime
+
+H = os.path.expanduser("~")
+P = argparse.ArgumentParser()
+P.add_argument("--days", type=int, default=30)
+P.add_argument("--line", action="store_true")
+P.add_argument("--json", action="store_true")
+P.add_argument("--state", default=os.environ.get("FLEET_STATE", f"{H}/.local/state/fleet"))
+P.add_argument("--ab", default=os.environ.get("DORA_AB", os.path.join(os.path.dirname(os.path.realpath(__file__)), "..")))
+P.add_argument("--dot", default=os.environ.get("FLEET_DOTDIR", f"{H}/.dot"))
+P.add_argument("--now", type=float, default=None)   # tests
+A = P.parse_args()
+NOW = A.now or time.time()
+SINCE = NOW - A.days * 86400
+
+
+def ts(s):
+    return datetime.fromisoformat(s).timestamp()
+
+
+def git(args, gitdir=None, cwd=None):
+    cmd = ["git"] + (["--git-dir", gitdir] if gitdir else ["-C", cwd]) + args
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else ""
+
+
+REPOS = {"ab": dict(cwd=A.ab), "dot": dict(gitdir=A.dot)}
+BRANCH = {"ab": "origin/main", "dot": "origin/master"}
+
+
+def commits(repo, a, b):
+    """(sha, commit time) of a..b, or nothing if either is unknown here."""
+    out = git(["log", "--format=%H %ct", f"{a}..{b}"], **REPOS[repo])
+    return [(l.split()[0], int(l.split()[1])) for l in out.splitlines() if l.strip()]
+
+
+def fmt(sec):
+    if sec is None:
+        return "-"
+    h = sec / 3600
+    return f"{sec / 60:.0f} min" if h < 1 else f"{h:.1f} h" if h < 48 else f"{h / 24:.1f} d"
+
+
+def band(kind, v):
+    if v is None:
+        return ""
+    t = {"df": [(7, "elite"), (1, "high"), (0.25, "medium")],                   # per week: daily+ / weekly / monthly
+         "lead": [(86400, "elite"), (7 * 86400, "high"), (30 * 86400, "medium")],
+         "cfr": [(0.05, "elite"), (0.10, "high"), (0.15, "medium")],
+         "mttr": [(3600, "elite"), (86400, "high"), (7 * 86400, "medium")]}[kind]
+    for lim, name in t:
+        if (v >= lim if kind == "df" else v <= lim):
+            return name
+    return "low"
+
+
+# --- deployments that applied (snapshots: "time ab dot sec [note]", one per approved push that micro took)
+snaps = []
+try:
+    for l in open(os.path.join(A.state, "snapshots")):
+        f = l.split()
+        if len(f) >= 4 and not (len(f) > 4 and f[4].startswith("baseline")):
+            snaps.append((ts(f[0]), f[1], f[2], len(f) > 4 and f[4].startswith("rollback")))
+except FileNotFoundError:
+    pass
+inwin = [s for s in snaps if s[0] >= SINCE and not s[3]]
+per_week = len(inwin) / (A.days / 7)
+
+leads = []
+for prev, cur in zip(snaps, snaps[1:]):
+    if cur[0] < SINCE or cur[3]:
+        continue
+    for repo, i in (("ab", 1), ("dot", 2)):
+        leads += [max(0, cur[0] - t) for _, t in commits(repo, prev[i], cur[i])]
+lead_med = statistics.median(leads) if leads else None
+lead_p90 = statistics.quantiles(leads, n=10)[-1] if len(leads) >= 10 else (max(leads) if leads else None)
+
+# --- outcomes (deploys.jsonl: one line per fpush / rollback, written by tools/fleet)
+runs = []
+try:
+    for l in open(os.path.join(A.state, "deploys.jsonl")):
+        try:
+            runs.append(json.loads(l))
+        except ValueError:
+            pass
+except FileNotFoundError:
+    pass
+runs.sort(key=lambda r: r["finished"])
+rwin = [r for r in runs if ts(r["finished"]) >= SINCE]
+cfr = (sum(1 for r in rwin if not r["ok"]) / len(rwin)) if rwin else None
+restores, down = [], None
+for r in runs:
+    if not r["ok"] and down is None:
+        down = ts(r["finished"])
+    elif r["ok"] and down is not None:
+        if ts(r["finished"]) >= SINCE:
+            restores.append(ts(r["finished"]) - down)
+        down = None
+mttr = statistics.median(restores) if restores else None
+open_failure = (NOW - down) if down is not None else None
+
+# --- waiting: commits on origin newer than the last shipped snapshot
+waiting, oldest = 0, None
+if snaps:
+    last = snaps[-1]
+    for repo, i in (("ab", 1), ("dot", 2)):
+        cs = commits(repo, last[i], BRANCH[repo])
+        waiting += len(cs)
+        if cs:
+            o = NOW - min(t for _, t in cs)
+            oldest = o if oldest is None else max(oldest, o)
+
+m = {"days": A.days, "deploys": len(inwin), "per_week": round(per_week, 1), "df_band": band("df", per_week),
+     "lead_median_s": lead_med, "lead_p90_s": lead_p90, "lead_band": band("lead", lead_med), "lead_commits": len(leads),
+     "runs_recorded": len(rwin), "cfr": cfr, "cfr_band": band("cfr", cfr), "restore_median_s": mttr,
+     "restore_band": band("mttr", mttr), "failing_for_s": open_failure, "waiting_commits": waiting,
+     "waiting_oldest_s": oldest, "recorded_since": runs[0]["finished"][:10] if runs else None}
+
+if A.json:
+    print(json.dumps(m)); sys.exit(0)
+cfr_s = f"{cfr:.0%} of {len(rwin)} ({m['cfr_band']})" if cfr is not None else "not recorded yet"
+if A.line:
+    b = lambda k: f" ({m[k]})" if m[k] else ""
+    print(f"DORA {A.days}d: {per_week:.1f} fpush/wk{b('df_band')} · lead {fmt(lead_med)}{b('lead_band')} · "
+          f"fail {cfr_s} · restore {fmt(mttr)}{' (' + m['restore_band'] + ')' if mttr else ''}"
+          + (f" · FAILING for {fmt(open_failure)}" if open_failure else "")
+          + (f" · waiting {waiting} commit(s), oldest {fmt(oldest)}" if waiting else ""))
+    sys.exit(0)
+print(f"DORA, fleet pushes, last {A.days} days")
+print(f"  deployment frequency  {len(inwin)} fpushes, {per_week:.1f}/week          {m['df_band']}   (elite: daily or more)")
+print(f"  lead time for changes median {fmt(lead_med)}, p90 {fmt(lead_p90)} over {len(leads)} commits   {m['lead_band']}   (elite: < 1 day)")
+print(f"  change failure rate   {cfr_s}" + ("" if rwin else f"   (recorded by fleet push from {m['recorded_since'] or 'the next fpush'})")
+      + "   (elite: <= 5 %)")
+print(f"  time to restore       median {fmt(mttr)} over {len(restores)} failure(s)   {m['restore_band']}   (elite: < 1 hour)"
+      + (f"   NOW failing for {fmt(open_failure)}" if open_failure else ""))
+print(f"  waiting to ship       {waiting} commit(s)" + (f", oldest {fmt(oldest)} (it adds to lead time until the next fpush)" if waiting else ""))
