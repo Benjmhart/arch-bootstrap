@@ -4216,8 +4216,8 @@ install_cursor_theme() {
 # 2026-11-28). The binary goes to ~/.local/bin/keymapp (ahead of /usr/bin on PATH; xmonad's mod-o runs `keymapp`), with
 # its .desktop and icons. Only where zsa-udev is installed (beast-arch). Deps (webkit2gtk-4.1, gtk3,
 # libayatana-appindicator) are already there; ldd found none missing.
-KEYMAPP_VERSION=2.1.1
-KEYMAPP_SHA256=80ba8d939859aea43353ec25f8781b89ad26e38f85ee7b6c9efcdc0b0bfe41bc
+KEYMAPP_VERSION=2.2.0
+KEYMAPP_SHA256=0a90de6d4eeb7a90a07ebb493d2f0b0ee02ebf87c127896b10ff3871b8e53cf6
 install_keymapp() {
   pacman -Q zsa-udev &>/dev/null || return 0
   local stamp="$HOME/.local/share/keymapp/installed-version" tmp
