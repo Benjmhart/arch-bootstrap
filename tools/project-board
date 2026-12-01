@@ -139,9 +139,11 @@ def dora_row(m):
     return (f'<tr><td>DORA 30 d</td><td colspan=2>{m["freq"]:.1f}/wk{tag("freq")} · lead {dur(m["lead"])} (p90 {dur(m["lead90"])}){tag("lead")}'
             f' · fail {m["cfr"]:.0%}{tag("cfr")} · restore {dur(m["ttr"])}{tag("ttr")} <span class="m">({m["n"]} deploys)</span></td></tr>')
 
+BAD = ("failure", "failed", "error", "timed_out", "startup_failure", "canceled", "cancelled")
+
 def badge(s):
     good = s in ("success", "done", "active", "inactive")   # inactive = an older deployment, superseded
-    bad = s in ("failure", "failed", "error", "timed_out", "startup_failure", "canceled", "cancelled")
+    bad = s in BAD
     return f'<span class="b {"g" if good else "r" if bad else "y"}">{html.escape(s)}</span>'
 
 def ago(t):
@@ -155,15 +157,15 @@ def main():
         proj = f.parents[1] if f.parent.name == "bmad-output" else f.parents[2]
         if proj.name.startswith(".") or "-loop" in proj.name: continue
         try: eps, sts = plan(f)
-        except Exception as e: cards.append(f"<section><h2>{proj.name}</h2><p>plan unreadable: {html.escape(str(e))}</p></section>"); continue
+        except Exception as e: cards.append(f"<details><summary><b>{proj.name}</b><span class=warn>plan unreadable: {html.escape(str(e))}</span></summary></details>"); continue
         c = Counter(s for _, s, _ in sts); n = sum(v for k, v in c.items() if k != "cancelled"); done = c.get("done", 0)
         pct = round(100 * done / n) if n else 0
         upd = time.strftime("%Y-%m-%d", time.localtime(f.stat().st_mtime))
         now = [i for i, s, _ in sts if s in ("in-progress", "review")]
         ready = [i for i, s, _ in sts if s == "ready-for-dev"]
         open_eps = [f"{i} {t}".strip() for i, s, t in eps if s not in DONE]
-        h = [f'<section><h2>{proj.name}</h2><div class="bar"><i style="width:{pct}%"></i></div>',
-             f'<p class="m">{done} of {n} stories done ({pct}%) · {len(open_eps)} open epics · plan updated {upd}</p>']
+        h = [f'<p class="m">{done} of {n} stories done ({pct}%) · {len(open_eps)} open epics · plan updated {upd}</p>']
+        ci_st, dep_st, nfail, doras = [], [], 0, []   # the one-line summary: worst CI, production deploy, failures, DORA
         if now: h.append(f"<p><b>Now:</b> {html.escape(', '.join(now))}</p>")
         if ready: h.append(f"<p><b>Ready:</b> {html.escape(', '.join(ready[:6]))}{' …' if len(ready) > 6 else ''}</p>")
         if open_eps: h.append(f'<details><summary>Open epics</summary><ul>{"".join(f"<li>{html.escape(e)}</li>" for e in open_eps)}</ul></details>')
@@ -171,27 +173,39 @@ def main():
             runs, fails = ci(host, repo, br)
             h.append(f'<h3>{html.escape(name)} <small>{host}:{html.escape(repo)}</small></h3><table>')
             for b, s, t, u, w in runs:
+                ci_st.append(s)
                 h.append(f'<tr><td>CI {html.escape(b)}</td><td>{badge(s)}</td><td><a href="{u}">{html.escape(w)}</a> · {ago(t)}</td></tr>')
             for e, s, sha, t, u in deploys(host, repo):
+                if re.search(r"prod|live", e, re.I): dep_st.append(s)
                 link = f' · <a href="{html.escape(u)}">{html.escape(u)}</a>' if u else ""
                 h.append(f'<tr><td>deploy {html.escape(e)}</td><td>{badge(s)}</td><td>{sha} · {ago(t)}{link}</td></tr>')
-            if host == "github": h.append(dora_row(dora(repo)))
+            if host == "github": m = dora(repo); h.append(dora_row(m)); m and doras.append(band(m))
             h.append("</table>")
+            nfail += len(fails)
             if fails:
                 h.append(f'<p class="warn">{len(fails)} failed CI run(s) in the last day: ' + ", ".join(
                     f'<a href="{u}">{html.escape(b)} {html.escape(w)}</a> ({ago(t)})' for b, w, t, u in fails[:5]) + "</p>")
-        cards.append("".join(h) + "</section>")
+        worst = lambda v: next((x for x in v if x in BAD), v[0]) if v else None
+        ci_w, dep_w = worst(ci_st), worst(dep_st)
+        dsum = " ".join(f'<span class="b {"g" if v == "elite" else "y" if v in ("high", "medium") else "r"}" title="{k}">{k[0].upper()}</span>'
+                        for k, v in doras[0].items() if v) if doras else '<span class="m">-</span>'
+        cards.append(f'<details><summary><b>{proj.name}</b><span class="bar"><i style="width:{pct}%"></i></span><span>{pct}%</span>'
+                     f'<span>{badge(ci_w) if ci_w else "<span class=m>-</span>"}</span><span>{badge(dep_w) if dep_w else "<span class=m>-</span>"}</span>'
+                     f'<span class="{"warn" if nfail else "m"}">{nfail or "-"}</span><span>{dsum}</span>'
+                     f'<span class="m">{html.escape(", ".join(now)[:70]) or "idle"}</span></summary><div class="d">{"".join(h)}</div></details>')
     page = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <meta http-equiv="refresh" content="300"><title>Project board</title><style>
 body{{font:15px/1.45 system-ui,sans-serif;margin:24px;background:#16161e;color:#d8d8e0}}
-main{{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px}}
-section{{background:#1f1f2b;border-radius:10px;padding:14px 18px}} h1{{font-size:20px}} h2{{margin:0 0 8px}}
+main{{display:grid;gap:6px}} h1{{font-size:20px}}
+details{{background:#1f1f2b;border-radius:8px;padding:8px 14px}} .d{{padding:6px 0 4px}}
+summary,.hd{{display:grid;grid-template-columns:190px 160px 48px 90px 90px 70px 130px 1fr;gap:10px;align-items:center;cursor:pointer}}
+.hd{{padding:0 14px 0 30px;cursor:default}}
 h3{{margin:14px 0 4px;font-size:15px}} small,.m{{color:#9a9aae}} a{{color:#8ab4f8}} td{{padding:2px 10px 2px 0}}
-.bar{{height:8px;background:#33334a;border-radius:4px}} .bar i{{display:block;height:100%;background:#5fb37a;border-radius:4px}}
+.bar{{height:8px;background:#33334a;border-radius:4px;display:block}} .bar i{{display:block;height:100%;background:#5fb37a;border-radius:4px}}
 .b{{padding:1px 7px;border-radius:9px;font-size:13px}} .g{{background:#24452f}} .r{{background:#5a2626}} .y{{background:#4a4224}}
 .warn{{color:#f0a0a0}}</style></head><body><h1>Project board</h1>
 <p class="m">Generated {time.strftime("%Y-%m-%d %H:%M")} on {os.uname().nodename} by arch-bootstrap tools/project-board; reloads every 5 min.</p>
-<main>{"".join(cards)}</main></body></html>"""
+<main><div class="hd m"><span>project</span><span>plan</span><span></span><span>CI</span><span>production</span><span>fails 24h</span><span>DORA F L C R</span><span>in progress</span></div>{"".join(cards)}</main></body></html>"""
     OUT.parent.mkdir(parents=True, exist_ok=True)
     tmp = OUT.with_suffix(".tmp"); tmp.write_text(page); tmp.replace(OUT)
     print(OUT)
