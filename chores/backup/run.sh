@@ -54,6 +54,9 @@ fi
 # --retry-lock: forget and prune need the repo to themselves. A run killed mid-backup (a laptop shut down, a
 # stopped unit) leaves its lock behind and waiting never clears it, so `unlock` (stale locks only: older than
 # 30 min with no refresh, or this host's with a dead PID; append-only allows it) runs after each backup.
+# ...and before it too: a run killed mid-way (micro suspended, 2026-11-28 00:54) left an exclusive lock that the next
+# runs waited 2 h on and failed, three days running, never reaching the unlock above (station-maintenance fleet 53).
+restic unlock --quiet
 restic backup --retry-lock 2h --quiet --host "$host" --one-file-system --exclude-caches \
   --exclude-file "$here/excludes" "$HOME"
 restic unlock --quiet

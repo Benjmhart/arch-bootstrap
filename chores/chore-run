@@ -39,9 +39,15 @@ case $rc in
   75) status=needs-you urgency=normal ;;
   *)  status=failed    urgency=critical ;;
 esac
-jq -n --arg n "$name" --arg s "$started" --arg f "$(date -Is)" --argjson rc "$rc" \
-      --arg st "$status" --arg m "$summary" \
-  '{name:$n, started:$s, finished:$f, rc:$rc, status:$st, summary:$m}' > "$state/$name.json"
+# last_ok and fails carry over between runs, so fleet-health sees a chore that keeps failing or hasn't succeeded for
+# too long (chores/NAME/max-age, hours), not only the latest outcome (station-maintenance fleet 53: backups failed
+# 2026-11-28..30 unseen).
+finished=$(date -Is) prev=$(cat "$state/$name.json" 2>/dev/null || echo '{}')
+jq -n --arg n "$name" --arg s "$started" --arg f "$finished" --argjson rc "$rc" \
+      --arg st "$status" --arg m "$summary" --argjson p "$prev" \
+  '{name:$n, started:$s, finished:$f, rc:$rc, status:$st, summary:$m,
+    last_ok: (if $rc == 0 or $rc == 75 then $f else ($p.last_ok // null) end),
+    fails: (if $rc == 0 or $rc == 75 then 0 else (($p.fails // 0) + 1) end)}' > "$state/$name.json"
 # A chore with a quiet-ok file (low-disk, hourly) notifies only when it is not ok.
 if [[ $rc -eq 0 && -e $here/$name/quiet-ok ]]; then rm -f "$state/unsent/$name"
 elif notify-send -u "$urgency" -a chores "chore $name: $status" "$summary" 2>/dev/null; then rm -f "$state/unsent/$name"

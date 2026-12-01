@@ -10,6 +10,8 @@
 #            tailnet address moves yesterday
 #   PROBLEM  (fleet 17) smartd not running, or it warned in the last day; (fleet 20) a tailnet node key expiring in
 #            30 days or less, read from micro's own `tailscale status`
+#   PROBLEM  (fleet 53) a chore that failed its last 2+ runs, has not succeeded within chores/NAME/max-age hours,
+#            or has been running 4 h or more
 #   PROBLEM  (fleet 59) an installed package with a High/Critical security issue already fixed in a newer version
 #            (arch-audit -u); NOTE for the counts and lower severities
 #   NEWS     Arch news newer than the fleet's pinned repo-date: manual interventions are announced there, so read
@@ -45,6 +47,23 @@ if systemctl is-active --quiet smartd 2>/dev/null; then
   w=$(journalctl -u smartd --since -1d -p warning -q --no-pager -o cat 2>/dev/null | sed 's/^Device: //' | sort -u)
   echo "smart $(grep -c . <<<"$w") $(head -4 <<<"$w" | paste -sd ';' | cut -c1-240)"
 else echo "no-smartd"; fi
+# chores that keep failing, haven't succeeded within their max-age, or have run for hours (fleet 53: backup stalled
+# on a lock 2026-11-28..30 and showed nowhere: still "activating" at report time, its own staleness check unreached)
+st=${XDG_STATE_HOME:-$HOME/.local/state}/chores; cdir=$(dirname "$(readlink -f ~/.local/bin/chore-run 2>/dev/null)")
+for f in "$st"/*.json; do
+  [ -f "$f" ] || continue
+  set -- $(jq -r '"\(.name) \(.fails // 0) \(.last_ok // "never")"' "$f" 2>/dev/null); [ $# -eq 3 ] || continue
+  [ "$2" -ge 2 ] && echo "chore-failing $1 $2 $3"
+  if [ -s "$cdir/$1/max-age" ]; then
+    max=$(cat "$cdir/$1/max-age"); age=never
+    [ "$3" != never ] && age=$(( ( $(date +%s) - $(date -d "$3" +%s) ) / 3600 ))
+    { [ "$age" = never ] || [ "$age" -gt "$max" ]; } && echo "chore-stale $1 $age $max"
+  fi
+done
+systemctl --user list-units 'chore@*' --state=activating --no-legend --plain 2>/dev/null | awk '{print $1}' | while read -r u; do
+  t=$(systemctl --user show -p ActiveEnterTimestamp --value "$u"); h=$(( ( $(date +%s) - $(date -d "$t" +%s) ) / 3600 ))
+  [ "$h" -ge 4 ] && echo "chore-long ${u#chore@} $h"
+done
 # installed packages with a known security issue (arch-audit; fleet 59): how many, and which are already fixed in a
 # newer version (the next archive date brings those), with the worst severity first
 if command -v arch-audit >/dev/null; then
@@ -75,6 +94,9 @@ for h in $hosts; do
       tailnet)        echo "NOTE    $h: tailnet $v" ;;
       no-smartd)      echo "PROBLEM $h: SMART not watched (smartd not running)" ;;
       smart)          (( ${v%% *} > 0 )) && echo "PROBLEM $h: smartd warnings in the last day: ${v#* }" ;;
+      chore-failing)  set -- $v; echo "PROBLEM $h: chore $1 failed its last $2 runs (last ok: ${3%%T*} ${3:11:5})" ;;
+      chore-stale)    set -- $v; echo "PROBLEM $h: chore $1 has not succeeded in $2 h (allowed $3 h)" ;;
+      chore-long)     set -- $v; echo "PROBLEM $h: chore $1 running for $2 h" ;;
       vuln-all)       echo "NOTE    $h: arch-audit: $v installed package(s) with an open security issue" ;;
       vuln-fixed)     (( ${v%% *} > 0 )) && { [[ $v == *'(High)'* || $v == *'(Critical)'* ]] && l=PROBLEM || l='NOTE   '
                         echo "$l $h: arch-audit: fixed in a newer version, the next archive date brings them: ${v#* }"; } ;;
