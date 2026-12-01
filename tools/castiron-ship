@@ -11,7 +11,24 @@ sha=${1:-}
 host=${CASTIRON_HOST:-media-center}
 src=$HOME/.cache/castiron-ship/src
 remote=.cache/castiron-ship/castiron-$sha
-fallback() { echo "== $1: media-center builds it itself"; exec ssh "$host" "sudo -n /usr/local/sbin/castiron-deploy $sha"; }
+# Each deploy is a GitHub deployment of Benjmhart/castiron, environment production (media-center), its status from the exit
+# code, for the project board's DORA (station-maintenance fleet 63, Ben 2026-12-01). Best effort: GitHub down never stops
+# a deploy. Exits 3 (not on staging) and 4 (another deploy running) were no deployment: the record is withdrawn.
+gh_dep=""
+record() { gh_dep=$(printf '{"ref":"%s","environment":"production","auto_merge":false,"required_contexts":[],"description":"castiron-ship to %s"}' "$sha" "$host" \
+  | timeout 20 gh api --input - repos/Benjmhart/castiron/deployments --jq .id 2>/dev/null) || gh_dep=""; }
+deploy() {   # deploy [extra args]: run castiron-deploy on $host, post the outcome, exit with its code
+  ssh "$host" "sudo -n /usr/local/sbin/castiron-deploy $sha $*"; local rc=$? st=failure
+  if [[ -n $gh_dep ]]; then
+    (( rc == 0 )) && st=success
+    if (( rc == 3 || rc == 4 )); then timeout 20 gh api "repos/Benjmhart/castiron/deployments/$gh_dep/statuses" -f state=inactive >/dev/null 2>&1
+      timeout 20 gh api -X DELETE "repos/Benjmhart/castiron/deployments/$gh_dep" >/dev/null 2>&1
+    else timeout 20 gh api "repos/Benjmhart/castiron/deployments/$gh_dep/statuses" -f state=$st -f description="castiron-deploy exit $rc" >/dev/null 2>&1 \
+      && echo "== GitHub deployment $gh_dep: $st"; fi
+  fi
+  exit $rc
+}
+fallback() { echo "== $1: media-center builds it itself"; [[ -n $gh_dep ]] || record; deploy; }
 
 # Until the next fpush installs the --binary-aware castiron-deploy there, the old one takes the SHA only.
 ssh "$host" "grep -q -- --binary /usr/local/sbin/castiron-deploy" || fallback "$host's castiron-deploy predates --binary"
@@ -22,6 +39,7 @@ echo "== build $sha here ($(uname -n))"
 if [[ ! -d $src/.git ]]; then mkdir -p "${src%/*}" && git clone -q git@github-castiron:Benjmhart/castiron.git "$src" || fallback "clone failed"; fi
 git -C "$src" fetch -q origin || fallback "fetch failed"
 git -C "$src" merge-base --is-ancestor "$sha" origin/staging || { echo "$sha is not on origin/staging: refusing" >&2; exit 3; }
+record
 git -C "$src" checkout -q --detach "$sha" && git -C "$src" clean -qfdx -e target || fallback "checkout failed"
 (cd "$src" && mise trust -q . && mise install -q && nice -n 19 ionice -c 3 sh -c 'if grep -q "^\[tasks.build-release\]" mise.toml; then mise run build-release; else mise exec -- cargo build -q --release --locked -p castiron; fi') \
   || fallback "build failed here"
@@ -32,4 +50,4 @@ ssh "$host" "mkdir -p .cache/castiron-ship && find .cache/castiron-ship -name 'c
   && scp -q "$src/target/release/castiron" "$host:$remote.part" && ssh "$host" "mv $remote.part $remote" || fallback "copy failed"
 
 echo "== deploy on $host"
-exec ssh "$host" "sudo -n /usr/local/sbin/castiron-deploy $sha --binary /home/ben/$remote"
+deploy --binary "/home/ben/$remote"
