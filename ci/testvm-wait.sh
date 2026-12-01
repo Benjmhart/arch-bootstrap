@@ -17,10 +17,13 @@ busy() {
 }
 # One Actions job at a time (Ben 2026-11-30): parallel jobs from several runners kept the SSD 100% busy and a runner
 # lost contact with GitHub (nihongo-smash PR #167). Each job waits for every Runner.Worker older than its own, so the
-# oldest runs and none deadlock. ponytail: GitLab jobs (gitlab-runner) are not counted.
+# oldest runs and none deadlock. surf-test (no Worker) waits for any Actions job, and a job for a running surf-test
+# (2026-11-30: both on the SSD at once). ponytail: GitLab jobs (gitlab-runner) are not counted.
 me=$$; while [ "$me" -gt 1 ] && [ "$(ps -o comm= -p "$me")" != Runner.Worker ]; do me=$(ps -o ppid= -p "$me" | tr -d ' '); done
 older_job() {
-  [ "$me" -gt 1 ] || return 1
+  # not an Actions job (surf-test over ssh): wait for any Actions job; an Actions job waits for a running surf-test
+  [ "$me" -gt 1 ] || { pgrep -x Runner.Worker >/dev/null; return; }
+  pgrep -f '[c]i-run env CARGO_TARGET_DIR' >/dev/null && return 0
   mine=$(ps -o etimes= -p "$me" | tr -d ' ')
   for w in $(pgrep -x Runner.Worker); do
     [ "$w" = "$me" ] && continue
