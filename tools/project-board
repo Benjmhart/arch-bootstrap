@@ -6,7 +6,7 @@ station-maintenance fleet 39). Writes ~/.local/share/project-board/index.html (c
 Projects: ~/projects/*/ with bmad-output/sprint-status.yaml (or _bmad-output/implementation-artifacts/). Code repos:
 the table in the project's .claude/bmad-pony.md (`name` | github|gitlab | `owner/repo` | `branch`), else its origin.
 CI: gh (GitHub) or the GitLab API with ~/.config/gitlab/read_api_token. Deploys: GitHub deployments (latest per
-environment). ponytail: GitLab environments and production health checks are not read; add when a project needs them.
+environment), and DORA over 30 days from the production ones (fleet 63). ponytail: GitLab environments and production health checks are not read; add when a project needs them.
 """
 import html, json, os, re, subprocess, sys, time, urllib.request
 from collections import Counter
@@ -91,6 +91,54 @@ def deploys(host, repo):
                     (st[0].get("environment_url") or st[0].get("target_url") or "") if st else ""))
     return out
 
+def ts(t): return time.mktime(time.strptime(t[:19], "%Y-%m-%dT%H:%M:%S")) - time.timezone   # an API UTC time
+
+def dora(repo, days=30):
+    """DORA over the last `days` for a GitHub repo's production deployments (environment named like prod*/live):
+    frequency (successes per week), lead time (commit -> the successful deploy that shipped it; median, p90), change
+    failure rate (deploys whose last status is failure/error), time to restore (failed -> next success; median).
+    ponytail: a rollback or hotfix that ends in success is not counted as a failure; add when deploys are labelled."""
+    since = time.time() - days * 86400
+    ds = json.loads(sh("gh", "api", f"repos/{repo}/deployments?per_page=100") or "[]")
+    ds = [d for d in (ds if isinstance(ds, list) else []) if re.search(r"prod|live", d["environment"], re.I) and ts(d["created_at"]) >= since]
+    if not ds: return None
+    ev = []
+    for d in sorted(ds, key=lambda d: d["created_at"]):
+        st = json.loads(sh("gh", "api", f"repos/{repo}/deployments/{d['id']}/statuses?per_page=1") or "[]")
+        ev.append((ts(d["created_at"]), (st[0]["state"] if st else "pending"), d["sha"]))
+    ok = [e for e in ev if e[1] in ("success", "inactive")]
+    bad = [e for e in ev if e[1] in ("failure", "error")]
+    leads, prev = [], None
+    for t, _, sha in ok:   # the commits each successful deploy shipped: those since the previous successful one
+        cs = json.loads(sh("gh", "api", f"repos/{repo}/compare/{prev}...{sha}", "--jq", "[.commits[].commit.committer.date]") or "[]") if prev \
+            else json.loads(sh("gh", "api", f"repos/{repo}/commits/{sha}", "--jq", "[.commit.committer.date]") or "[]")
+        leads += [t - ts(c) for c in cs if c]; prev = sha
+    restores = []
+    for t, _, _ in bad:
+        nxt = next((u for u, s, _ in ok if u > t), None)
+        if nxt: restores.append(nxt - t)
+    med = lambda v: sorted(v)[len(v) // 2] if v else None
+    p90 = lambda v: sorted(v)[min(len(v) - 1, int(len(v) * 0.9))] if v else None
+    return dict(freq=len(ok) / (days / 7), lead=med(leads), lead90=p90(leads),
+                cfr=len(bad) / len(ev) if ev else 0, ttr=med(restores), n=len(ev))
+
+def band(m):
+    """Each metric's DORA band (2023 report): elite / high / medium / low."""
+    b = lambda v, cuts: next((n for n, c in zip(("elite", "high", "medium"), cuts) if c(v)), "low")
+    return dict(freq=b(m["freq"], (lambda v: v >= 7, lambda v: v >= 1, lambda v: v >= 7 / 30)),
+                lead=None if m["lead"] is None else b(m["lead"], (lambda v: v < 86400, lambda v: v < 7 * 86400, lambda v: v < 30 * 86400)),
+                cfr=b(m["cfr"], (lambda v: v <= .05, lambda v: v <= .10, lambda v: v <= .15)),
+                ttr=None if m["ttr"] is None else b(m["ttr"], (lambda v: v < 3600, lambda v: v < 86400, lambda v: v < 7 * 86400)))
+
+def dur(s):
+    return "-" if s is None else f"{s / 60:.0f} min" if s < 3600 else f"{s / 3600:.1f} h" if s < 172800 else f"{s / 86400:.1f} d"
+
+def dora_row(m):
+    if not m: return '<tr><td>DORA 30 d</td><td colspan=2 class="m">no production deployments recorded</td></tr>'
+    b = band(m); tag = lambda k: f' <span class="b {"g" if b[k] == "elite" else "y" if b[k] in ("high", "medium") else "r"}">{b[k]}</span>' if b[k] else ""
+    return (f'<tr><td>DORA 30 d</td><td colspan=2>{m["freq"]:.1f}/wk{tag("freq")} · lead {dur(m["lead"])} (p90 {dur(m["lead90"])}){tag("lead")}'
+            f' · fail {m["cfr"]:.0%}{tag("cfr")} · restore {dur(m["ttr"])}{tag("ttr")} <span class="m">({m["n"]} deploys)</span></td></tr>')
+
 def badge(s):
     good = s in ("success", "done", "active", "inactive")   # inactive = an older deployment, superseded
     bad = s in ("failure", "failed", "error", "timed_out", "startup_failure", "canceled", "cancelled")
@@ -127,6 +175,7 @@ def main():
             for e, s, sha, t, u in deploys(host, repo):
                 link = f' · <a href="{html.escape(u)}">{html.escape(u)}</a>' if u else ""
                 h.append(f'<tr><td>deploy {html.escape(e)}</td><td>{badge(s)}</td><td>{sha} · {ago(t)}{link}</td></tr>')
+            if host == "github": h.append(dora_row(dora(repo)))
             h.append("</table>")
             if fails:
                 h.append(f'<p class="warn">{len(fails)} failed CI run(s) in the last day: ' + ", ".join(
