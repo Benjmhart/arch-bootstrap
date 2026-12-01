@@ -116,7 +116,7 @@ done < <(find "$HOME" -mindepth 1 -maxdepth 1 -type f -not -name '.*' 2>/dev/nul
 
 # 5. Ask the repo's own agent to clean up (station-maintenance fleet 13, Ben 2026-11-08). For each project repo above
 #    with work left, an IDLE Claude agent in herdr whose cwd is that repo gets one prompt (agent-prompt: the text plus
-#    Alt+Enter, which submits in Ben's keybindings). Busy agents and repos without an agent are left to the report.
+#    Alt+Enter, which submits in Ben's keybindings). A busy agent, or a repo with none, gets it in its inbox instead.
 prompted=0
 hb=$HOME/.local/bin
 if (( ${#need[@]} )) && [[ -x $hb/herdr && -x $hb/agent-prompt ]] && agents=$(PATH=$hb:$PATH herdr agent list 2>/dev/null); then
@@ -127,8 +127,16 @@ d = sys.argv[1]
 for a in json.loads(sys.stdin.read())["result"]["agents"]:
     if a.get("agent") == "claude" and a.get("cwd") == d and a.get("agent_status") in ("idle", "done"):
         print(a["pane_id"]); break' "$d" <<<"$agents" 2>/dev/null)
-    [[ -n $pane ]] || continue
     msg="From the repo-hygiene chore on $host ($(date +%F)): this repo has work not committed or pushed: ${need[$d]}Please commit what belongs in the repo, .gitignore what does not (never commit secrets, credentials or personal documents), and push by this repo's own convention. Reply in one line: what you committed and pushed, and anything you left and why. Details: $log"
+    if [[ -z $pane ]]; then   # busy or no agent: its inbox, read when its turn ends (Stop hook) or at its next start
+      r=$(basename "$(dirname "$(git -C "$d" rev-parse --path-format=absolute --git-common-dir)")"); ib=$HOME/projects/station-maintenance/bin/inbox   # (Ben 2026-11-30: "we can nudge agents who are not idle")
+      [[ -x $ib ]] || continue
+      "$ib" list "$r" 2>/dev/null | grep -q 'repo-hygiene' && continue   # one pending nudge at a time
+      if [[ -n ${REPO_HYGIENE_DRY:-} ]]; then out "WOULD-INBOX ${d/#$HOME/\~}"; continue; fi
+      if "$ib" send --to "$r@$host" --sha "$(git -C "$d" rev-parse --short HEAD)" --subject "repo-hygiene: uncommitted or unpushed work ($(date +%F))" <<<"$msg" >/dev/null 2>&1
+      then out "INBOX ${d/#$HOME/\~}: nudge sent"; (( prompted++ )); else out "INBOX-FAILED ${d/#$HOME/\~}"; fi
+      continue
+    fi
     if [[ -n ${REPO_HYGIENE_DRY:-} ]]; then out "WOULD-PROMPT ${d/#$HOME/\~}: agent $pane"; continue; fi
     if r=$(PATH=$hb:$PATH agent-prompt "$pane" "$msg" 2>&1); then out "PROMPTED ${d/#$HOME/\~}: agent $pane ($r)"; (( prompted++ ))
     else out "PROMPT-FAILED ${d/#$HOME/\~}: agent $pane: ${r//$'\n'/ }"; fi
