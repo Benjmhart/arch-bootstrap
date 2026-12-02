@@ -6,9 +6,17 @@ log="${OPS:-$HOME/.local/state/ops}/$(uname -n)-cpu-temp.log"; mkdir -p "${log%/
 for d in /sys/class/hwmon/hwmon*; do
   case $(cat "$d/name" 2>/dev/null) in coretemp|k10temp|zenpower) ;; *) continue ;; esac
   for l in "$d"/temp*_label; do
-    case $(cat "$l") in "Package id 0"|Tctl|Tdie) t=$(( $(cat "${l%_label}_input") / 1000 )); break 2 ;; esac
+    case $(cat "$l") in "Package id 0"|Tctl|Tdie) f=${l%_label}_input; break 2 ;; esac
   done
 done
-[[ -n ${t:-} ]] || { echo "no CPU sensor"; exit 0; }
-printf '%s %s %s\n' "$(date +%FT%H:%M)" "$t" "$(cut -d' ' -f1 /proc/loadavg)" >> "$log"
-echo "${t} C"
+[[ -n ${f:-} ]] || { echo "no CPU sensor"; exit 0; }
+# The package sensor jumps 10-20 C for a few ms whenever one core turbo-boosts (an i7-10700 at idle read 49, 64, 49
+# within 50 ms, 2026-12-02: real die hotspots, not a broken sensor). One instant reading every 15 min logged those
+# spikes as "CPU reached 92 C". So: 20 readings over 10 s; the median is the temperature, the max is kept beside it.
+# Then the time the CPU spent throttled for heat (the kernel's cumulative counter, reset at boot): what actually hurts.
+for i in {1..20}; do echo $(( $(cat "$f") / 1000 )); sleep 0.5; done | sort -n > "${log%/*}/.cpu-temp.$$"
+t=$(sed -n 10p "${log%/*}/.cpu-temp.$$"); mx=$(tail -1 "${log%/*}/.cpu-temp.$$"); rm -f "${log%/*}/.cpu-temp.$$"
+th=$(cat /sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_total_time_ms 2>/dev/null || echo -)
+# time  median-C  load  max-C  throttled-ms-since-boot (the last two since 2026-12-02)
+printf '%s %s %s %s %s\n' "$(date +%FT%H:%M)" "$t" "$(cut -d' ' -f1 /proc/loadavg)" "$mx" "$th" >> "$log"
+echo "${t} C (max $mx)"

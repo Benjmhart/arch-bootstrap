@@ -35,6 +35,8 @@ done
 df -P -x tmpfs -x devtmpfs -x efivarfs -x squashfs -x overlay 2>/dev/null | awk 'NR>1 {sub("%","",$5); if ($5+0 >= 90) print "disk-full " $6 " " $5 "%"}'
 since=$(date -d '-1 day' +%Y-%m-%dT%H:%M)
 [ -f "$ops/$h-cpu-temp.log" ] && echo "temp-max $(awk -v s="$since" '$1 >= s && $2 ~ /^[0-9]+$/ { if ($2 > m) m = $2 } END { print m+0 }' "$ops/$h-cpu-temp.log")"
+# Seconds throttled for heat in the last day: the sum of rises in the cumulative counter (it restarts at boot).
+[ -f "$ops/$h-cpu-temp.log" ] && echo "throttle-s $(awk -v s="$since" '$5 ~ /^[0-9]+$/ { if ($1 >= s && p != "" && $5 >= p) t += $5 - p; p = $5 } END { print int(t / 1000) }' "$ops/$h-cpu-temp.log")"
 echo "mem-errors $(journalctl -k --since -1d -q --no-pager 2>/dev/null | grep -ciE 'hardware error|machine check events|EDAC.*(error|[^a-z]CE[^a-z]|[^a-z]UE[^a-z])')"
 echo "journal-errors $(journalctl -p err --since -1d -q --no-pager 2>/dev/null | wc -l)"
 [ -d "/usr/lib/modules/$(uname -r)" ] || echo "reboot-pending $(uname -r)"
@@ -84,7 +86,9 @@ for h in $hosts; do
     case $k in
       failed-system|failed-user) [[ -n $v ]] && echo "PROBLEM $h: ${k#failed-} units failed: $v" ;;
       disk-full)      echo "PROBLEM $h: filesystem $v full" ;;
-      temp-max)       (( v >= 85 )) && echo "PROBLEM $h: CPU reached $v C in the last day" || echo "ok      $h: CPU max $v C" ;;
+      temp-max)       (( v >= 85 )) && echo "PROBLEM $h: CPU held $v C or more in the last day (median of 10 s)" || echo "ok      $h: CPU max $v C" ;;
+      throttle-s)     (( v >= 600 )) && echo "PROBLEM $h: CPU throttled for heat $(( v / 60 )) min in the last day" \
+                        || { (( v > 0 )) && echo "NOTE    $h: CPU throttled for heat ${v} s in the last day"; } ;;
       mem-errors)     (( v > 0 )) && echo "PROBLEM $h: $v kernel memory-error lines in the last day (EDAC/MCE)" ;;
       journal-errors) echo "NOTE    $h: $v journal error lines in the last day" ;;
       reboot-pending) echo "NOTE    $h: reboot pending (running $v; its modules are gone)" ;;
