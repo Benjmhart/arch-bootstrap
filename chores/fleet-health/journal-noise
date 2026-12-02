@@ -1,0 +1,20 @@
+# Journal error lines fleet-health does not count: known and harmless. One extended regex per line, matched against
+# "identifier: first line of the message". Each with why, and the date it was judged (Ben 2026-12-02: "fix 5", the
+# error count meant nothing at 500 a day). Real failures are fixed, not listed here.
+#
+# TLP: tlp-pd is left disabled on purpose (boot time; D-Bus starts it when asked: bootstrap setup_tlp). 2026-12-02
+^tlp: Error: After the next restart, you won't be able to switch TLP profiles
+# Realtime priority refused to sandboxed processes; they run fine without it. 2026-12-02
+Failed to apply scheduling attributes to thread
+# Wi-Fi drivers on micro/carbon reporting what they don't support. 2026-12-02
+^wpa_supplicant: .*(multicast RX registrations are not supported|bgscan simple: Failed to enable signal strength monitoring)
+^kernel: ERROR @wl_notify_scan_status
+# micro's Broadcom Bluetooth has no patch file (works without it; the file is only in the AUR). 2026-12-02
+^kernel: Bluetooth: hci[0-9]+: BCM: ('brcm/|firmware Patch file not found)
+# gnome-keyring's PAM module at a console login with no daemon yet. 2026-12-02
+^login: gkr-pam: unable to locate daemon control file
+# sudo-u2f-skip exits 1 to mean "ask for the key" (bootstrap): pam_exec logs every such exit. 2026-12-02
+^sudo: pam_exec\(sudo:auth\): /usr/local/lib/arch-bootstrap/sudo-u2f-skip failed: exit code 1
+# An agent's `sudo -n true` probe, and a mistyped lock-screen password: not faults. 2026-12-02
+^sudo: +ben : a password is required
+^authproto_pam: pam_unix\(xsecurelock:auth\)

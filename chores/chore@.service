@@ -6,3 +6,9 @@ Type=oneshot
 ExecStart=%h/.local/bin/chore-run %i
 # 75 = "needs you" (e.g. the stick is not plugged in): a reminder, not a failure.
 SuccessExitStatus=75
+# Chores are background work: they take CPU and disk only as the desk leaves it (Ben 2026-12-02, "people first": a
+# backup, an AUR test build or a repo sweep must never slow what Ben is doing). Weight 20 of the default 100, not
+# "idle", so a chore still finishes on a machine the agents keep busy all night.
+CPUWeight=20
+IOWeight=20
+Nice=10

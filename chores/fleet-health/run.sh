@@ -25,7 +25,7 @@ out=$OPS/$self-fleet-health-$(date +%F).log
 prev=$(ls "$OPS/$self"-fleet-health-*.log 2>/dev/null | grep -v -- "-$(date +%F).log" | tail -1)
 
 # Run on each host by `bash -s`: plain KEY VALUE lines.
-probe() { cat <<'P'
+probe() { printf 'noise=%q\n' "$(grep -vE '^[[:space:]]*(#|$)' "$repo/chores/fleet-health/journal-noise")"; cat <<'P'
 h=$(uname -n); ops=${OPS:-$HOME/.local/state/ops}
 # each failed unit with the time it failed: a weekly unit stays "failed" until its next run
 for u in '' --user; do
@@ -38,7 +38,10 @@ since=$(date -d '-1 day' +%Y-%m-%dT%H:%M)
 # Seconds throttled for heat in the last day: the sum of rises in the cumulative counter (it restarts at boot).
 [ -f "$ops/$h-cpu-temp.log" ] && echo "throttle-s $(awk -v s="$since" '$5 ~ /^[0-9]+$/ { if ($1 >= s && p != "" && $5 >= p) t += $5 - p; p = $5 } END { print int(t / 1000) }' "$ops/$h-cpu-temp.log")"
 echo "mem-errors $(journalctl -k --since -1d -q --no-pager 2>/dev/null | grep -ciE 'hardware error|machine check events|EDAC.*(error|[^a-z]CE[^a-z]|[^a-z]UE[^a-z])')"
-echo "journal-errors $(journalctl -p err --since -1d -q --no-pager 2>/dev/null | wc -l)"
+# Error entries of the last day, one per entry (a multi-line stack trace counts once), less journal-noise (known and
+# harmless), with the three most frequent of the rest: the count means something again (Ben 2026-12-02).
+errs=$(journalctl -p err --since -1d -q --no-pager -o json 2>/dev/null | jq -r '(.SYSLOG_IDENTIFIER // ._COMM // "?") + ": " + ((.MESSAGE // "") | tostring | split("\n")[0])' 2>/dev/null | grep -vE "${noise:-^$}" | grep -v ': $')
+echo "journal-errors $(grep -c . <<<"$errs") $(sed -E 's/[0-9]+/N/g' <<<"$errs" | cut -c1-90 | sort | uniq -c | sort -rn | head -3 | awk '{c=$1; $1=""; printf "%s[%dx%s] ", (NR>1?"":""), c, $0}')"
 [ -d "/usr/lib/modules/$(uname -r)" ] || echo "reboot-pending $(uname -r)"
 [ -f ~/.local/state/fleet/applied ] && echo "applied $(cut -d' ' -f4,5 ~/.local/state/fleet/applied)"
 [ -f "$ops/$h-tailnet-paths.log" ] && echo "tailnet $(grep '^== ' "$ops/$h-tailnet-paths.log" | tail -1 | sed 's/^== //')"
@@ -90,7 +93,7 @@ for h in $hosts; do
       throttle-s)     (( v >= 600 )) && echo "PROBLEM $h: CPU throttled for heat $(( v / 60 )) min in the last day" \
                         || { (( v > 0 )) && echo "NOTE    $h: CPU throttled for heat ${v} s in the last day"; } ;;
       mem-errors)     (( v > 0 )) && echo "PROBLEM $h: $v kernel memory-error lines in the last day (EDAC/MCE)" ;;
-      journal-errors) echo "NOTE    $h: $v journal error lines in the last day" ;;
+      journal-errors) read -r n top <<<"$v"; (( n > 0 )) && echo "NOTE    $h: $n journal errors in the last day (known noise left out); most: $top" ;;
       reboot-pending) echo "NOTE    $h: reboot pending (running $v; its modules are gone)" ;;
       applied)        set -- $v
                       [[ $2 == rc=0 ]] || echo "PROBLEM $h: last fpush apply ${2} ($1)"
