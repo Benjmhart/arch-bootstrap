@@ -80,6 +80,7 @@ mise
 # "Play on remote" (media-system): a tailnet peer runs `ssh <host> DISPLAY=:0 mpv ...`, so every
 # machine that accepts ssh needs mpv and a logged-in desktop on :0 (verify reports the latter).
 mpv
+haruna                # video player on mpv with a transcript panel: every subtitle line beside the video, click to jump (Japanese study; Ben 2026-12-02)
 neovim
 networkmanager
 network-manager-applet
