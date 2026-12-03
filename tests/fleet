@@ -7,6 +7,7 @@
 # Never touches the real HOME, real sudo or another machine.
 set -uo pipefail
 export FLEET_CACHE_URL=   # no cache warm-up against the real media-center
+export FLEET_GOLDFISH=0   # no real Claude reviewer; one push below uses a stub
 root=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -254,7 +255,10 @@ out=$(echo pw-ok | fleet push 2>&1); rc=$?
 check "push again, nothing new: all skipped, no new snapshot line" '(( rc == 0 )) && grep -q "nothing new" <<<"$out" && grep -q "^h1 .*skip (already at this snapshot)" <<<"$out" && ! grep -q " apply" "$t/ssh.log" && [[ $(wc -l < "$SN") == 1 ]]'
 fake="-----""BEGIN OPENSSH PRIVATE KEY-----"   # in two pieces, so this file does not trip secret-scan itself
 dot4=$(commit "$t/dot-seed" .config/app/key "$fake" "dot four"); rm -f "$t/ticket"; printf 'l\nq\n' > "$t/answers"   # long list, then q
-out=$(echo pw-ok | fleet push 2>&1); rc=$?
+printf '#!/bin/sh\ncat > "%s/goldfish.saw"\necho "VERDICT: look at abc1234 dot four: a key file"\necho "abc1234: private key added"\n' "$t" > "$t/goldfish"; chmod +x "$t/goldfish"
+out=$(echo pw-ok | FLEET_GOLDFISH=1 GOLDFISH_CMD=$t/goldfish fleet push 2>&1); rc=$?
+check "goldfish: its verdict in the summary, its findings in the long list" 'grep -q "goldfish  VERDICT: look at abc1234 dot four: a key file; l lists the rest" <<<"$out" && grep -q "^abc1234: private key added" <<<"$out"'
+check "...it saw the new dotfiles commit and nothing of secrets" 'grep -q "^=== [0-9a-f]* dot four" "$t/goldfish.saw" && ! grep -qi "secrets" "$t/goldfish.saw"'
 check "q at the review: aborted, nothing applied"             '(( rc != 0 )) && grep -q "aborted at review" <<<"$out" && [[ $(dotat self) == "$dot3" && $(wc -l < "$SN") == 1 ]]'
 check "a key in a dotfiles commit is flagged by file and kind" 'grep -q "!! POSSIBLE SECRET  .config/app/key: private key block" <<<"$out" && grep -q "1 POSSIBLE SECRET(S) (tagged SECRET?)" <<<"$out" && grep -q "dot four  \[SECRET?\]" <<<"$out"'
 check "...and the key text itself is not printed"             '! grep -q "OPENSSH PRIVATE" <<<"$out"'

@@ -193,11 +193,50 @@ draw() {  # the review screen, fitted to the terminal
   done
 }
 
+# The goldfish (station-maintenance fleet 54; Ben 2026-12-03: Elephant/Goldfish for reviews). A fresh Claude with no
+# tools, no memory and no sight of this session reads only the new arch-bootstrap and dotfiles commits (never secrets)
+# and gives one verdict before Ben's review screen. It informs; Ben still approves every commit. FLEET_GOLDFISH=0 = off.
+GOLDFISH_PROMPT='You review commits about to be deployed by root to five personal Linux machines (Arch; bootstrap
+scripts, systemd units, dotfiles). You see only the diffs on stdin. Flag, citing the short sha and subject:
+- code fetched and run (curl|sh, new download URLs, new AUR packages or repos, unpinned installs)
+- new keys, tokens, passwords, or files that look like credentials
+- permission, sudo, ssh, firewall, PAM, network, boot or disk changes
+- deletions of user data or files outside the repo, rm -rf, force pushes
+- a shell function whose last line is an unguarded `a && b` (it fails the stage), and obvious shell bugs
+- anything that plays sound or takes over the screen on its own
+Line 1 exactly: "VERDICT: nothing to flag" or "VERDICT: look at <sha> <subject>: <why, one line>". Then at most 8 lines,
+each "<sha>: <finding>", most serious first. No preamble, no praise, plain text.'
+goldfish_start() {
+  [[ ${FLEET_GOLDFISH:-1} == 1 ]] && command -v "${GOLDFISH_CMD:-claude}" >/dev/null || return 0
+  local r b b_ab b_dot; read -r _ b_ab b_dot _ < <(tail -1 "$SNAPS" 2>/dev/null); [[ -n ${b_dot:-} ]] || return 0
+  GOLDFISH=$STATE/goldfish.txt; rm -f "$GOLDFISH" "$STATE/goldfish.in"
+  for r in ab dot; do
+    [[ $r == ab ]] && b=$b_ab || b=$b_dot
+    gitr "$r" fetch -q origin 2>/dev/null
+    gitr "$r" log --reverse --no-ext-diff -p --stat --format='=== %h %s%n%b' "$b..origin/$(branch "$r")" 2>/dev/null
+  done | head -c 400000 > "$STATE/goldfish.in"
+  [[ -s $STATE/goldfish.in ]] || return 0
+  ( cd "$STATE" && timeout 300 nice -n 10 "${GOLDFISH_CMD:-claude}" -p --model sonnet --tools "" --strict-mcp-config \
+      --no-session-persistence --system-prompt "$GOLDFISH_PROMPT" "Review these commits." < goldfish.in > goldfish.part 2>/dev/null \
+      && [[ -s goldfish.part ]] && mv goldfish.part goldfish.txt ) &
+  GOLDFISH_PID=$!
+}
+goldfish_join() {  # wait (bar) for the goldfish; its verdict joins SUMMARY, its findings the long list
+  [[ -n ${GOLDFISH_PID:-} ]] || return 0
+  local t0=$SECONDS; while kill -0 "$GOLDFISH_PID" 2>/dev/null; do bar $(( SECONDS - t0 )) 300 "goldfish reviewing the commits"; sleep 1; done
+  bar_clear; wait "$GOLDFISH_PID" 2>/dev/null; GOLDFISH_PID=
+  if [[ -s ${GOLDFISH:-/nonexistent} ]]; then
+    SUMMARY+=("goldfish  $(head -1 "$GOLDFISH" | cut -c1-150)$( (( $(wc -l < "$GOLDFISH") > 1 )) && echo "; l lists the rest")")
+    { echo; echo "== goldfish (a fresh reviewer that saw only these diffs; fleet 54)"; cat "$GOLDFISH"; } >> "$REV"
+  else SUMMARY+=("goldfish  no verdict (timed out, failed or off): review as usual"); fi
+}
+
 review_all() {  # review_all <base-ab> <base-dot> <base-sec>: one screen, one prompt; sets ab dot sec
   local ans tok r k; local -A ex=()
   { list_repo ab "$1"; list_repo dot "$2"; list_repo sec "$3"
     [[ -s ${PKGDIR:-}/holds.txt ]] && cat "$PKGDIR/holds.txt"
     [[ -s ${PKGDIR:-}/advisories.txt ]] && cat "$PKGDIR/advisories.txt"; } > "$REV"
+  goldfish_join
   for r in ab dot sec; do [[ -n ${HEADS[$r]:-} ]] || die "$(title "$r"): review failed (see above)"; done
   while :; do
     draw
@@ -809,6 +848,7 @@ push)
   else SUMMARY+=("secrets   every machine's own commits are pushed"); fi
 
   # 2. The weekly package date, if it is time (its commit then shows in the review), and every hold.
+  goldfish_start   # in the background while the date, holds and advisories are worked out
   bump_date; show_holds; canary_line; show_advisories
 
   # 3. Review against the last approved snapshot (the first time: what micro has checked out).

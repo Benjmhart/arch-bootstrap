@@ -15,6 +15,6 @@ Failed to apply scheduling attributes to thread
 ^login: gkr-pam: unable to locate daemon control file
 # sudo-u2f-skip exits 1 to mean "ask for the key" (bootstrap): pam_exec logs every such exit. 2026-12-02
 ^sudo: pam_exec\(sudo:auth\): /usr/local/lib/arch-bootstrap/sudo-u2f-skip failed: exit code 1
-# An agent's `sudo -n true` probe, and a mistyped lock-screen password: not faults. 2026-12-02
+# An agent's `sudo -n true` probe: not a fault. 2026-12-02. (Lock-screen password failures stay counted: someone at
+# Ben's screen typing wrong passwords is worth seeing; the fpush goldfish flagged hiding them, 2026-12-03.)
 ^sudo: +ben : a password is required
-^authproto_pam: pam_unix\(xsecurelock:auth\)
