@@ -75,6 +75,4 @@ antigravity-cli                      d92952a96906275cc85451c1e4debd1194371d26   
 # cargo --frozen; no network or commands in its code. Not on media-center, like the games.
 drift-bin                            36b1d4c7907f612be92c52cbbe951f64b5a809b0   # not: media-center
 metrocity                            d4c05549fdb063c09f35edcdee6908b66d10cfb4   # not: media-center
-mpv-sponsorblock-minimal-git         2a008928309393db715f4ad5da339ca5af8a43a7   # skips YouTube sponsor segments in mpv (Ben 2026-12-03); PKGBUILD read: codeberg git, installs one lua + conf to /etc/mpv
-mpv-thumbfast-git                    fa683ccd5ccee103ef2e955119b3001d4ef2a8cd   # thumbnails on seek for uosc (Ben 2026-12-03); PKGBUILD read: github git, one lua + conf to /etc/mpv
 mpv-uosc                             ed9c19be9ed6a369274aa27b79af121109289ebc   # mpv interface (Ben 2026-12-03); PKGBUILD read: tagged tarball + sha256, go-built helper; the dotfiles link it into ~/.config/mpv

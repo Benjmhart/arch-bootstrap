@@ -676,6 +676,10 @@ ab_tests() {
     bash "$d/tests/grub-menu" | grep -v '^pass' || true
     bash "$d/tests/grub-menu" >/dev/null || { echo "the GRUB menu would not parse"; rc=1; }
   fi
+  # An AUR -git package builds upstream HEAD, so its version never matches the pin and stage aur stops: ascii-rain-git
+  # 2026-11-12, mpv-thumbfast-git and mpv-sponsorblock-minimal-git 2026-12-03 (fleet 54). Pin a release or vendor it.
+  local g; g=$(gitr ab show "$1:pkglist-aur.txt" 2>/dev/null | sed 's/#.*//' | awk '$1 ~ /-git$/ {print $1}')
+  [[ -z $g ]] || { echo "pkglist-aur.txt pins -git package(s), which never match a pin: $g"; rc=1; }
   rm -rf "$d"; return $rc
 }
 
