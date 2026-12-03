@@ -2070,7 +2070,7 @@ install_herdr_integrations() {
 # Benjmhart/herdr-machine-icons (Ben's own, 2026-11-15, fleet 25): python3 only. Each machine's icon on its panes
 # ($machine_icon in the sidebar rows); the icon list is in the dotfiles (~/.config/herdr/plugins/config/...).
 HERDR_PLUGINS="${HERDR_PLUGINS:-thanhdat77/herdr-navigator Benjmhart/herdr-queues Benjmhart/herdr-inandout kryptamine/herdr-auto-title Benjmhart/herdr-machine-icons}"
-YAZI_PLUGINS="${YAZI_PLUGINS:-yazi-rs/plugins:smart-enter ndtoan96/ouch Rolv-Apneseth/starship yazi-rs/flavors:dracula}"
+YAZI_PLUGINS="${YAZI_PLUGINS:-yazi-rs/plugins:smart-enter yazi-rs/plugins:full-border ndtoan96/ouch Rolv-Apneseth/starship yazi-rs/flavors:dracula}"
 install_tui_plugins() {
   local repo tag p
   if have herdr && have cargo; then
@@ -2983,6 +2983,7 @@ OMZ_REMOTE="https://github.com/ohmyzsh/ohmyzsh.git"
 declare -A OMZ_EXTERNAL_PLUGINS=(
   [zsh-autosuggestions]="https://github.com/zsh-users/zsh-autosuggestions.git"
   [zsh-syntax-highlighting]="https://github.com/zsh-users/zsh-syntax-highlighting.git"
+  [fzf-tab]="https://github.com/Aloxaf/fzf-tab.git"   # tab completion through fzf (Ben 2026-12-03)
 )
 
 # Put mozc in fcitx5's input-method group. The group lives in
