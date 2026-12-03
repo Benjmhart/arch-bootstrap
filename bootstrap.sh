@@ -2150,6 +2150,15 @@ install_tui_plugins() {
 # herdr-decide (Ben's own, Benjmhart/herdr-decide; station-maintenance fleet 62): `decide` shows every agent's pending
 # decision on every machine, one at a time, and answers it. Agents write theirs with `decide ask`; the Claude hooks
 # (dotfiles settings.json) record AskUserQuestion. Release copy at the newest v* tag, as agent-upgrade; on PATH as decide.
+# barva (Ben 2026-12-03): pulses the terminal background in time with the music (`barva pulse-term`; the dotfiles'
+# `barva-dracula` uses the theme's colours). Upstream is archived and the AUR package builds a branch that no longer
+# exists, so the PyPI release (0.7.0, read 2026-12-03: ~500 lines, numpy + libpulse-simple via ctypes) via uv.
+install_barva() {
+  have uv || return 0
+  if uv tool list 2>/dev/null | grep -q '^barva v0.7.0'; then ok "barva 0.7.0"
+  else run uv tool install --quiet barva==0.7.0 && did "barva 0.7.0" || warn "barva: install failed -- next run"; fi
+}
+
 install_herdr_decide() {
   local d=$HOME/.local/share/herdr-decide url=https://github.com/Benjmhart/herdr-decide tag
   have python3 || return 0
@@ -6734,6 +6743,7 @@ stage_services() {
   install_herdr_integrations
   # Here, not in toolchains: fpush runs this stage by default, so plugins follow their releases (beast-arch 118/119).
   install_tui_plugins
+  install_barva
   install_agent_upgrade
   install_herdr_decide
   install_keybind_find
