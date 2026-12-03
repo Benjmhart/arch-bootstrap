@@ -43,7 +43,7 @@ zoom                                 b5fd0c07c9c69c95928445d69d9d616b1039a3f6   
 # RTK (Rust Token Killer; Ben 2026-11-11, station-maintenance fleet 21): compresses build/test output before Claude Code
 # sees it, through a PreToolUse hook in the dotfiles' ~/.claude/settings.json. The release binary needs AVX2: on micro
 # (i3-3227U) it dies with SIGILL, so micro has none and the hook passes commands through there.
-rtk-bin                              ae456ba8773f65cbf54a8cc9d667fdb58519277e   # not: micro
+rtk-bin                              8f81609ce67b2a267cef67546f796514cd0a3fe3   # not: micro
 # Local AI toys on beast-arch's RX 580 and a roguelike (Ben 2026-11-28, station-maintenance fleet 59 follow-up).
 # llm (Simon Willison's CLI) with its Ollama plugin; its dependency chain comes first. PKGBUILDs read 2026-11-28:
 # each pulls a tagged upstream tarball with a sha256/sha512, except python-sqlite-fts4 (sha256 SKIP on a GitHub tag)
@@ -68,7 +68,7 @@ brogue-ce                            177bb6a6bf6195d4be424e6271a11e5582de1d1b   
 tome4                                26de10f03f01532cfa4baddbb9c42d97422e7a22   # not: media-center
 # Antigravity CLI 1.5.17 (`agy`), back for the google-automation agent in herdr (Ben 2026-11-28; removed 2026-11-05 as
 # unused). Google's own release tarball + sha256 into /usr/bin/agy, no install hooks (post_install only echoes).
-antigravity-cli                      927de6e0d79e46a41611a61d02fbc14a0d874017   # only: beast-arch
+antigravity-cli                      d92952a96906275cc85451c1e4debd1194371d26   # only: beast-arch
 # Terminal screensavers (Ben 2026-11-29, station-maintenance fleet 59): run by hand; both can start on an idle zsh
 # prompt (TMOUT/TRAPALRM), so at most one is wired into .zshrc. drift-bin: upstream's release binary, sha256 in the
 # PKGBUILD, no install hooks (drift itself runs only `tmux set status`). metrocity: the v0.5.0 tag tarball + sha256,
