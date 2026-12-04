@@ -1,0 +1,102 @@
+#!/usr/bin/python3 -I
+"""ci-condor -- GitHub Actions jobs as HTCondor jobs (station-maintenance fleet 64; Ben 2026-12-04: "let's migrate ci to
+use condor jobs").
+
+Every POLL seconds, for each repo in CONF: count its queued jobs that want a self-hosted runner, and keep that many
+one-job runners queued in HTCondor. Each is a just-in-time runner config from GitHub (generate-jitconfig, the repo's
+labels) handed to `ci-runner-job` on whichever execute host is free (as the `ci` user everywhere). A job waits in
+HTCondor's queue, which GitHub does not count against timeout-minutes, and the runner exits after its one job.
+Runners left over when GitHub's queue empties (another runner took the job) are removed, here and at GitHub.
+
+  ci-condor            run (systemd: ci-condor.service, User=ci)
+  ci-condor --dry-run  print what it would submit or remove, change nothing (any user who can read the token)
+CONF: /etc/ci-condor/repos ("owner/repo label,label,..." per line). Token: /etc/ci-condor/github-token (0600, ci).
+"""
+import json, os, subprocess, sys, tempfile, time, urllib.request
+
+CONF = os.environ.get("CI_CONDOR_REPOS", "/etc/ci-condor/repos")
+TOKEN = os.environ.get("CI_CONDOR_TOKEN", "/etc/ci-condor/github-token")
+SPOOL = os.environ.get("CI_CONDOR_SPOOL", os.path.expanduser("~/ci-condor"))
+POLL, DRY = 20, "--dry-run" in sys.argv
+
+
+def gh(path, body=None, method=None):
+    req = urllib.request.Request("https://api.github.com" + path, method=method or ("POST" if body is not None else "GET"),
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Authorization": "Bearer " + open(TOKEN).read().strip(),
+                                          "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read() or b"null")
+
+
+def queued_jobs(repo, labels):
+    """Queued jobs whose runs-on labels a runner with LABELS satisfies (GitHub matches case-insensitively)."""
+    have, n = {l.lower() for l in labels}, 0
+    for run in gh(f"/repos/{repo}/actions/runs?status=queued&per_page=50")["workflow_runs"]:
+        for job in gh(f"/repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100")["jobs"]:
+            want = {l.lower() for l in job["labels"]}
+            if job["status"] == "queued" and "self-hosted" in want and want <= have:
+                n += 1
+    return n
+
+
+def condor_jobs(repo):
+    """This repo's HTCondor CI jobs: [(id, status, runner name)]; status 1 idle, 2 running."""
+    out = subprocess.run(["condor_q", "-allusers", "-constraint", f'CiRepo == "{repo}"', "-af", "ClusterId", "JobStatus",
+                          "CiRunner"], capture_output=True, text=True, check=True).stdout
+    return [(f"{c}.0", int(s), r) for c, s, r in (l.split() for l in out.splitlines() if l.strip())]
+
+
+def submit(repo, labels):
+    name = f"condor-{repo.split('/')[1]}-{int(time.time() * 1000) % 10**10}"
+    if DRY:
+        print(f"would submit {name} for {repo} [{','.join(labels)}]"); return
+    jit = gh(f"/repos/{repo}/actions/runners/generate-jitconfig",
+             {"name": name, "runner_group_id": 1, "labels": labels, "work_folder": "_work"})["encoded_jit_config"]
+    os.makedirs(SPOOL, mode=0o700, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=SPOOL, prefix=name + ".", suffix=".jit", delete=False) as f:
+        f.write(jit)   # a file the job carries, not an argument: condor_q shows arguments to everyone
+    sub = "\n".join([
+        "universe = vanilla", "executable = /usr/local/lib/ci/ci-runner-job", f"transfer_input_files = {f.name}",
+        f"arguments = {os.path.basename(f.name)}", "should_transfer_files = YES", "when_to_transfer_output = ON_EXIT",
+        "+IsCI = true", f'+CiRepo = "{repo}"', f'+CiRunner = "{name}"', "requirements = (HasCI =?= True)",
+        "request_cpus = 4", "request_memory = 8GB", "request_disk = 20GB",
+        f"log = {SPOOL}/condor.log", f"output = {SPOOL}/{name}.out", f"error = {SPOOL}/{name}.out",
+        # a runner still waiting in HTCondor after 6 h has missed its job: GitHub cancels queued jobs at 24 h anyway
+        "periodic_remove = (JobStatus == 1) && (time() - QDate > 21600)", "queue", ""])
+    r = subprocess.run(["condor_submit", "-terse"], input=sub, capture_output=True, text=True)
+    print(f"{repo}: submitted {name}: {r.stdout.strip() or r.stderr.strip()}", flush=True)
+
+
+def remove(repo, job, runner):
+    if DRY:
+        print(f"would remove {job} ({runner}) for {repo}"); return
+    subprocess.run(["condor_rm", job], capture_output=True)
+    for r in gh(f"/repos/{repo}/actions/runners?per_page=100")["runners"]:
+        if r["name"] == runner and not r["busy"]:
+            gh(f"/repos/{repo}/actions/runners/{r['id']}", method="DELETE")
+    print(f"{repo}: removed {job} ({runner}): no job left for it", flush=True)
+
+
+def once():
+    for line in open(CONF):
+        if not line.strip() or line.startswith("#"):
+            continue
+        repo, labels = line.split()[0], line.split()[1].split(",")
+        try:
+            want, jobs = queued_jobs(repo, labels), condor_jobs(repo)
+            idle = [j for j in jobs if j[1] == 1]
+            for _ in range(want - len(idle)):
+                submit(repo, labels)
+            for job, _, runner in idle[max(want, 0):]:
+                remove(repo, job, runner)
+            if DRY:
+                print(f"{repo}: {want} queued at GitHub, {len(idle)} waiting / {len(jobs) - len(idle)} running in HTCondor")
+        except Exception as e:   # one repo or one bad poll must not stop the others
+            print(f"{repo}: {e}", file=sys.stderr, flush=True)
+
+
+if __name__ == "__main__":
+    once() if DRY else None
+    while not DRY:
+        once(); time.sleep(POLL)
