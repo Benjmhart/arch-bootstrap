@@ -21,7 +21,19 @@ why() {
   return 0
 }
 [ "${1:-}" = --why ] && { why; exit 0; }   # what it would decide now, changing nothing
-hold() { systemctl set-property --runtime ci.slice AllowedCPUs="$1" MemoryHigh="$2"; }
+# The disk too (2026-12-04, Ben: Dicey Dungeons "freezing and stuttering"): CI's work dir is on the games disk since
+# 2026-12-01 (/srv/games/ci), and a surf-test Rust build there held I/O pressure at 66-70 % "full" under the game. The
+# disk is dm-crypt on BFQ, so ci.slice's IOWeight=10 does not reach it (kcryptd writes it on CI's behalf); io.max on the
+# dm device does, at submission. CI_IO per direction while held; nothing on a machine without $CI_DISK.
+CI_DISK=${CI_DISK:-/dev/mapper/games} CI_IO=${CI_IO:-10M}
+hold() {
+  if [ -b "$CI_DISK" ]; then
+    if [ "$1" ]; then set -- "$1" "$2" IOReadBandwidthMax="$CI_DISK $CI_IO" IOWriteBandwidthMax="$CI_DISK $CI_IO"
+    else set -- "$1" "$2" IOReadBandwidthMax= IOWriteBandwidthMax=; fi
+  else set -- "$1" "$2"; fi
+  c=$1 m=$2; shift 2
+  systemctl set-property --runtime ci.slice AllowedCPUs="$c" MemoryHigh="$m" "$@"
+}
 hold "" infinity; rm -f "$CI_HOLD"   # a restart after a crash mid-game starts from "all"
 on=""
 while :; do
