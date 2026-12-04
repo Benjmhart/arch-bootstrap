@@ -60,14 +60,17 @@ for f in "$st"/*.json; do
   [ -f "$f" ] || continue
   set -- $(jq -r '"\(.name) \(.fails // 0) \(.last_ok // "never")"' "$f" 2>/dev/null); [ $# -eq 3 ] || continue
   [ "$2" -ge 2 ] && echo "chore-failing $1 $2 $3"
-  if [ -s "$cdir/$1/max-age" ]; then
+  # Only where its timer runs: backup runs from micro alone, and an October state file elsewhere read "never" (2026-12-04)
+  if [ -s "$cdir/$1/max-age" ] && systemctl --user is-enabled --quiet "chore-$1.timer" 2>/dev/null; then
     max=$(cat "$cdir/$1/max-age"); age=never
     [ "$3" != never ] && age=$(( ( $(date +%s) - $(date -d "$3" +%s) ) / 3600 ))
     { [ "$age" = never ] || [ "$age" -gt "$max" ]; } && echo "chore-stale $1 $age $max"
   fi
 done
 systemctl --user list-units 'chore@*' --state=activating --no-legend --plain 2>/dev/null | awk '{print $1}' | while read -r u; do
-  t=$(systemctl --user show -p ActiveEnterTimestamp --value "$u"); h=$(( ( $(date +%s) - $(date -d "$t" +%s) ) / 3600 ))
+  # When this run started: InactiveExit. A oneshot never sets ActiveEnter, and `date -d ""` is midnight, so chores
+  # running for seconds at the 08:30 report read "running for 8 h" (2026-12-03)
+  t=$(systemctl --user show -p InactiveExitTimestamp --value "$u"); [ -n "$t" ] || continue; h=$(( ( $(date +%s) - $(date -d "$t" +%s) ) / 3600 ))
   [ "$h" -ge 4 ] && echo "chore-long ${u#chore@} $h"
 done
 # installed packages with a known security issue (arch-audit; fleet 59): how many, and which are already fixed in a
