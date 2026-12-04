@@ -1,10 +1,10 @@
 #!/bin/sh
 # ci-runner-job JITFILE -- an HTCondor job (ci-condor, station-maintenance fleet 64): one GitHub Actions job on this host.
-# Runs a just-in-time runner from a fresh copy of the runner in the job's scratch dir (HTCondor's per-job directory, gone
+# Runs a just-in-time runner from a fresh (symlinked) copy of the runner in the job's scratch dir (HTCondor's per-job directory, gone
 # after), so jobs never share _work or a registration. It takes one job and exits. The JIT config comes as a file,
 # not an argument: condor_q shows arguments to every user.
 set -eu
 jit=$(cat "$1"); rm -f "$1"
-cp -a /opt/actions-runner/. ./runner
+cp -as /opt/actions-runner/. ./runner   # symlinks: ~0 MB per job instead of the runner's ~200 MB
 cd runner
 exec ./run.sh --jitconfig "$jit"
