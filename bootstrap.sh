@@ -5128,6 +5128,24 @@ remove_kmscon() {
 # leaves that shell on tty1, where `startx` is the desktop; the other ttys still ask for a password. The disk unlock
 # (YubiKey or passphrase) still guards the machine at boot; after it, anyone at the TV is in.
 GAMES_AT_LOGIN="${GAMES_AT_LOGIN:-no}"
+# User units the dotfiles enable (a *.wants/ link in the repo) only start at the next login: carbon, up since
+# 2026-11-25, never ran desk-presence (enabled 2026-11-27), so its desk signal was blind for a week (station-maintenance
+# fleet 64, 2026-12-04). Start any that is enabled here and not running; one that ran and stopped (failed) is left
+# alone for a person to read.
+start_dotfile_user_units() {
+  local f u
+  [[ -n $(systemctl --user show -p Version --value 2>/dev/null) ]] || { ok "no user manager here: dotfile user units skipped"; return 0; }
+  while IFS= read -r f; do
+    u=${f##*/}
+    [[ -e $HOME/$f ]] || continue
+    systemctl --user is-active --quiet "$u" && continue
+    systemctl --user is-failed --quiet "$u" && { warn "$u failed: left alone (systemctl --user status $u)"; continue; }
+    if (( DRY_RUN )); then info "(dry run) would start $u"
+    else systemctl --user start "$u" && did "started $u (enabled by the dotfiles, not running)" || warn "could not start $u"; fi
+  done < <(git --git-dir="$DOTFILES_DIR" ls-tree -r --name-only HEAD -- .config/systemd/user 2>/dev/null | grep '\.wants/' || true)
+  return 0
+}
+
 setup_games_at_login() {
   local f=/etc/systemd/system/getty@tty1.service.d/games-autologin.conf
   if [[ $GAMES_AT_LOGIN != yes ]]; then
@@ -6618,6 +6636,7 @@ stage_services() {
   tune_storage_and_swap
   tune_disk_stalls
   harden_kernel
+  start_dotfile_user_units
   setup_ci_desk_yield
   apply_lean_profile
   set_console_font
