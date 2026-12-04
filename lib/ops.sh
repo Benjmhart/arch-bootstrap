@@ -146,7 +146,42 @@ login_ok() { with_secret login 0 check_login "${1:-}"; }
 # sudo_login: the checked login password into sudo's ticket here (one try, it is already known to be right).
 # Not `sudo -k -v`: with -k, sudo checks the password but does NOT store a ticket, so the next sudo asked again (it timed
 # out unseen, or a YubiKey touch answered it; micro 2026-11-15, twice). -k alone first drops any old ticket.
+# Run from another machine (`ops HOST` there; Ben 2026-12-04: "ops scripts on one system can be invoked from any other
+# system with ssh access, and the yubikey from that system will be used"): `ops` forwards that machine's sudo agent
+# (its YubiKey sk keys) and sets OPS_VIA=<that machine>. Then sudo here, and on every host ops_root_on reaches, asks
+# for a touch on OPS_VIA instead of a password. Not set: this machine's own key (ops_root_on) or the login password.
+OPS_VIA=${OPS_VIA:-}
+# _FWD: prints the forwarded agent socket holding a key of ben@$1 (newest first), as zsh's sudo-from finds it: sshd puts
+# forwarded agents in ~/.ssh/agent/ (or /tmp/ssh-*), and the shell's own SSH_AUTH_SOCK points at the local agent instead.
+# Keys keep the comment of the machine they were made on, so a chain (micro -> beast-arch -> surfboard) still names micro.
+_FWD='for s in $(ls -t ~/.ssh/agent/s.*.sshd.* /tmp/ssh-*/agent.* 2>/dev/null); do
+  SSH_AUTH_SOCK=$s ssh-add -l 2>/dev/null | grep -q "ben@$1 " && { echo "$s"; exit 0; }; done; exit 1'
+# _USE_KEY: point sudo on this machine at that key, as `sudo-from $1` does (pam_rssh reads the link; the pin holds it 10 min).
+_USE_KEY="s=\$(sh -c '$_FWD' sh \"\$1\") || { echo \"no forwarded key from \$1 on \$(uname -n)\"; exit 1; }
+ln -sfn \"\$s\" ~/.ssh/sudo-agent.sock && printf '%s\\n' \"\$1\" > \"\${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/sudo-agent.pin\""
+# ops_key: the agent socket (_KEY_SOCK) and machine (_KEY_HOST) whose YubiKey answers sudo in this run.
+ops_key() {
+  _KEY_HOST=$(uname -n) _KEY_SOCK=${XDG_RUNTIME_DIR:-/run/user/$UID}/ssh-sudo-agent.sock
+  [[ -n $OPS_VIA ]] && _KEY_SOCK=$(sh -c "$_FWD" sh "$OPS_VIA") && _KEY_HOST=$OPS_VIA
+  return 0
+}
+ops_use_key() { [[ -n $OPS_VIA ]] && sh -c "$_USE_KEY" sh "$OPS_VIA"; }
+# ops_root_on HOST 'COMMAND': COMMAND (one string, a shell command line) as root on HOST in ONE sudo: one touch on the
+# machine whose key this run uses (OPS_VIA's when started from there, else this one's). Its output shows here.
+ops_root_on() {
+  local h=$1 c=$2; ops_key
+  [[ -S $_KEY_SOCK ]] || attn "no YubiKey agent from $_KEY_HOST here: sudo on $h will ask for the login password"
+  printf '%s👉 touch the YubiKey on %s when it blinks (sudo on %s)%s\n' "${_Y:-}" "$_KEY_HOST" "$h" "${_0:-}"
+  ssh -t -o ControlPath=none -o ForwardAgent="$_KEY_SOCK" "$h" \
+    "sh -c $(printf '%q' "$_USE_KEY") sh $(printf '%q' "$_KEY_HOST") && sudo sh -c $(printf '%q' "$c")"
+}
+
 sudo_login() {
+  if ops_use_key; then   # started from another machine: its key, one touch for the whole run
+    sudo -k
+    printf '%s👉 touch the YubiKey on %s when it blinks (sudo on %s)%s\n' "${_Y:-}" "$OPS_VIA" "$(uname -n)" "${_0:-}"
+    sudo -v && sudo -n true 2>/dev/null; return
+  fi
   login_ok || return 3
   sudo -k
   printf '%s\n' "${_SECRET[login]}" | sudo -S -p '' -v 2>/dev/null && sudo -n true 2>/dev/null
