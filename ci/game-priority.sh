@@ -34,7 +34,30 @@ hold() {
   c=$1 m=$2; shift 2
   systemctl set-property --runtime ci.slice AllowedCPUs="$c" MemoryHigh="$m" "$@"
 }
+# Runners off while surfboard is taken (2026-12-04, nihongo-smash via arch-bootstrap): testvm-wait.sh made jobs wait in
+# "Set up runner", and GitHub counts that against timeout-minutes, so they were cancelled before they ran (a 2-min
+# branch-policy job twice, a 25-min one once). A runner that is stopped takes no job: it stays queued at GitHub, where
+# waiting is free, or goes to the repo's other runners (beast-arch). So while a game, the desk, a shell, a test VM, an
+# Actions job or a surf-test run has surfboard, each IDLE runner is stopped; all of them start again when it is free.
+# A runner with a job (a Runner.Worker in its unit's cgroup) is never stopped. ponytail: a job taken in the instant
+# between that check and the stop is lost (the runner cancels it); testvm-wait.sh still holds any that slip through.
+PARKED=/run/ci-parked
+runner_units() { systemctl list-units --plain --no-legend --all 'actions.runner.*.service' | awk '{print $1}'; }
+has_job() {
+  for p in $(cat /sys/fs/cgroup/ci.slice/"$1"/cgroup.procs 2>/dev/null); do [ "$(cat /proc/$p/comm 2>/dev/null)" = Runner.Worker ] && return 0; done; return 1; }
+taken() { [ -n "$1" ] || pgrep -x qemu-system-x86 >/dev/null || pgrep -x Runner.Worker >/dev/null || pgrep -f '[c]i-run env CARGO_TARGET_DIR' >/dev/null; }
+park() {
+  if taken "$1"; then
+    for u in $(runner_units); do
+      systemctl is-active --quiet "$u" || continue; has_job "$u" && continue
+      systemctl stop "$u" && echo "$u" >> "$PARKED" && echo "runner parked while surfboard is taken: $u"
+    done
+  elif [ -s "$PARKED" ]; then
+    for u in $(sort -u "$PARKED"); do systemctl start "$u" && echo "runner back: $u"; done; rm -f "$PARKED"
+  fi
+}
 hold "" infinity; rm -f "$CI_HOLD"   # a restart after a crash mid-game starts from "all"
+[ -s "$PARKED" ] && for u in $(sort -u "$PARKED"); do systemctl start "$u"; done; rm -f "$PARKED"
 on=""
 while :; do
   w=$(why)
@@ -45,5 +68,6 @@ while :; do
     hold "" infinity && echo "nobody is using surfboard: CI gets every CPU and all memory again"
     rm -f "$CI_HOLD"; on=""
   fi
+  park "$w"
   sleep 5
 done
