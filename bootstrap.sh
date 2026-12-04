@@ -2989,10 +2989,12 @@ clone_projects() {
 # ~/.zshrc with its template, which would clobber the dotfiles' copy. Plugins are
 # cloned only if .zshrc actually names them in its plugins=(...) line.
 OMZ_REMOTE="https://github.com/ohmyzsh/ohmyzsh.git"
+# "url commit": each plugin is checked out at a pinned commit (Ben 2026-12-04, after the fpush reviewer flagged
+# that they load whatever upstream has into every shell). To update, read upstream's diff and change the commit.
 declare -A OMZ_EXTERNAL_PLUGINS=(
-  [zsh-autosuggestions]="https://github.com/zsh-users/zsh-autosuggestions.git"
-  [zsh-syntax-highlighting]="https://github.com/zsh-users/zsh-syntax-highlighting.git"
-  [fzf-tab]="https://github.com/Aloxaf/fzf-tab.git"   # tab completion through fzf (Ben 2026-12-03)
+  [zsh-autosuggestions]="https://github.com/zsh-users/zsh-autosuggestions.git 85919cd1ffa7d2d5412f6d3fe437ebdbeeec4fc5"
+  [zsh-syntax-highlighting]="https://github.com/zsh-users/zsh-syntax-highlighting.git 0bfcb582e71d3abe604ce67bc0fe5a21f377507e"
+  [fzf-tab]="https://github.com/Aloxaf/fzf-tab.git 24105b15714bfec37989ed5c5b6e60f572253019"   # tab completion through fzf (Ben 2026-12-03)
 )
 
 # Put mozc in fcitx5's input-method group. The group lives in
@@ -3065,14 +3067,18 @@ install_oh_my_zsh() {
 
   local zshrc="$HOME/.zshrc" plugins_line="" name
   [[ -f $zshrc ]] && plugins_line="$(grep -E '^[[:space:]]*plugins=\(' "$zshrc" || true)"
+  local url sha
   for name in "${!OMZ_EXTERNAL_PLUGINS[@]}"; do
     [[ " ${plugins_line//[()=]/ } " == *" $name "* ]] || continue
     local pdir="${ZSH_CUSTOM:-$zdir/custom}/plugins/$name"
-    if [[ -d $pdir ]]; then
-      ok "oh-my-zsh plugin $name present"
+    read -r url sha <<<"${OMZ_EXTERNAL_PLUGINS[$name]}"
+    if [[ $(git -C "$pdir" rev-parse HEAD 2>/dev/null) == "$sha" ]]; then
+      ok "oh-my-zsh plugin $name at ${sha:0:7}"
+    elif { [[ -d $pdir/.git ]] || run git clone -q "$url" "$pdir"; } \
+         && run git -C "$pdir" fetch -q origin "$sha" && run git -C "$pdir" -c advice.detachedHead=false checkout -q "$sha"; then
+      did "oh-my-zsh plugin $name at ${sha:0:7} (pinned)"
     else
-      run git clone --depth 1 "${OMZ_EXTERNAL_PLUGINS[$name]}" "$pdir"
-      did "cloned oh-my-zsh plugin $name"
+      warn "oh-my-zsh plugin $name: could not check out ${sha:0:7} -- next run"
     fi
   done
 }
@@ -6763,6 +6769,7 @@ stage_services() {
   # Here, not in toolchains: fpush runs this stage by default, so plugins follow their releases (beast-arch 118/119).
   install_tui_plugins
   install_barva
+  [[ -f ${ZSH:-$HOME/.oh-my-zsh}/oh-my-zsh.sh ]] && install_oh_my_zsh   # every run: a new plugin or pin reaches set-up machines (fzf-tab never did, 2026-12-04)
   install_agent_upgrade
   install_herdr_decide
   install_keybind_find
