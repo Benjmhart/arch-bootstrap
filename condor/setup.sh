@@ -1,0 +1,113 @@
+#!/bin/bash
+# condor/setup.sh ROLE CM TARBALL [RUNNER_TGZ] -- as root, from arch-bootstrap's setup_condor (station-maintenance fleet 64).
+# ROLE cm (central manager + submit + execute: beast-arch) or execute. CM = the central manager's tailnet address.
+# TARBALL = the HTCondor tarball, already signature- and checksum-checked by the caller. RUNNER_TGZ = the GitHub Actions
+# runner (checked too): execute hosts run CI as the `ci` user from /opt/actions-runner.
+# Changes only what differs, and never restarts a running condor (that would evict its jobs): config changes go in by
+# condor_reconfig. Prints one line per change; nothing when all is current.
+set -euo pipefail
+role=$1 cm=$2 tgz=$3 rtgz=${4:-}
+here=$(cd "$(dirname "$0")" && pwd) h=$(uname -n) me=$(tailscale ip -4)
+said() { echo "condor: $*"; }
+# put FILE MODE (content on stdin): write when different; exit 1 = unchanged
+put() { local t; t=$(mktemp); cat > "$t"; if cmp -s "$t" "$1"; then rm -f "$t"; return 1; fi
+  install -D -m "$2" "$t" "$1"; rm -f "$t"; said "wrote $1"; }
+
+# 1. the release: /opt/<top>, /opt/condor -> it. awk, not head: head SIGPIPEs tar under pipefail (2026-12-04).
+top=$(tar -tzf "$tgz" | awk -F/ 'NR == 1 {print $1}')
+[ -d "/opt/$top" ] || { tar -xzf "$tgz" -C /opt; said "installed $top"; }
+[ "$(readlink /opt/condor)" = "/opt/$top" ] || { ln -sfn "/opt/$top" /opt/condor; said "/opt/condor -> $top"; }
+# condor_startd/starter need libselinux.so.1, which Arch lacks; the tarball carries one (2026-12-04).
+ldconfig -p | grep -q '^[[:space:]]*libselinux\.so\.1 ' \
+  || ln -sfn /opt/condor/usr/x86_64/utils/lib/libselinux.so.1 /opt/condor/usr/lib64/condor/libselinux.so.1
+for b in /opt/condor/usr/bin/condor_*; do [ "$(readlink "/usr/local/bin/${b##*/}")" = "$b" ] || ln -sfn "$b" /usr/local/bin/; done
+id condor >/dev/null 2>&1 || { useradd --system --user-group --home-dir /var/lib/condor --shell /usr/bin/nologin condor; said "user condor"; }
+ex=/var/lib/condor/execute; [ -d /srv/games/ci ] && ex=/srv/games/ci/condor/execute   # surfboard: the HDD, not the SSD
+install -d -o condor -g condor /var/log/condor /var/lib/condor /var/lib/condor/spool /var/lock/condor "$ex"
+install -d -m 755 /etc/condor/config.d; install -d -m 700 /etc/condor/tokens.d /etc/condor/passwords.d
+
+# 2. the CI account and runner (execute hosts; beast-arch is one too). docker: nihongo's tests start a postgres service
+# container, root-equivalent, as Ben accepted for the runner user (2026-10-08; again 2026-12-04).
+ci=no
+if [ -n "$rtgz" ]; then
+  ci=yes
+  id ci >/dev/null 2>&1 || { useradd --system --create-home --home-dir /var/lib/ci --shell /bin/bash ci; said "user ci"; }
+  getent group docker >/dev/null && ! id -nG ci | grep -qw docker && { usermod -aG docker ci; said "ci joins docker"; }
+  rv=$(basename "$rtgz" .tar.gz); rv=${rv##*-}
+  if [ "$(cat /opt/actions-runner/.version 2>/dev/null)" != "$rv" ]; then
+    rm -rf /opt/actions-runner.new; mkdir -p /opt/actions-runner.new; tar -xzf "$rtgz" -C /opt/actions-runner.new
+    echo "$rv" > /opt/actions-runner.new/.version; rm -rf /opt/actions-runner; mv /opt/actions-runner.new /opt/actions-runner
+    said "actions runner $rv"
+  fi
+  put /usr/local/lib/ci/ci-runner-job 755 < "$here/../ci/ci-runner-job" || true
+  command -v rustup >/dev/null && ! runuser -u ci -- rustup default >/dev/null 2>&1 && { runuser -u ci -- rustup -q default stable; said "ci: rust stable"; }
+fi
+
+# 3. config. Policy: the person at the machine first (desk-busy). Other jobs suspend at once; CI jobs never do: a stopped
+# runner stops heart-beating and GitHub fails the job, so they keep running inside ci.slice, whose hold (game-priority:
+# 2 CPUs, 8G, 10M disk) keeps the desk and games first. One CI job per host (CiSlots), as surfboard's one-at-a-time rule.
+sed 's#^RELEASE_DIR *=.*#RELEASE_DIR = /opt/condor/usr#; s#^LOCAL_CONFIG_DIR *=.*#LOCAL_CONFIG_DIR = /etc/condor/config.d#' \
+  /opt/condor/etc/condor/condor_config | put /etc/condor/condor_config 644 && changed=1 || true
+{
+  echo "# Written by arch-bootstrap (condor/setup.sh, station-maintenance fleet 64). Edit there, not here."
+  echo "CONDOR_HOST = $cm"; echo "NETWORK_INTERFACE = $me"; echo "USE_SHARED_PORT = True"
+  echo "UID_DOMAIN = fleet"; echo "TRUST_UID_DOMAIN = True"; echo "SOFT_UID_DOMAIN = True"
+  echo "FILESYSTEM_DOMAIN = \$(FULL_HOSTNAME)"; echo "EXECUTE = $ex"
+  if [ "$role" = cm ]; then echo "use role:get_htcondor_central_manager"; echo "use role:submit"; echo "use role:execute"
+  else echo "use role:get_htcondor_execute"; fi
+  echo "use FEATURE : PartitionableSlot"
+  echo "FleetHost = \"$h\""; echo "HasKVM = $([ -e /dev/kvm ] && echo True || echo False)"
+  echo "HasTestVMs = $([ "$h" = surfboard ] && echo True || echo False)"; echo "HasCI = $([ $ci = yes ] && echo True || echo False)"
+  echo "MACHINE_RESOURCE_CiSlots = 1"
+  echo "STARTD_ATTRS = \$(STARTD_ATTRS) FleetHost HasKVM HasTestVMs HasCI"
+  cat <<'POL'
+STARTD_CRON_JOBLIST = $(STARTD_CRON_JOBLIST) DESK
+STARTD_CRON_DESK_EXECUTABLE = /bin/cat
+STARTD_CRON_DESK_ARGS = /run/condor-desk/busy
+STARTD_CRON_DESK_PERIOD = 5s
+STARTD_CRON_DESK_MODE = periodic
+FleetTimer = (time() - EnteredCurrentActivity)
+WANT_SUSPEND = (TARGET.IsCI =!= True)
+WANT_VACATE = True
+START = (DeskBusy =!= True)
+SUSPEND = (DeskBusy =?= True) && (TARGET.IsCI =!= True)
+CONTINUE = (DeskBusy =!= True) && ($(FleetTimer) > 300)
+PREEMPT = (Activity == "Suspended") && ($(FleetTimer) > 1800)
+KILL = (Activity == "Vacating") && ($(FleetTimer) > 600)
+MAXJOBRETIREMENTTIME = ifThenElse(TARGET.IsCI =?= True, 7200, 0)
+POL
+} | put /etc/condor/config.d/50-fleet.conf 644 && changed=1 || true
+
+# 4. units
+put /usr/local/lib/condor-desk-busy 755 < "$here/desk-busy" && desk=1 || desk=
+put /etc/systemd/system/condor-desk.service 644 <<'U' && units=1 || true
+# Written by arch-bootstrap (condor/setup.sh): the desk signal for HTCondor (/run/condor-desk/busy)
+[Unit]
+Description=HTCondor desk signal: the person at this machine first (fleet 64)
+[Service]
+ExecStart=/bin/sh /usr/local/lib/condor-desk-busy
+Restart=always
+RestartSec=10
+[Install]
+WantedBy=multi-user.target
+U
+{ sed 's#^ExecStart=.*#ExecStart=/opt/condor/usr/sbin/condor_master -f#; s#^EnvironmentFile=.*#Environment=CONDOR_CONFIG=/etc/condor/condor_config#' \
+    /opt/condor/usr/lib/systemd/system/condor.service |
+  sed 's#^\[Unit\]#[Unit]\nRequires=condor-desk.service\nAfter=condor-desk.service#' |
+  if systemctl cat ci.slice >/dev/null 2>&1; then sed 's#^\[Service\]#[Service]\nSlice=ci.slice#'; else cat; fi |
+  if [ -d /srv/games/ci ]; then sed 's#^\[Unit\]#[Unit]\nRequiresMountsFor=/srv/games#'; else cat; fi
+} | put /etc/systemd/system/condor.service 644 && units=1 || true
+[ -n "${units:-}" ] && systemctl daemon-reload
+[ -n "$desk" ] && systemctl is-active -q condor-desk && systemctl restart condor-desk   # the loop only, not condor
+systemctl is-enabled -q condor-desk || systemctl enable -q --now condor-desk
+if ! systemctl is-active -q condor; then
+  [ -s /etc/condor/tokens.d/fleet-pool ] || [ "$role" = cm ] || said "no pool token yet (/etc/condor/tokens.d/fleet-pool): this host joins once it has one"
+  systemctl enable -q --now condor; said "started"
+elif [ -n "${changed:-}" ]; then
+  /opt/condor/usr/sbin/condor_reconfig >/dev/null && said "reconfigured (jobs keep running)"
+  # A new machine resource (CiSlots) needs the startd restarted: only while it runs no job, else at the next idle fpush.
+  if ! /opt/condor/usr/bin/condor_status -direct "slot1@$h" -af CiSlots 2>/dev/null | grep -q '[0-9]'; then
+    if /opt/condor/usr/bin/condor_status -direct "slot1@$h" -af State 2>/dev/null | grep -q Claimed; then said "CiSlots waits for the startd to be idle"
+    else /opt/condor/usr/sbin/condor_restart -startd >/dev/null && said "startd restarted for CiSlots (no jobs)"; fi
+  fi
+fi

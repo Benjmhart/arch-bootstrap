@@ -5152,6 +5152,51 @@ start_dotfile_user_units() {
   return 0
 }
 
+# HTCondor: the tailnet's job scheduler, the person at each machine first (station-maintenance fleet 64; Ben 2026-12-03
+# "lets try HTCondor", 2026-12-04 "let's migrate ci to use condor jobs"). CONDOR_ROLE (bootstrap.conf): cm on the
+# central manager, execute on the others, empty = none. CONDOR_CM = the central manager's tailnet address. The 26.0 LTS
+# tarball is checked against the OSG 26 signing key's signature and its checksum before root sees it. CONDOR_CI=yes
+# also installs the `ci` user and the Actions runner; on the cm, CI_CONDOR_REPOS turns on ci-condor (queued GitHub
+# jobs as HTCondor jobs), with the token Ben stored in ~/.config/ci-condor/github-token.
+CONDOR_ROLE="${CONDOR_ROLE:-}" CONDOR_CM="${CONDOR_CM:-}" CONDOR_CI="${CONDOR_CI:-no}" CI_CONDOR_REPOS="${CI_CONDOR_REPOS:-}"
+CONDOR_FPR=F2F6CDBFE4871F85CF23B9EDE7EE3E794C458860 CONDOR_URL=https://htcss-downloads.chtc.wisc.edu
+RUNNER_VERSION=2.338.2 RUNNER_SHA256=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
+setup_condor() {
+  [[ -n $CONDOR_ROLE ]] || return 0
+  [[ -n $CONDOR_CM ]] || { warn "CONDOR_ROLE=$CONDOR_ROLE without CONDOR_CM: HTCondor skipped"; return 0; }
+  (( DRY_RUN )) && { info "(dry run) would set up HTCondor ($CONDOR_ROLE)"; return 0; }
+  local c=$HOME/.cache/condor g sum rt=
+  mkdir -p "$c"; g=$(mktemp -d)
+  if curl -fsSL -o "$g/key" $CONDOR_URL/repo/keys/HTCondor-26.0-Key && curl -fsSL -o "$g/sums.gpg" $CONDOR_URL/tarball/26.0/current/sha256sum.txt.gpg &&
+     GNUPGHOME=$g gpg -q --import "$g/key" 2>/dev/null &&
+     GNUPGHOME=$g gpg --status-fd 1 -o "$g/sums" -d "$g/sums.gpg" 2>/dev/null | grep -q "VALIDSIG $CONDOR_FPR "; then
+    sum=$(grep ' condor-[0-9.]*-x86_64_AlmaLinux10-stripped.tar.gz$' "$g/sums" | cut -d' ' -f1)
+  else warn "HTCondor: the checksums are not signed by $CONDOR_FPR (or the download failed): skipped"; rm -rf "$g"; return 0; fi
+  rm -rf "$g"
+  echo "$sum  $c/condor.tgz" | sha256sum -c --quiet 2>/dev/null ||
+    { curl -fsSL -o "$c/condor.tgz" $CONDOR_URL/tarball/26.0/current/condor-x86_64_AlmaLinux10-stripped.tar.gz &&
+      echo "$sum  $c/condor.tgz" | sha256sum -c --quiet; } || { warn "HTCondor tarball: checksum mismatch: skipped"; return 0; }
+  if [[ $CONDOR_CI == yes ]]; then
+    rt=$c/actions-runner-linux-x64-$RUNNER_VERSION.tar.gz
+    echo "$RUNNER_SHA256  $rt" | sha256sum -c --quiet 2>/dev/null ||
+      { curl -fsSL -o "$rt" https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/actions-runner-linux-x64-$RUNNER_VERSION.tar.gz &&
+        echo "$RUNNER_SHA256  $rt" | sha256sum -c --quiet; } || { warn "Actions runner: checksum mismatch: CI left out"; rt=; }
+  fi
+  run sudo bash "$SCRIPT_DIR/condor/setup.sh" "$CONDOR_ROLE" "$CONDOR_CM" "$c/condor.tgz" $rt || { warn "HTCondor setup failed (read above)"; return 0; }
+  if [[ $CONDOR_ROLE == cm && -n $CI_CONDOR_REPOS && -s $HOME/.config/ci-condor/github-token ]]; then
+    printf '%s\n' $CI_CONDOR_REPOS | tr '|' ' ' | run sudo install -D -m 644 /dev/stdin /etc/ci-condor/repos
+    run sudo install -D -m 600 -o ci -g ci "$HOME/.config/ci-condor/github-token" /etc/ci-condor/github-token
+    run sudo install -D -m 755 "$SCRIPT_DIR/ci/ci-condor" /usr/local/lib/ci/ci-condor
+    printf '%s\n' "# Written by arch-bootstrap (setup_condor; station-maintenance fleet 64)" "[Unit]" \
+      "Description=ci-condor: queued GitHub Actions jobs as HTCondor jobs" "After=condor.service network-online.target" \
+      "[Service]" "User=ci" "ExecStart=/usr/local/lib/ci/ci-condor" "Restart=always" "RestartSec=30" \
+      "[Install]" "WantedBy=multi-user.target" | run sudo install -D -m 644 /dev/stdin /etc/systemd/system/ci-condor.service
+    run sudo systemctl daemon-reload
+    run sudo systemctl enable --now ci-condor.service && run sudo systemctl restart ci-condor.service && did "ci-condor runs ($(printf '%s ' $CI_CONDOR_REPOS | wc -w) repos)"
+  fi
+  return 0
+}
+
 setup_games_at_login() {
   local f=/etc/systemd/system/getty@tty1.service.d/games-autologin.conf
   if [[ $GAMES_AT_LOGIN != yes ]]; then
@@ -6643,6 +6688,7 @@ stage_services() {
   tune_disk_stalls
   harden_kernel
   start_dotfile_user_units
+  setup_condor
   setup_ci_desk_yield
   apply_lean_profile
   set_console_font

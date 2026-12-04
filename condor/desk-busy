@@ -1,0 +1,21 @@
+#!/bin/sh
+# condor/desk-busy (arch-bootstrap setup_condor; station-maintenance fleet 64): is the person at this machine? Every 5 s, as root, into /run/condor-desk/busy (world-
+# readable) for the startd cron (runs as condor, cannot read /run/user/1000). Busy = jobs suspend at once.
+#   all hosts: desk-presence's desk-local = 1 (input in 10 min, screen unlocked, a game or a stream), or ? (can't tell)
+#   surfboard: /run/ci-hold (a game), an Actions job of a per-repo runner service (not one HTCondor runs) or a surf-test run
+#   carbon:    home-only.target inactive (away from home or on battery: no heavy work, fleet 45)
+# A missing desk-local (no desk-presence running) is busy, except on carbon at home (lid closed, docked).
+mkdir -p /run/condor-desk; f=/run/condor-desk/busy; h=$(uname -n)
+while :; do
+  why=
+  d=$(cat /run/user/1000/desk-local 2>/dev/null) || d=none
+  case $d in 1) why="at the desk" ;; '?') why="desk unknown" ;; none) [ "$h" = carbon ] || why="no desk signal" ;; esac
+  if [ "$h" = surfboard ]; then
+    [ -e /run/ci-hold ] && why="${why:+$why, }game (ci-hold)"
+    for w in $(pgrep -x Runner.Worker); do grep -q '/actions\.runner\.' /proc/$w/cgroup 2>/dev/null && { why="${why:+$why, }an Actions job"; break; }; done
+    pgrep -f '[c]i-run env CARGO_TARGET_DIR' >/dev/null && why="${why:+$why, }a surf-test run"
+  fi
+  if [ "$h" = carbon ] && ! systemctl --user -M ben@ is-active -q home-only.target 2>/dev/null; then why="${why:+$why, }away or on battery"; fi
+  if [ -n "$why" ]; then printf 'DeskBusy = true\nDeskWhy = "%s"\n' "$why"; else printf 'DeskBusy = false\nDeskWhy = "idle"\n'; fi > $f.tmp
+  chmod 644 $f.tmp; mv $f.tmp $f; sleep 5
+done
