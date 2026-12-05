@@ -5,6 +5,9 @@
 # not an argument: condor_q shows arguments to every user.
 set -eu
 jit=$(cat "$1"); rm -f "$1"
+# HTCondor starts a job with almost no environment (no PATH, no HOME): the first run failed in actions/checkout with
+# "tar: command not found" (2026-12-04). The tools are system-wide; rustup's toolchains live in the ci user's home.
+u=$(id -un); export USER="$u" HOME="$(getent passwd "$u" | cut -d: -f6)" PATH=/usr/local/sbin:/usr/local/bin:/usr/bin LANG=C.UTF-8
 # A real copy per job (674 MB, deleted with the job dir). NOT symlinks (cp -as, until 2026-12-04): the runner takes its
 # root from its binary's real path, so it wrote _diag and run-helper.sh into /opt/actions-runner, was refused, and
 # run.sh exited 0 ("Exiting runner...") within 3 s: every HTCondor job "succeeded" and no CI job ever ran. Not hard
