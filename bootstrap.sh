@@ -1202,7 +1202,9 @@ remove_debug_packages() {
 # pacman_cache_on_home: where / is small (install.sh gives a disk under 320 GiB a 32 GiB root: micro, media-center) and
 # /home is its own filesystem, pacman's package cache lives on /home. On micro it held 4.8G of the 32G root (Ben
 # 2026-11-06, station-maintenance micro 17). paccache reads CacheDir through pacman-conf, so its weekly trim follows.
-ROOT_SMALL_GB=${ROOT_SMALL_GB:-40}
+# 64 since 2026-12-05 (station-maintenance fleet 39): the 45-49G roots of surfboard, beast-arch and carbon each carried
+# 7-8G of cache (one copy of every installed package) and surfboard's / was 80% full; /home has 280-490G free on each.
+ROOT_SMALL_GB=${ROOT_SMALL_GB:-64}
 pacman_cache_on_home() {
   local f=/etc/pacman.d/fleet-cache.conf dir=/home/pacman-cache old=/var/cache/pacman/pkg size
   size=$(df --output=size -BG / | tail -1 | tr -dc 0-9)
