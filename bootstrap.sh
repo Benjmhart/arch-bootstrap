@@ -4734,6 +4734,16 @@ Environment=OLLAMA_VULKAN=1" "ollama: Vulkan on"; then
     run sudo systemctl daemon-reload
   fi
 
+  # The weekly keyring refresh (Persistent timer) runs the moment a laptop wakes from suspend, before the Wi-Fi is
+  # back: network-online.target stays reached across a suspend, so its After= doesn't help. It failed and retried
+  # 5 min later (micro 2026-12-01 23:53, a failed unit in fleet-health). Wait up to 2 min for NetworkManager first.
+  if pacman -Qq networkmanager >/dev/null 2>&1 && put_etc_file /etc/systemd/system/archlinux-keyring-wkd-sync.service.d/wait-online.conf \
+"# Written by arch-bootstrap (install_system_dropins).
+[Service]
+ExecStartPre=-/usr/bin/nm-online -q -t 120" "keyring refresh waits for the network"; then
+    run sudo systemctl daemon-reload
+  fi
+
   # The weekly pacman cache cleanup keeps 1 version per package, not 3, and drops packages no longer installed
   # (Ben 2026-10-17, station-maintenance beast-arch 116: /var/cache/pacman held 5.3 G on a full root). The repos are
   # pinned to the Arch Linux Archive, so any older version can be fetched again for a downgrade.
