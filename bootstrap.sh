@@ -5185,7 +5185,9 @@ setup_condor() {
   run sudo bash "$SCRIPT_DIR/condor/setup.sh" "$CONDOR_ROLE" "$CONDOR_CM" "$c/condor.tgz" $rt || { warn "HTCondor setup failed (read above)"; return 0; }
   if [[ $CONDOR_ROLE == cm && -n $CI_CONDOR_REPOS && -s $HOME/.config/ci-condor/github-token ]]; then
     printf '%s\n' $CI_CONDOR_REPOS | tr '|' ' ' | run sudo install -D -m 644 /dev/stdin /etc/ci-condor/repos
-    run sudo install -D -m 600 -o ci -g ci "$HOME/.config/ci-condor/github-token" /etc/ci-condor/github-token
+    for t in "$HOME"/.config/ci-condor/github-token*; do  # github-token.<owner>: an org's own token (confluence-consist)
+      [[ -f $t ]] && run sudo install -D -m 600 -o ci -g ci "$t" "/etc/ci-condor/${t##*/}"
+    done
     run sudo install -D -m 755 "$SCRIPT_DIR/ci/ci-condor" /usr/local/lib/ci/ci-condor
     printf '%s\n' "# Written by arch-bootstrap (setup_condor; station-maintenance fleet 64)" "[Unit]" \
       "Description=ci-condor: queued GitHub Actions jobs as HTCondor jobs" "After=condor.service network-online.target" \

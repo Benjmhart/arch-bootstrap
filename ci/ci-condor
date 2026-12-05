@@ -10,7 +10,8 @@ Runners left over when GitHub's queue empties (another runner took the job) are 
 
   ci-condor            run (systemd: ci-condor.service, User=ci)
   ci-condor --dry-run  print what it would submit or remove, change nothing (any user who can read the token)
-CONF: /etc/ci-condor/repos ("owner/repo label,label,..." per line). Token: /etc/ci-condor/github-token (0600, ci).
+CONF: /etc/ci-condor/repos ("owner/repo label,label,..." per line). Token: /etc/ci-condor/github-token (0600, ci);
+      github-token.<owner> if present, for an owner the main token cannot reach (an org: one owner per fine-grained token).
 """
 import json, os, subprocess, sys, tempfile, time, urllib.request
 
@@ -20,10 +21,15 @@ SPOOL = os.environ.get("CI_CONDOR_SPOOL", os.path.expanduser("~/ci-condor"))
 POLL, DRY = 20, "--dry-run" in sys.argv
 
 
+def token(path):
+    owned = TOKEN + "." + path.split("/")[2] if path.startswith("/repos/") else TOKEN
+    return open(owned if os.path.exists(owned) else TOKEN).read().strip()
+
+
 def gh(path, body=None, method=None):
     req = urllib.request.Request("https://api.github.com" + path, method=method or ("POST" if body is not None else "GET"),
                                  data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Authorization": "Bearer " + open(TOKEN).read().strip(),
+                                 headers={"Authorization": "Bearer " + token(path),
                                           "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.loads(r.read() or b"null")
