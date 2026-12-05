@@ -11,7 +11,7 @@ python-pystray
 # Off micro only (Ben 2026-11-06, station-maintenance micro 17: its 32G root); pkglist-aur.txt has them "# not: micro".
 zoom          # only: micro, media-center   (media-center: Ben 2026-11-16, fleet 39)
 lightworks    # unused (Ben 2026-11-12); off micro since 2026-11-06
-rambox-pro-bin   # only: micro
+rambox-pro-bin   # only: micro, media-center
 # plymouth: tried as the boot screen 2026-11-07, retired the same day (station-maintenance carbon 12).
 plymouth
 cbatticon             # battery on xmobar instead (dotfiles 6a1cdd0; Ben 2026-11-08)
@@ -22,10 +22,19 @@ ascii-rain-git
 # (its cef goes with it: -Rns); godot off micro (pkglist-userspace.txt has the matching only:/not:).
 claude-desktop
 obs-studio    # not: beast-arch
-godot         # only: micro
+godot         # only: micro, media-center
 # Keymapp 1 (AUR zsa-keymapp-bin 1.3.7): replaced by Keymapp 2 from ZSA's .deb, install_keymapp (Ben 2026-11-28).
 zsa-keymapp-bin       # only: beast-arch
 # mpv-thumbfast-git, mpv-sponsorblock-minimal-git (2026-12-03): -git builds never match a pin and stopped that fpush at
 # stage aur; the dotfiles carry both scripts at fixed commits instead (.config/mpv/scripts, dotfiles 4552007).
 mpv-thumbfast-git
 mpv-sponsorblock-minimal-git
+# media-center is the package cache, media server and YouTube via mpv, nothing else (Ben 2026-12-05, station-maintenance
+# fleet 39): its desktop apps go. The install lists carry the matching "# not: media-center". Vivaldi stays (wl reads
+# its YouTube cookies), as do docker (a running container), handy and localsend.
+chromium         # only: media-center
+google-chrome    # only: media-center
+firefox          # only: media-center
+signal-desktop   # only: media-center
+kdenlive         # only: media-center
+flowblade        # only: media-center

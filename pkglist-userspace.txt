@@ -11,7 +11,7 @@ brightnessctl         # the laptop brightness keys (dotfiles bin/brightness; Ben
 btop
 bubblewrap
 bun                   # only: beast-arch
-chromium
+chromium   # not: media-center
 clamav
 clang
 cliphist
@@ -35,9 +35,9 @@ fcitx5-mozc
 fcitx5-qt
 fd
 feh
-firefox
+firefox   # not: media-center
 flameshot
-flowblade
+flowblade   # not: media-center
 fontconfig
 freetype2
 fuzzel
@@ -51,12 +51,12 @@ glow
 gnome-keyring
 go
 # godot: not on micro (Ben 2026-11-16, station-maintenance fleet 39); pkglist-remove.txt takes it off there.
-godot        # not: micro
+godot        # not: micro, media-center
 grim
 gst-plugin-pipewire
 inotify-tools
 jq
-kdenlive
+kdenlive   # not: media-center
 keepassxc
 kernel-modules-hook   # keeps the running kernel's modules through a kernel upgrade (Ben 2026-11-14); see stage_packages
 kvantum
@@ -125,7 +125,7 @@ rustup
 sccache
 shellcheck
 shfmt
-signal-desktop
+signal-desktop   # not: media-center
 slurp
 smartmontools
 squashfs-tools

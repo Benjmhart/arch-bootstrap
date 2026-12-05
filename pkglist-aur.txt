@@ -13,7 +13,7 @@ cbonsai                              6a643ecb56b91b3ef5f54f4fbfd69c9745b8437c   
 dracula-gtk-theme                    3f4c6f263e23a97a63e5be911474541053946456
 eww                                  756d212e04e2909b7408f33a8fee16e186d38aa5   # only: micro,beast-arch,carbon,media-center   # the dashboard (fleet 28, Ben 2026-11-14); PKGBUILD read: signed upstream commit (validpgpkeys, verified) + b2sums
 espanso-x11                          f66257bbb59116dea6d002ab486be930c06c6d19 espanso
-google-chrome                        7c25632cb82024cfbd1ded27afb7794ca88d6e88
+google-chrome                        7c25632cb82024cfbd1ded27afb7794ca88d6e88   # not: media-center
 handy-bin                            f7d6f29052701da5aeb52c9586463b2117fabecd
 # surfboard's Quadro M600M (Maxwell): the 580xx legacy driver, utils before the DKMS module and lib32 (both depend
 # on it). Pinned at 580.178.04 (2026-10-05/08-08); 580.196.07 landed 2026-10-23, inside the 3-day cooldown.
@@ -34,7 +34,7 @@ otf-hasklig                          4284295c6f73dcf3ffd60e00662159eb9a1f0a11
 pacmixer                             138b40fef079b75acc8a812811e2a7fde99cab3b
 pam_rssh                             88dedd0b7b7f1ff2e3f69d357efff676826c4769
 python-elgato-streamdeck             8d104c56189aa8973453605b23a331d31e92a882   # only: beast-arch
-rambox-pro-bin                       c0aae193cd3839cafe0097faeb186b2405eecb51   # not: micro
+rambox-pro-bin                       c0aae193cd3839cafe0097faeb186b2405eecb51   # not: micro, media-center
 streamdeck-ui                        fd887de11f6eaa3265e2fdc7645712136b3fc640   # only: beast-arch
 ventoy-bin                           b185aeda22473076cc0cb7d330bc8bc0b43c8a0e
 xdg-desktop-portal-termfilechooser   7b759fbd09fd94dad25005891061a2a267d0c4f6
