@@ -92,9 +92,11 @@ RestartSec=10
 [Install]
 WantedBy=multi-user.target
 U
+# Wants=, not Requires=: systemd passes a restart of a Required unit on, so restarting the desk loop (when desk-busy
+# changes) restarted condor and would kill its jobs (2026-12-04, fleet 64).
 { sed 's#^ExecStart=.*#ExecStart=/opt/condor/usr/sbin/condor_master -f#; s#^EnvironmentFile=.*#Environment=CONDOR_CONFIG=/etc/condor/condor_config#' \
     /opt/condor/usr/lib/systemd/system/condor.service |
-  sed 's#^\[Unit\]#[Unit]\nRequires=condor-desk.service\nAfter=condor-desk.service#' |
+  sed 's#^\[Unit\]#[Unit]\nWants=condor-desk.service\nAfter=condor-desk.service#' |
   if systemctl cat ci.slice >/dev/null 2>&1; then sed 's#^\[Service\]#[Service]\nSlice=ci.slice#'; else cat; fi |
   if [ -d /srv/games/ci ]; then sed 's#^\[Unit\]#[Unit]\nRequiresMountsFor=/srv/games#'; else cat; fi
 } | put /etc/systemd/system/condor.service 644 && units=1 || true
