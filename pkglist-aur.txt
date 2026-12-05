@@ -63,6 +63,9 @@ piper-tts-bin                        020c9a986568e4ca5e6018d11d11a52b9316b911   
 stable-diffusion.cpp-vulkan-bin      d8f83358c057c06dcf89f31b5b62221490b17299   # only: beast-arch
 # Brogue CE 1.15.1: upstream tag tarball, md5 only (weak but present); a launcher script, no install hooks.
 brogue-ce                            177bb6a6bf6195d4be424e6271a11e5582de1d1b   # not: media-center
+# Mindustry 160.8 (Ben 2026-12-05, station-maintenance fleet 59): factory building + tower defense, graphical. Upstream's
+# own release jar + sha256, a two-line launcher (java -jar), icons extracted at build; no install hooks. Pulls a Java runtime.
+mindustry-bin                        c4b4af8a4f4cc95b65be0627553842a1ce5d3b57   # not: media-center
 # Tales of Maj'Eyal 1.7.6 (Ben 2026-11-28: a roguelike with auto-explore, after Brogue). te4.org's source tarball +
 # sha256; two build-only patches (premake defines, C23 bool); a launcher script, no install hooks. Container build OK.
 tome4                                26de10f03f01532cfa4baddbb9c42d97422e7a22   # not: media-center

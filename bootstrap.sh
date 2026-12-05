@@ -4744,6 +4744,13 @@ install_browser_search_policy() {
       "update_url": "https://clients2.google.com/service/update2/crx"
     },'
   esac
+  # Harper (Ben 2026-12-05, station-maintenance fleet 59): offline grammar checking in every text box, the same engine as
+  # harper-cli/harper-ls (pkglist-userspace.txt). Its author's own extension (writewithharper.com); it reads the text of
+  # every page, checked on this machine only. Chrome-family ID lodbfhdipoipcjmlebjbgmmgekckhpfb, Firefox harper@writewithharper.com.
+  local harper='"lodbfhdipoipcjmlebjbgmmgekckhpfb": {
+      "installation_mode": "normal_installed",
+      "update_url": "https://clients2.google.com/service/update2/crx"
+    },'
   # uBlock Origin Lite (ddkjiahejlhfcafbddmgiahcphecmpfh; Ben 2026-11-08): ads and trackers blocked, the biggest
   # page-load saving on a slow machine. The Lite (MV3) build: rule lists the browser applies itself, no resident script.
   put_etc_file /etc/vivaldi/policies/managed/extensions.json '{
@@ -4757,18 +4764,20 @@ install_browser_search_policy() {
       "update_url": "https://clients2.google.com/service/update2/crx"
     },
     '"$h264"'
+    '"$harper"'
     '"$kpxc"'
   }
-}' "Vimium, uBlock Origin Lite${h264:+, enhanced-h264ify} for Vivaldi (installed by policy); KeePassXC-Browser removed" || true
+}' "Vimium, uBlock Origin Lite, Harper${h264:+, enhanced-h264ify} for Vivaldi (installed by policy); KeePassXC-Browser removed" || true
   put_etc_file /etc/chromium/policies/managed/extensions.json '{
   "ExtensionSettings": {
+    '"$harper"'
     '"$kpxc"'
   }
-}' "KeePassXC-Browser removed from Chromium (policy)" || true
+}' "Harper installed, KeePassXC-Browser removed in Chromium (policy)" || true
   # Firefox reads one policies.json, not a directory; nothing else writes it yet.
   put_etc_file /etc/firefox/policies/policies.json \
-    '{ "policies": { "SearchEngines": { "Default": "DuckDuckGo" }, "OfferToSaveLogins": false, "ExtensionSettings": { "{b743f56d-1cc1-4048-8ba6-f9c2ab7aa54d}": { "installation_mode": "normal_installed", "install_url": "https://addons.mozilla.org/firefox/downloads/latest/dracula-dark-colorscheme/latest.xpi" } } } }' \
-    "Firefox DuckDuckGo default search, no save-password prompts, Dracula theme (AMO dracula-dark-colorscheme, a static theme)" || true
+    '{ "policies": { "SearchEngines": { "Default": "DuckDuckGo" }, "OfferToSaveLogins": false, "ExtensionSettings": { "{b743f56d-1cc1-4048-8ba6-f9c2ab7aa54d}": { "installation_mode": "normal_installed", "install_url": "https://addons.mozilla.org/firefox/downloads/latest/dracula-dark-colorscheme/latest.xpi" }, "harper@writewithharper.com": { "installation_mode": "normal_installed", "install_url": "https://addons.mozilla.org/firefox/downloads/latest/private-grammar-checker-harper/latest.xpi" } } } }' \
+    "Firefox DuckDuckGo default search, no save-password prompts, Dracula theme (AMO dracula-dark-colorscheme, a static theme), Harper" || true
 }
 
 # zram is this machine's ONLY swap: zram configured, no SWAP_PARTUUID, and nothing

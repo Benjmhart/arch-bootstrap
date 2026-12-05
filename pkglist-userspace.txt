@@ -284,6 +284,9 @@ astroterm             # the starfield toy (Ben 2026-11-12)
 # graphics. ~400 MB with the tiles. Not on media-center, like the other roguelikes.
 cataclysm-dda         # not: media-center
 cataclysm-dda-tiles   # not: media-center
+# Harper (Ben 2026-12-05, station-maintenance fleet 59): offline grammar checker. harper-cli checks a file, harper-ls is
+# its language server for editors; the browser extension is set by install_browser_search_policy.
+harper                # not: media-center
 # bsd-games (Ben 2026-11-29): atc (air traffic control), trek, sail, robots, klondike, adventure and more.
 bsd-games             # not: media-center
 # genact: fake busy terminal output; incrust (install_idle_games) plays it as its compile animation.
