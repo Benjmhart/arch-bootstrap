@@ -29,6 +29,7 @@ install -d -m 755 /etc/condor/config.d; install -d -m 700 /etc/condor/tokens.d /
 # 2. the CI account and runner (execute hosts; beast-arch is one too). docker: nihongo's tests start a postgres service
 # container, root-equivalent, as Ben accepted for the runner user (2026-10-08; again 2026-12-04).
 ci=no
+ncis=1; [ "$h" = beast-arch ] && ncis=3
 if [ -n "$rtgz" ]; then
   ci=yes
   id ci >/dev/null 2>&1 || { useradd --system --create-home --home-dir /var/lib/ci --shell /bin/bash ci; said "user ci"; }
@@ -59,7 +60,9 @@ sed 's#^RELEASE_DIR *=.*#RELEASE_DIR = /opt/condor/usr#; s#^LOCAL_CONFIG_DIR *=.
   echo "use FEATURE : PartitionableSlot"
   echo "FleetHost = \"$h\""; echo "HasKVM = $([ -e /dev/kvm ] && echo True || echo False)"
   echo "HasTestVMs = $([ "$h" = surfboard ] && echo True || echo False)"; echo "HasCI = $([ $ci = yes ] && echo True || echo False)"
-  echo "MACHINE_RESOURCE_CiSlots = 1"
+  # CI jobs at once (each asks 4 CPUs, 8 GB): beast-arch (16 CPUs) ran three repo runners side by side before HTCondor;
+  # one slot made every repo's jobs queue behind each other (2026-12-04, fleet 64). The laptops: one.
+  echo "MACHINE_RESOURCE_CiSlots = $ncis"
   echo "STARTD_ATTRS = \$(STARTD_ATTRS) FleetHost HasKVM HasTestVMs HasCI"
   cat <<'POL'
 STARTD_CRON_JOBLIST = $(STARTD_CRON_JOBLIST) DESK
@@ -108,9 +111,9 @@ if ! systemctl is-active -q condor; then
   systemctl enable -q --now condor; said "started"
 elif [ -n "${changed:-}" ]; then
   /opt/condor/usr/sbin/condor_reconfig >/dev/null && said "reconfigured (jobs keep running)"
-  # A new machine resource (CiSlots) needs the startd restarted: only while it runs no job, else at the next idle fpush.
-  if ! /opt/condor/usr/bin/condor_status -direct "slot1@$h" -af CiSlots 2>/dev/null | grep -q '[0-9]'; then
-    if /opt/condor/usr/bin/condor_status -direct "slot1@$h" -af State 2>/dev/null | grep -q Claimed; then said "CiSlots waits for the startd to be idle"
+  # A new or changed machine resource (CiSlots) needs the startd restarted: only while it runs no job, else at the next idle fpush.
+  if [ "$(/opt/condor/usr/bin/condor_status -direct "slot1@$h" -af TotalSlotCiSlots 2>/dev/null)" != "$ncis" ]; then
+    if /opt/condor/usr/bin/condor_status -direct "slot1@$h" -af State 2>/dev/null | grep -q Claimed; then /opt/condor/usr/sbin/condor_restart -peaceful -startd >/dev/null && said "startd restarts for CiSlots once its jobs finish (peaceful)"
     else /opt/condor/usr/sbin/condor_restart -startd >/dev/null && said "startd restarted for CiSlots (no jobs)"; fi
   fi
 fi
