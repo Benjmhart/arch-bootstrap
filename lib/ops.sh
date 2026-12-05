@@ -73,6 +73,7 @@ declare -A SECRET_NAMES=(
   [vault]="KeePassXC master password (Passwords.kdbx)"
   [gitlab]="GitLab API token for the trstn agents (scope api: they retry CI; kept on carbon)"
   [gh_castiron]="GitHub token castiron-pull (Benjmhart/castiron: Actions read, Deployments read/write; media-center)"
+  [gitlab_ci]="GitLab token ci-condor (personal access token, scope read_api only; beast-arch)"
   [gh_mlabs]="GitHub token ci-condor for mlabs-haskell (confluence-consist: Actions read, Administration read/write)"
 )
 declare -A _SECRET=()
