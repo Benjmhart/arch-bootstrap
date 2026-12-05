@@ -23,6 +23,12 @@ ldconfig -p | grep -q '^[[:space:]]*libselinux\.so\.1 ' \
 for b in /opt/condor/usr/bin/condor_*; do [ "$(readlink "/usr/local/bin/${b##*/}")" = "$b" ] || ln -sfn "$b" /usr/local/bin/; done
 id condor >/dev/null 2>&1 || { useradd --system --user-group --home-dir /var/lib/condor --shell /usr/bin/nologin condor; said "user condor"; }
 ex=/var/lib/condor/execute; [ -d /srv/games/ci ] && ex=/srv/games/ci/condor/execute   # surfboard: the HDD, not the SSD
+# A /home of its own (beast-arch: / is a 49 GB LV beside a 1.8 TB /home): job scratch and the ci user's caches go there.
+# 2026-12-05 beast-arch's / fell to 4 GB free and every CI job (request_disk 10 GB) stopped matching.
+cih=/var/lib/ci
+if [ "$ex" = /var/lib/condor/execute ] && [ "$(stat -f -c %i /home)" != "$(stat -f -c %i /var/lib)" ]; then
+  ex=/home/condor/execute; cih=/home/ci
+fi
 install -d -o condor -g condor /var/log/condor /var/lib/condor /var/lib/condor/spool /var/lock/condor "$ex"
 install -d -m 755 /etc/condor/config.d; install -d -m 700 /etc/condor/tokens.d /etc/condor/passwords.d
 
@@ -32,7 +38,15 @@ ci=no
 ncis=1; [ "$h" = beast-arch ] && ncis=3
 if [ -n "$rtgz" ]; then
   ci=yes
-  id ci >/dev/null 2>&1 || { useradd --system --create-home --home-dir /var/lib/ci --shell /bin/bash ci; said "user ci"; }
+  id ci >/dev/null 2>&1 || { useradd --system --create-home --home-dir "$cih" --shell /bin/bash ci; said "user ci"; }
+  if [ "$(getent passwd ci | cut -d: -f6)" != "$cih" ]; then   # move it (caches: cargo, mise, npm), only while ci is idle
+    if pgrep -u ci -x Runner.Listener >/dev/null || pgrep -u ci -x Runner.Worker >/dev/null; then
+      echo "ci home stays on $(getent passwd ci | cut -d: -f6): a CI job is running; run setup again later"
+    else
+      systemctl stop ci-condor.service 2>/dev/null; pkill -u ci; sleep 1
+      usermod -d "$cih" -m ci && said "ci home -> $cih"
+    fi
+  fi
   getent group docker >/dev/null && ! id -nG ci | grep -qw docker && { usermod -aG docker ci; said "ci joins docker"; }
   rv=$(basename "$rtgz" .tar.gz); rv=${rv##*-}
   if [ "$(cat /opt/actions-runner/.version 2>/dev/null)" != "$rv" ]; then
