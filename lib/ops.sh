@@ -169,12 +169,24 @@ ops_key() {
   return 0
 }
 ops_use_key() { [[ -n $OPS_VIA ]] && sh -c "$_USE_KEY" sh "$OPS_VIA"; }
+# _touch_alert KEYHOST TARGET: a touch request Ben can't miss (Ben 2026-12-05: "i missed the trim script when it stopped
+# to ask for yubikeys ... i'm not necessarily paying attention"; carbon's sudo timed out). The bell, an urgent desktop
+# notification when the key is on this machine, and 🔖 on the pane running the script (clears when he focuses it).
+# ponytail: no notification when the key is on another machine (OPS_VIA); micro takes no ssh in, so none is sent there.
+_touch_alert() {
+  printf '\a'
+  [[ $1 == "$(uname -n)" ]] && DISPLAY=${DISPLAY:-:0} notify-send -u critical -t 60000 "🔑 touch the YubiKey" \
+    "sudo on $2 (${OPS_LOG:+$(basename "$OPS_LOG" .log)})" >/dev/null 2>&1 &
+  [[ -n ${HERDR_PANE_ID:-} ]] && herdr-queues revisit "$HERDR_PANE_ID" on >/dev/null 2>&1 &
+  return 0
+}
 # ops_root_on HOST 'COMMAND': COMMAND (one string, a shell command line) as root on HOST in ONE sudo: one touch on the
 # machine whose key this run uses (OPS_VIA's when started from there, else this one's). Its output shows here.
 ops_root_on() {
   local h=$1 c=$2; ops_key
   [[ -S $_KEY_SOCK ]] || attn "no YubiKey agent from $_KEY_HOST here: sudo on $h will ask for the login password"
   printf '%s👉 touch the YubiKey on %s when it blinks (sudo on %s)%s\n' "${_Y:-}" "$_KEY_HOST" "$h" "${_0:-}"
+  _touch_alert "$_KEY_HOST" "$h"
   ssh -t -o ControlPath=none -o ForwardAgent="$_KEY_SOCK" "$h" \
     "sh -c $(printf '%q' "$_USE_KEY") sh $(printf '%q' "$_KEY_HOST") && sudo sh -c $(printf '%q' "$c")"
 }
@@ -183,6 +195,7 @@ sudo_login() {
   if ops_use_key; then   # started from another machine: its key, one touch for the whole run
     sudo -k
     printf '%s👉 touch the YubiKey on %s when it blinks (sudo on %s)%s\n' "${_Y:-}" "$OPS_VIA" "$(uname -n)" "${_0:-}"
+    _touch_alert "$OPS_VIA" "$(uname -n)"
     sudo -v && sudo -n true 2>/dev/null; return
   fi
   login_ok || return 3
