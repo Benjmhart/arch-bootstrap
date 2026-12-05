@@ -14,17 +14,18 @@ hosts="$self ${BACKUP_HOSTS:-beast-arch carbon media-center}" n=${RESTORE_FILES:
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 failed=0
 
-# test REPO HOST: n random files (1 byte .. 20 MB) from HOST's newest snapshot in REPO
+# test REPO HOST: n random files (1 byte .. 20 MB) from HOST's newest snapshot in REPO. --retry-lock: a backup still
+# running (its Sunday check, or one late after a suspend) holds the repo; wait for it rather than fail at once.
 test_one() {
   local repo=$1 h=$2 id t inc=() p
-  id=$(restic -r "$repo" snapshots --host "$h" --latest 1 --json | jq -r '.[0].short_id // empty')
+  id=$(restic -r "$repo" snapshots --retry-lock 1h --host "$h" --latest 1 --json | jq -r '.[0].short_id // empty')
   [[ -n $id ]] || { echo "FAIL  $h ($repo): no snapshot"; failed=1; return; }
-  restic -r "$repo" ls --json "$id" | jq -r 'select(.type == "file" and .size > 0 and .size < 20000000) | "\(.size) \(.path)"' \
+  restic -r "$repo" ls --retry-lock 1h --json "$id" | jq -r 'select(.type == "file" and .size > 0 and .size < 20000000) | "\(.size) \(.path)"' \
     | shuf -n "$n" > "$tmp/pick"
   [[ -s $tmp/pick ]] || { echo "FAIL  $h ($repo): snapshot $id lists no files"; failed=1; return; }
   while read -r _ p; do inc+=(--include "$p"); done < "$tmp/pick"
   rm -rf "$tmp/out"
-  if ! restic -r "$repo" restore "$id" --target "$tmp/out" --verify --quiet "${inc[@]}" >/dev/null; then
+  if ! restic -r "$repo" restore --retry-lock 1h "$id" --target "$tmp/out" --verify --quiet "${inc[@]}" >/dev/null; then
     echo "FAIL  $h ($repo): restic restore of snapshot $id failed"; failed=1; return
   fi
   while read -r size p; do
@@ -35,7 +36,9 @@ test_one() {
 }
 
 for h in $hosts; do test_one "$RESTIC_REPOSITORY" "$h"; done
-copy=${RESTORE_COPY:-$HOME/.local/share/restic-copy}
-[[ -f $copy/config ]] && test_one "$copy" "$self"
+# The copies chores/backup makes: micro's disk, and the RESTIC SD card when it is in (the only copy off that disk).
+for copy in ${RESTORE_COPIES:-"$HOME/.local/share/restic-copy" "/run/media/$USER/RESTIC/restic"}; do
+  [[ -f $copy/config ]] && test_one "$copy" "$self"
+done
 (( failed )) && { echo "restore test FAILED (see above)"; exit 1; }
 echo "restore test: every machine's newest snapshot restored $n files and verified"
