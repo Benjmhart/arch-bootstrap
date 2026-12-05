@@ -47,10 +47,11 @@ def queued_jobs(repo, labels):
 
 
 def condor_jobs(repo):
-    """This repo's HTCondor CI jobs: [(id, status, runner name)]; status 1 idle, 2 running."""
+    """This repo's HTCondor CI jobs: [(id, status, runner name, start time)]; status 1 idle, 2 running."""
     out = subprocess.run(["condor_q", "-allusers", "-constraint", f'CiRepo == "{repo}"', "-af", "ClusterId", "JobStatus",
-                          "CiRunner"], capture_output=True, text=True, check=True).stdout
-    return [(f"{c}.0", int(s), r) for c, s, r in (l.split() for l in out.splitlines() if l.strip())]
+                          "CiRunner", "JobCurrentStartDate"], capture_output=True, text=True, check=True).stdout
+    return [(f"{c}.0", int(s), r, int(t) if t.isdigit() else 0)
+            for c, s, r, t in (l.split() for l in out.splitlines() if l.strip())]
 
 
 def submit(repo, labels):
@@ -86,7 +87,19 @@ def remove(repo, job, runner):
     print(f"{repo}: removed {job} ({runner}): no job left for it", flush=True)
 
 
-def once():
+def prune(repo, jobs):
+    """Delete offline condor-* registrations whose HTCondor job is gone (killed, removed, held and removed). A JIT
+    runner whose job still waits in HTCondor also reads offline: never delete one that condor_q still lists."""
+    mine = {r for _, _, r, _ in jobs}
+    for r in gh(f"/repos/{repo}/actions/runners?per_page=100")["runners"]:
+        if r["name"].startswith("condor-") and r["status"] == "offline" and r["name"] not in mine:
+            if DRY:
+                print(f"would delete stale registration {r['name']} ({repo})"); continue
+            gh(f"/repos/{repo}/actions/runners/{r['id']}", method="DELETE")
+            print(f"{repo}: deleted stale registration {r['name']}", flush=True)
+
+
+def once(n=0):
     for line in open(CONF):
         if not line.strip() or line.startswith("#"):
             continue
@@ -94,10 +107,15 @@ def once():
         try:
             want, jobs = queued_jobs(repo, labels), condor_jobs(repo)
             idle = [j for j in jobs if j[1] == 1]
-            for _ in range(want - len(idle)):
+            # a runner that just started has taken its job, but GitHub lists the job as queued for a poll or two more:
+            # count it, or a duplicate runner is submitted and removed again (jobs 18, 23 on 2026-12-04)
+            fresh = sum(1 for j in jobs if j[1] == 2 and time.time() - j[3] < 90)
+            for _ in range(want - len(idle) - fresh):
                 submit(repo, labels)
-            for job, _, runner in idle[max(want, 0):]:
+            for job, _, runner, _ in idle[max(want, 0):]:
                 remove(repo, job, runner)
+            if DRY or n % 15 == 0:   # every ~5 min
+                prune(repo, jobs)
             if DRY:
                 print(f"{repo}: {want} queued at GitHub, {len(idle)} waiting / {len(jobs) - len(idle)} running in HTCondor")
         except Exception as e:   # one repo or one bad poll must not stop the others
@@ -106,5 +124,6 @@ def once():
 
 if __name__ == "__main__":
     once() if DRY else None
+    n = 0
     while not DRY:
-        once(); time.sleep(POLL)
+        once(n); n += 1; time.sleep(POLL)
