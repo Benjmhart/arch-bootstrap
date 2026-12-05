@@ -66,9 +66,12 @@ brogue-ce                            177bb6a6bf6195d4be424e6271a11e5582de1d1b   
 # Mindustry 160.8 (Ben 2026-12-05, station-maintenance fleet 59): factory building + tower defense, graphical. Upstream's
 # own release jar + sha256, a two-line launcher (java -jar), icons extracted at build; no install hooks. Pulls a Java runtime.
 mindustry-bin                        c4b4af8a4f4cc95b65be0627553842a1ce5d3b57   # not: media-center
-# Veloren (Ben 2026-12-05, station-maintenance fleet 59): NOT installed. veloren-bin e72183f failed its sha512 on all
-# three hosts (fpush 2026-12-05 11:50): its source is GitLab's "latest artifacts of tag v0.18.0" URL, which serves a
-# different file than the one the PKGBUILD hashed. A pin needs a stable source; Ben picks another route (fleet 59).
+# Veloren 0.18.0 (Ben 2026-12-05, station-maintenance fleet 59: "on surfboard"): open-world voxel RPG, from source: git
+# tag v0.18.0 (1d12f35), Rust nightly-2025-09-08 via rustup (its rust-toolchain file), git-lfs assets; no install hooks.
+# Not veloren-bin: its GitLab "latest artifacts" URL failed its sha512 (fpush 2026-12-05 11:54). Test-built 2026-12-05 in
+# a clean Arch container with the fleet's !debug makepkg.conf: ~22 min on 6 CPUs, 0.86 GB installed. With debuginfo a
+# rustc took 13 GB, so a host building it needs that !debug (every host has it). Vulkan; surfboard only.
+veloren                              b73090607d4bf8091db7e2a5318301089d32686e   # only: surfboard
 # Taisei 1.4.6 (Ben 2026-12-05, fleet 59): a shoot-'em-up (bullet patterns), gamepad-friendly. Upstream's release tarball
 # + sha256, meson build, no install hooks. cglm (makedepends, C maths headers): GitHub tag tarball, md5 only, no hooks.
 # Into surfboard's Steam by games-shortcuts, like Hedgewars and Widelands.
