@@ -287,6 +287,11 @@ cataclysm-dda-tiles   # not: media-center
 # Harper (Ben 2026-12-05, station-maintenance fleet 59): offline grammar checker. harper-cli checks a file, harper-ls is
 # its language server for editors; the browser extension is set by install_browser_search_policy.
 harper                # not: media-center
+# Vale (Ben 2026-12-05, station-maintenance fleet 59): a prose style checker with house rules (banned phrases, tone,
+# terms); Harper above checks grammar. Needs a .vale.ini per project to say which styles apply.
+vale                  # not: media-center
+# Endless Sky (Ben 2026-12-05, fleet 59): trade, fight and take missions in space. ~390 MB.
+endless-sky           # not: media-center
 # bsd-games (Ben 2026-11-29): atc (air traffic control), trek, sail, robots, klondike, adventure and more.
 bsd-games             # not: media-center
 # genact: fake busy terminal output; incrust (install_idle_games) plays it as its compile animation.
