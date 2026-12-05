@@ -93,7 +93,7 @@ for h in $hosts; do
     case $k in
       failed-system|failed-user) [[ -n $v ]] && echo "PROBLEM $h: ${k#failed-} units failed: $v" ;;
       disk-full)      echo "PROBLEM $h: filesystem $v full" ;;
-      temp-max)       (( v >= 85 )) && echo "PROBLEM $h: CPU held $v C or more in the last day (median of 10 s)" || echo "ok      $h: CPU max $v C" ;;
+      temp-max)       (( v >= 85 )) && echo "PROBLEM $h: CPU peaked at $v C in the last day (hottest 15-min sample, each a 10 s median)" || echo "ok      $h: CPU max $v C" ;;
       throttle-s)     (( v >= 600 )) && echo "PROBLEM $h: CPU throttled for heat $(( v / 60 )) min in the last day" \
                         || { (( v > 0 )) && echo "NOTE    $h: CPU throttled for heat ${v} s in the last day"; } ;;
       mem-errors)     (( v > 0 )) && echo "PROBLEM $h: $v kernel memory-error lines in the last day (EDAC/MCE)" ;;
