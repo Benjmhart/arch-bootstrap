@@ -43,7 +43,7 @@ if [ -n "$rtgz" ]; then
     if pgrep -u ci -x Runner.Listener >/dev/null || pgrep -u ci -x Runner.Worker >/dev/null; then
       echo "ci home stays on $(getent passwd ci | cut -d: -f6): a CI job is running; run setup again later"
     else
-      systemctl stop ci-condor.service 2>/dev/null; pkill -u ci; sleep 1
+      systemctl stop ci-condor.service 2>/dev/null || true; pkill -u ci || true; sleep 1   # set -e: both fail when idle
       usermod -d "$cih" -m ci && said "ci home -> $cih"
     fi
   fi
