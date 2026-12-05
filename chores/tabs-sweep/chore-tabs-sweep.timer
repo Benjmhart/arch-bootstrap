@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly: close stale agent-owned browser tabs after asking their owner (arch-bootstrap chores/tabs-sweep)
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=5min
+Unit=chore@tabs-sweep.service
+
+[Install]
+WantedBy=timers.target

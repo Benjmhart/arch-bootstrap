@@ -2171,11 +2171,16 @@ install_herdr_decide() {
       && did "herdr-decide at $tag" || { warn "herdr-decide: checkout of $tag failed -- next run"; return 0; }
   fi
   local c   # errands: decide's sibling, Ben's own to-dos at a machine (from 0.3.0; fleet 64)
-  for c in decide errands; do
+  for c in decide errands tabs; do   # tabs: owned browser tabs (0.6.0; fleet 64)
     [[ -f $d/$c.py ]] || continue
     if [[ $(readlink "$HOME/.local/bin/$c") == "$d/$c.py" ]]; then ok "$c on PATH"
     else run mkdir -p "$HOME/.local/bin" && run ln -sfn "$d/$c.py" "$HOME/.local/bin/$c" && did "$c on PATH" || warn "$c: link into ~/.local/bin failed -- next run"; fi
   done
+  # tabs: which DevTools ports are Ben's Chromiums, on the machine that runs them (decisions.md "Browsers").
+  if [[ $(uname -n) == "${BROWSER_HOST:-beast-arch}" ]]; then
+    local bf=$HOME/.config/decide/browsers bc=$'# name  DevTools port (station-maintenance decisions.md "Browsers"); written by arch-bootstrap\npersonal 9223\nmlabs 9222'
+    [[ $(cat "$bf" 2>/dev/null) == "$bc" ]] || { run mkdir -p "${bf%/*}" && printf '%s\n' "$bc" > "$bf" && did "tabs: browsers file"; }
+  fi
   # 0.4.0: decide reaches agents only through connectors on PATH (decide-connector-herdr, -tmux); none = no agents.
   for c in "$d"/connectors/decide-connector-*; do
     [[ -f $c ]] || continue
@@ -4329,6 +4334,7 @@ install_chores() {
       || { run systemctl --user enable --now "$d/project-board/project-board-web.service"; did "project board served on the tailnet, port 8780"; }
   fi
   [[ " ${HOME_ONLY_HOSTS:-carbon} " == *" $(uname -n) "* ]] && extra+=" home-only"   # heavy work only at home, on AC (fleet 45)
+  [[ $(uname -n) == "${BROWSER_HOST:-beast-arch}" ]] && extra+=" tabs-sweep"   # stale agent tabs (agent-decide tabs; fleet 64)
   castiron_here && [[ -s $HOME/.config/castiron-pull/github-token ]] && extra+=" castiron-pull"   # CI-built castiron deploys (fleet 64)
   for c in low-disk virus-scan repo-hygiene clipboard-wipe vivaldi-theme boot-time reminders tailnet-paths cpu-temp build-prune $extra $CHORES; do
     [[ -f $d/$c/chore-$c.timer ]] || { warn "CHORES names '$c', but there is no chores/$c/chore-$c.timer"; continue; }
