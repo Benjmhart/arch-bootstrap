@@ -72,6 +72,8 @@ declare -A SECRET_NAMES=(
   [fleetkey]="fleet key passphrase (fpush's ssh key, ~/.ssh/id_ed25519_fleet)"
   [vault]="KeePassXC master password (Passwords.kdbx)"
   [gitlab]="GitLab API token for the trstn agents (scope api: they retry CI; kept on carbon)"
+  [gh_castiron]="GitHub token castiron-pull (Benjmhart/castiron: Actions read, Deployments read/write; media-center)"
+  [gh_mlabs]="GitHub token ci-condor for mlabs-haskell (confluence-consist: Actions read, Administration read/write)"
 )
 declare -A _SECRET=()
 
