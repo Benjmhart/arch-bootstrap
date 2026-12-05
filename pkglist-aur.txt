@@ -13,7 +13,7 @@ cbonsai                              6a643ecb56b91b3ef5f54f4fbfd69c9745b8437c   
 dracula-gtk-theme                    3f4c6f263e23a97a63e5be911474541053946456
 eww                                  756d212e04e2909b7408f33a8fee16e186d38aa5   # only: micro,beast-arch,carbon,media-center   # the dashboard (fleet 28, Ben 2026-11-14); PKGBUILD read: signed upstream commit (validpgpkeys, verified) + b2sums
 espanso-x11                          f66257bbb59116dea6d002ab486be930c06c6d19 espanso
-google-chrome                        f9e8dc5fdc173f1da4a33bdfe273ac4b233c35de
+google-chrome                        7c25632cb82024cfbd1ded27afb7794ca88d6e88
 handy-bin                            f7d6f29052701da5aeb52c9586463b2117fabecd
 # surfboard's Quadro M600M (Maxwell): the 580xx legacy driver, utils before the DKMS module and lib32 (both depend
 # on it). Pinned at 580.178.04 (2026-10-05/08-08); 580.196.07 landed 2026-10-23, inside the 3-day cooldown.
@@ -53,7 +53,7 @@ python-click-default-group           2b3f6b3b813a9400adc36f1664f65cecdd5c4c4b   
 python-condense-json                 3338d465eda89d918846d471bb3847b242055435   # only: beast-arch
 sqlite-utils                         8fdfb02444f754c3be499bd06b9b972c564f5d19   # only: beast-arch
 python-llm                           45ad2494efbe3fbe7ae240924260c8a9155d4ac3   # only: beast-arch
-python-ollama                        aa00ff36c9bfa3cc49bc4be2de6ecf3194a13280   # only: beast-arch
+python-ollama                        d33fd1d7089b7c21120e3ef12d3008c6f840f9e5   # only: beast-arch
 python-llm-ollama                    1d556ff6846a8f8df2e75f53a8910bb279b07381   # only: beast-arch
 # Piper text-to-speech: upstream's prebuilt 2023.11.14 release + sha256, no install hooks. Not piper-tts 1.8.0: its
 # own check() fails in a clean Arch (CTest MainUtilsTest.ParseArgsG2pwDir, container build 2026-11-28). Voices are
@@ -85,7 +85,7 @@ ocrmypdf                             58eb75ee1cbb7d996663309b6d854cf61af6c5de   
 tome4                                26de10f03f01532cfa4baddbb9c42d97422e7a22   # not: media-center
 # Antigravity CLI 1.5.17 (`agy`), back for the google-automation agent in herdr (Ben 2026-11-28; removed 2026-11-05 as
 # unused). Google's own release tarball + sha256 into /usr/bin/agy, no install hooks (post_install only echoes).
-antigravity-cli                      d92952a96906275cc85451c1e4debd1194371d26   # only: beast-arch
+antigravity-cli                      324d131797ad5d75f3fae29a983cce33ba87d150   # only: beast-arch
 # Terminal screensavers (Ben 2026-11-29, station-maintenance fleet 59): run by hand; both can start on an idle zsh
 # prompt (TMOUT/TRAPALRM), so at most one is wired into .zshrc. drift-bin: upstream's release binary, sha256 in the
 # PKGBUILD, no install hooks (drift itself runs only `tmux set status`). metrocity: the v0.5.0 tag tarball + sha256,
