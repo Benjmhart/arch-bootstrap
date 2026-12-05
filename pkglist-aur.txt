@@ -70,6 +70,16 @@ mindustry-bin                        c4b4af8a4f4cc95b65be0627553842a1ce5d3b57   
 # GitLab CI artifact + sha512, two launcher scripts, no install hooks. Not airshipper (the official auto-updating launcher):
 # its install hook gives itself cap_net_raw, and it downloads unpinned builds. Vulkan only: not micro (Ivy Bridge).
 veloren-bin                          e72183f415ddc45b8b62b2e94375564436ce0ab8   # only: beast-arch,carbon,surfboard
+# Taisei 1.4.6 (Ben 2026-12-05, fleet 59): a shoot-'em-up (bullet patterns), gamepad-friendly. Upstream's release tarball
+# + sha256, meson build, no install hooks. cglm (makedepends, C maths headers): GitHub tag tarball, md5 only, no hooks.
+# Into surfboard's Steam by games-shortcuts, like Hedgewars and Widelands.
+cglm                                 c61daa393c13a78beea371203c28fa48a863d61d   # not: media-center
+taisei                               0d962abac0d81077b00c1e4189891f8089a4439d   # not: media-center
+# OCRmyPDF 17.14.2 (Ben 2026-12-05, fleet 59: "have agents run it rather than directly loading pdfs to save tokens"):
+# the dotfiles' pdf-text Read hook OCRs a scanned PDF and hands the agent pdftotext's text. PyPI sdist + sha256; its
+# install hook only echoes. python-fpdf2 (its one AUR dependency): PyPI sdist + sha256, no hooks. Where agents run.
+python-fpdf2                         b9d3b8f9c50f183ed4006f12b4e8ae47c53fa0f7   # only: beast-arch,carbon,micro
+ocrmypdf                             58eb75ee1cbb7d996663309b6d854cf61af6c5de   # only: beast-arch,carbon,micro
 # Tales of Maj'Eyal 1.7.6 (Ben 2026-11-28: a roguelike with auto-explore, after Brogue). te4.org's source tarball +
 # sha256; two build-only patches (premake defines, C23 bool); a launcher script, no install hooks. Container build OK.
 tome4                                26de10f03f01532cfa4baddbb9c42d97422e7a22   # not: media-center

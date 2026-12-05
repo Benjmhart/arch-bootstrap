@@ -292,6 +292,12 @@ harper                # not: media-center
 vale                  # not: media-center
 # Endless Sky (Ben 2026-12-05, fleet 59): trade, fight and take missions in space. ~390 MB.
 endless-sky           # not: media-center
+# Hedgewars, Widelands (Ben 2026-12-05, station-maintenance fleet 59): turn-based artillery (Worms-style) and a Settlers
+# II-style economy game. Added to surfboard's Steam as non-Steam games by dotfiles games-shortcuts at each games start.
+hedgewars             # not: media-center
+widelands             # not: media-center
+# OCRmyPDF's English text (Ben 2026-12-05, fleet 59): tesseract needs one language's data; ocrmypdf is in pkglist-aur.txt.
+tesseract-data-eng    # only: beast-arch,carbon,micro
 # bsd-games (Ben 2026-11-29): atc (air traffic control), trek, sail, robots, klondike, adventure and more.
 bsd-games             # not: media-center
 # genact: fake busy terminal output; incrust (install_idle_games) plays it as its compile animation.
