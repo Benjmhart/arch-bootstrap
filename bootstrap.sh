@@ -3951,12 +3951,20 @@ harden_sshd() {
   [[ -z ${PKG_EXCLUDED[openssh]:-} ]] || return 0
 
   local dropin=/etc/ssh/sshd_config.d/10-hardening.conf
+  # Post-quantum key exchange only, both ways (Ben 2026-12-05, station-maintenance fleet 65, after the NSA/CISA advisory
+  # of 2026-12-02): recorded traffic can't be decrypted later by a quantum computer. OpenSSH 10 already prefers
+  # mlkem768x25519; this refuses the classical fallback. Every client and server we use offers it (OpenSSH 10.6 on all
+  # five, GitHub, GitLab, AUR: checked 2026-12-05); an ssh older than 8.5 (2021) can no longer connect.
+  local PQ_KEX=mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
+  put_etc_file /etc/ssh/ssh_config.d/10-pq-kex.conf "# Written by arch-bootstrap (fleet 65).
+KexAlgorithms $PQ_KEX" "ssh client: post-quantum key exchange only" || true
   # X11Forwarding (Ben, 2026-10-31, on trial beside xpra): `ssh -X host vivaldi` draws a remote GUI here. Only the
   # peers' keys reach sshd at all (tailnet-only grants, from= on every key), and they could already run anything.
   local want="# Written by arch-bootstrap. Edit bootstrap.conf, not this file.
 PasswordAuthentication no
 PermitRootLogin no
-X11Forwarding yes"
+X11Forwarding yes
+KexAlgorithms $PQ_KEX"
   [[ -n $SSHD_ALLOW_USERS ]] && want+="
 AllowUsers $SSHD_ALLOW_USERS"
 

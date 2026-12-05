@@ -14,3 +14,5 @@ PermitTunnel no
 # authentication. Loopback is exempt, so a cloud box's public address keeps the penalty against scanners.
 PerSourcePenaltyExemptList 127.0.0.1,::1
 MaxStartups 50:30:100
+# Post-quantum key exchange only, as the main sshd (arch-bootstrap harden_sshd; station-maintenance fleet 65).
+KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
