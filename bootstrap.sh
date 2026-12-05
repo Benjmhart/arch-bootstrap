@@ -4871,9 +4871,12 @@ dev.tty.ldisc_autoload = 0" "kernel hardening sysctls"; then
 #  - ci.slice writes to /home (the runners' work dirs) capped at CI_WRITE_CAP (systemd's M is 10^6). systemd resolves
 #    /home through dm-crypt to the whole disk (beast-arch: io.max "8:0 wbps=150000000"), which still holds: CI's writes
 #    are charged on sda too. Applies to the running slice at daemon-reload (rehearsed 2026-11-26 10:45).
+#    Reads too, at CI_READ_CAP (Ben 2026-12-05: a CI Rust build stalled the desk at 12:16 with writes capped; reads
+#    were uncapped). ci.slice holds condor (and its docker containers, ci-gitlab-job), so this caps all CI.
 #  - dirty page cache capped in bytes, not 20 % of RAM (~6 G): shorter stalls when writeback does pile up.
 DISK_STALL_HOSTS="${DISK_STALL_HOSTS:-beast-arch}"
 CI_WRITE_CAP="${CI_WRITE_CAP:-150M}"
+CI_READ_CAP="${CI_READ_CAP:-150M}"
 tune_disk_stalls() {
   [[ " $DISK_STALL_HOSTS " == *" $(uname -n) "* ]] || return 0
   if put_etc_file /etc/sysctl.d/90-dirty-bytes.conf \
@@ -4883,11 +4886,12 @@ vm.dirty_background_bytes = 134217728" "dirty page cache capped at 512M"; then
     run sudo sysctl -q -p /etc/sysctl.d/90-dirty-bytes.conf || warn "sysctl: dirty limits apply at the next boot"
   fi
   if [[ -f /etc/systemd/system/ci.slice ]] && put_etc_file /etc/systemd/system/ci.slice.d/write-cap.conf \
-"# Written by arch-bootstrap (station-maintenance fleet 39): CI writes to /home capped, so the desktop's own I/O still
-# reaches the SSD.
+"# Written by arch-bootstrap (station-maintenance fleet 39): CI reads and writes on /home capped, so the desktop's own
+# I/O still reaches the SSD.
 [Slice]
-IOWriteBandwidthMax=/home $CI_WRITE_CAP" "ci.slice writes to /home capped at $CI_WRITE_CAP"; then
-    run sudo systemctl daemon-reload || warn "daemon-reload failed -- the CI write cap applies at the next boot"
+IOReadBandwidthMax=/home $CI_READ_CAP
+IOWriteBandwidthMax=/home $CI_WRITE_CAP" "ci.slice I/O on /home capped (read $CI_READ_CAP, write $CI_WRITE_CAP)"; then
+    run sudo systemctl daemon-reload || warn "daemon-reload failed -- the CI I/O cap applies at the next boot"
   fi
   # The agents' builds wrote 4x what CI did (user.slice 477 G in 21 h, 2026-11-26): the user manager gets the io
   # controller too, so the dotfiles' agents.slice can cap its writes (IOWriteBandwidthMax). Takes effect when user@
