@@ -2234,6 +2234,35 @@ sys.exit(0 if all(os.path.exists(p) and open(p).read() == c for p, c in f.items(
   fi
 }
 
+# agent-refresh (Ben's own, Benjmhart/agent-refresh; station-maintenance fleet 64, inbox 20261205-140902-herdr-queues):
+# a pass every 10 min asks a Claude agent below 60% context to save its handoff, then /clear + "Continue from your
+# handoff". Imports agent_upgrade from ~/.local/share/agent-upgrade, so it runs after install_agent_upgrade. Newest v*
+# tag, like agent-upgrade. Its setup has no dry run: rerun it only when the units don't point at this copy.
+install_agent_refresh() {
+  local d=$HOME/.local/share/agent-refresh url=https://github.com/Benjmhart/agent-refresh tag
+  local u=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+  have python3 && have claude && [[ -f $HOME/.local/share/agent-upgrade/agent_upgrade.py ]] || return 0
+  tag=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git ls-remote --tags --refs "$url" 'v*' 2>/dev/null </dev/null | sed 's#.*/##' | sort -V | tail -1)
+  [[ -n $tag ]] || { warn "agent-refresh: no release tag found -- left as is"; return 0; }
+  [[ -d $d/.git ]] || run git clone -q "$url" "$d" || { warn "agent-refresh: clone failed -- next run"; return 0; }
+  if [[ $(git -C "$d" describe --tags --exact-match 2>/dev/null) == "$tag" ]]; then
+    ok "agent-refresh at $tag"
+  else
+    run git -C "$d" fetch -q --tags && run git -C "$d" -c advice.detachedHead=false checkout -q "$tag" \
+      && did "agent-refresh at $tag" || { warn "agent-refresh: checkout of $tag failed -- next run"; return 0; }
+  fi
+  if grep -qF "$d/agent_refresh.py once" "$u/agent-refresh.service" 2>/dev/null && [[ -f $u/agent-refresh.timer ]] \
+     && systemctl --user is-enabled --quiet agent-refresh.timer 2>/dev/null; then
+    ok "agent-refresh scheduled"
+  else
+    # An fpush runs over ssh: set the environment setup writes into the unit, rather than inherit it.
+    run env -u HERDR_SOCKET_PATH PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" \
+        python3 "$d/agent_refresh.py" setup systemd >/dev/null \
+      && run systemctl --user daemon-reload && run systemctl --user enable --now agent-refresh.timer \
+      && did "agent-refresh scheduled (every 10 min)" || warn "agent-refresh: setup failed -- next run"
+  fi
+}
+
 # keybind-find (Benjmhart/keybind-find, public since 2026-10-27): xmonad's mod-/ writes the keymap and starts it
 # (station-maintenance beast-arch 108/127). Follows the NEWEST VERSION TAG (Ben, 2026-10-27: "track new releases going
 # forward"; 2026-10-31: 1.0 everywhere), so a new version reaches each host at its next run with no commit here and no
@@ -6846,6 +6875,7 @@ stage_services() {
   install_barva
   [[ -f ${ZSH:-$HOME/.oh-my-zsh}/oh-my-zsh.sh ]] && install_oh_my_zsh   # every run: a new plugin or pin reaches set-up machines (fzf-tab never did, 2026-12-04)
   install_agent_upgrade
+  install_agent_refresh
   install_herdr_decide
   install_keybind_find
   install_idle_games
