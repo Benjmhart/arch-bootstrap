@@ -80,6 +80,9 @@ if "${dot[@]}" rev-parse -q --git-dir >/dev/null 2>&1; then
   while read -r f; do
     rel=${f#"$HOME"/}
     [[ -n $("${dot[@]}" ls-files -- "$rel" | head -1) ]] && continue
+    # fpush leaves ~/.dot detached at the approved commit, so a file pushed since is in origin/master, not the index.
+    [[ -n $("${dot[@]}" ls-tree --name-only origin/master -- "$rel" 2>/dev/null | head -1) ]] && continue
+    [[ -L $f && $(readlink -f "$f") == "$HOME"/.local/share/* ]] && continue   # a link into an install (uv tool, plugin)
     [[ -d $f ]] && (( $(du -s "$f" | cut -f1) > 1024 )) && continue
     [[ -f $f ]] && ! grep -Iq . "$f" 2>/dev/null && continue
     # secret-scan reads a diff: present the files as added lines, so a token here turns the advice around.
@@ -98,6 +101,11 @@ if "${dot[@]}" rev-parse -q --git-dir >/dev/null 2>&1; then
   # Also not (2026-11-29, beast-arch 134): voxl (this machine's own password, made at first start), antigravity (agy's
   # sign-in), zoom* (Zoom's own state), io.datasette.llm (llm's plugin state), agent-upgrade (its setup writes env with
   # this machine's herdr socket), parsedmarc (a uv tool link), __pycache__ (Python's bytecode cache).
+  # Also not (2026-12-05, beast-arch 134): io.zsa.keymapp (Keymapp's own state), kew (kewrc is kew's generated default;
+  # its settings live in kewstaterc), pueue (pueue.yml is its written defaults), .wrangler (wrangler's cache and sign-in),
+  # decide (its browsers file is written by bootstrap.sh); links into ~/.local/share (uv tools, agent-decide) are skipped above. ci-condor, gitlab,
+  # rclone, castiron-pull and elevenlabs hold credentials (CI and GitHub tokens, the backup remotes, an API key): their
+  # owners keep them, never the dotfiles.
   done < <(find "$HOME/.config" "$HOME/bin" "$HOME/.local/bin" -mindepth 1 -maxdepth 1 -mtime -14 \
              -not -name '*.lock' -not -name '*.log' -not -name '*.sock' \
              -not -name dconf -not -name QtProject.conf -not -name procps \
@@ -106,7 +114,9 @@ if "${dot[@]}" rev-parse -q --git-dir >/dev/null 2>&1; then
              -not -name streamdeck-ui -not -name tailscale -not -name pi -not -name youtube-sync \
              -not -name mlabs -not -name voxl -not -name antigravity -not -name 'zoom*' \
              -not -name io.datasette.llm -not -name agent-upgrade -not -name parsedmarc \
-             -not -name __pycache__ 2>/dev/null | sort)
+             -not -name __pycache__ -not -name io.zsa.keymapp -not -name kew -not -name pueue -not -name .wrangler -not -name decide \
+             -not -name ci-condor -not -name gitlab -not -name rclone -not -name castiron-pull -not -name elevenlabs \
+             2>/dev/null | sort)
 fi
 
 # 4. Loose files in ~ (scratch belongs in $OPS, work in a repo).
