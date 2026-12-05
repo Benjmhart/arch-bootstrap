@@ -3914,6 +3914,7 @@ SYSTEM_UNITS=(
   "smartmontools|smartd.service|watches the disks' SMART health; chores/fleet-health reports its warnings (fleet 17); skips itself in a VM"
   "tailscale|tailscaled.service|mesh VPN; joining a tailnet is a separate manual step"
   "openssh|sshd.service|remote shell; harden_sshd() writes the config it needs"
+  "fwupd|fwupd-refresh.timer|firmware metadata from LVFS, daily; Ben applies updates by hand (fwupdmgr get-updates / update; fleet 39, 2026-12-05)"
   "pacman-contrib|paccache.timer|weekly: keeps 1 version per package in /var/cache/pacman (root filesystem); see install_system_dropins"
   # Gated on the VLC plugin, not on avahi itself: avahi arrives as a dependency on
   # every host, and mDNS should not be switched on everywhere just because of that.
@@ -4704,6 +4705,12 @@ put_etc_file() {   # <path> <content> <what>
 #   journald: the default 5-minute sync means a hard freeze loses the last
 #     minutes of kernel log -- exactly the minutes that would say why it froze.
 install_system_dropins() {
+  # fwupd (Ben 2026-12-05, fleet 39) depends on passim, a cache that serves firmware metadata to the LAN on :27500 when
+  # D-Bus starts it. Nothing here should listen for strangers: masked, fwupd fetches from LVFS itself.
+  if pacman -Qq passim >/dev/null 2>&1 && [[ $(systemctl is-enabled passim.service 2>/dev/null) != masked ]]; then
+    run sudo systemctl mask passim.service
+    did "passim.service masked (fwupd's LAN metadata cache)"
+  fi
   # i2c-dev at boot: ddcutil (desktop monitor brightness, dotfiles bin/brightness) talks DDC/CI through /dev/i2c-*, and
   # nothing else loads the module (station-maintenance beast-arch 148, 2026-11-24). Next boot; `sudo modprobe i2c-dev` now.
   put_etc_file /etc/modules-load.d/i2c-dev.conf \

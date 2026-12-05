@@ -38,6 +38,7 @@ feh
 firefox   # not: media-center
 flameshot
 flowblade   # not: media-center
+fwupd        # firmware updates from LVFS (Ben 2026-12-05, fleet 39); micro boots legacy BIOS (no UEFI capsules) and its BIOS password is lost
 fontconfig
 freetype2
 fuzzel
