@@ -66,10 +66,9 @@ brogue-ce                            177bb6a6bf6195d4be424e6271a11e5582de1d1b   
 # Mindustry 160.8 (Ben 2026-12-05, station-maintenance fleet 59): factory building + tower defense, graphical. Upstream's
 # own release jar + sha256, a two-line launcher (java -jar), icons extracted at build; no install hooks. Pulls a Java runtime.
 mindustry-bin                        c4b4af8a4f4cc95b65be0627553842a1ce5d3b57   # not: media-center
-# Veloren 0.18.0 (Ben 2026-12-05, fleet 59): open-world voxel RPG, single player or online. The stable release: upstream's
-# GitLab CI artifact + sha512, two launcher scripts, no install hooks. Not airshipper (the official auto-updating launcher):
-# its install hook gives itself cap_net_raw, and it downloads unpinned builds. Vulkan only: not micro (Ivy Bridge).
-veloren-bin                          e72183f415ddc45b8b62b2e94375564436ce0ab8   # only: beast-arch,carbon,surfboard
+# Veloren (Ben 2026-12-05, station-maintenance fleet 59): NOT installed. veloren-bin e72183f failed its sha512 on all
+# three hosts (fpush 2026-12-05 11:50): its source is GitLab's "latest artifacts of tag v0.18.0" URL, which serves a
+# different file than the one the PKGBUILD hashed. A pin needs a stable source; Ben picks another route (fleet 59).
 # Taisei 1.4.6 (Ben 2026-12-05, fleet 59): a shoot-'em-up (bullet patterns), gamepad-friendly. Upstream's release tarball
 # + sha256, meson build, no install hooks. cglm (makedepends, C maths headers): GitHub tag tarball, md5 only, no hooks.
 # Into surfboard's Steam by games-shortcuts, like Hedgewars and Widelands.
