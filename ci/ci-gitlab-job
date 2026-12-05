@@ -9,6 +9,8 @@ u=$(id -un); export USER="$u" HOME="$(getent passwd "$u" | cut -d: -f6)" PATH=/u
 # run-single is always concurrent-0, so jobs running at once shared one builds volume and fetched into the same .git
 # ("shallow file has changed", trstn-visualizer 2026-12-05). The docker builds volume is named by a hash of the builds
 # dir, so a dir per HTCondor slot gives each concurrent job its own volume, few in all, each reused (git stays warm).
+# Containers go in ci.slice like the rest of CI (dockerd would put them in system.slice, at full weight while Ben works).
 exec gitlab-runner run-single --url https://gitlab.com --token "$tok" --executor docker \
   --docker-image "${CI_GITLAB_IMAGE:-alpine:3}" --builds-dir "/builds/${_CONDOR_SLOT:-slot1}" \
+  --docker-cgroup-parent ci.slice --docker-service-cgroup-parent ci.slice \
   --max-builds 1 --wait-timeout 600
