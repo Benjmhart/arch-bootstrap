@@ -70,7 +70,7 @@ STARTD_CRON_DESK_MODE = periodic
 FleetTimer = (time() - EnteredCurrentActivity)
 WANT_SUSPEND = (TARGET.IsCI =!= True)
 WANT_VACATE = True
-START = (DeskBusy =!= True)
+START = (DeskBusy =!= True) || ((TARGET.IsCI =?= True) && (DeskHard =!= True))
 SUSPEND = (DeskBusy =?= True) && (TARGET.IsCI =!= True)
 CONTINUE = (DeskBusy =!= True) && ($(FleetTimer) > 300)
 PREEMPT = (Activity == "Suspended") && ($(FleetTimer) > 1800)
