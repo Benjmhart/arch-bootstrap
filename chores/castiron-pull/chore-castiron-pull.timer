@@ -1,0 +1,10 @@
+[Unit]
+Description=Every 2 min: deploy castiron's newest green staging build from its CI artifact (arch-bootstrap chores/castiron-pull)
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=2min
+Unit=chore@castiron-pull.service
+
+[Install]
+WantedBy=timers.target
