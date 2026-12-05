@@ -87,11 +87,21 @@ def remove(repo, job, runner):
     print(f"{repo}: removed {job} ({runner}): no job left for it", flush=True)
 
 
-def prune(repo, jobs):
+def prune(repo, jobs, want):
     """Delete offline condor-* registrations whose HTCondor job is gone (killed, removed, held and removed). A JIT
-    runner whose job still waits in HTCondor also reads offline: never delete one that condor_q still lists."""
+    runner whose job still waits in HTCondor also reads offline: never delete one that condor_q still lists.
+    Also remove a runner job running > 5 min whose runner is online and idle while nothing is queued: its GitHub job
+    ended before it started, and a one-job runner then waits forever (job 54, 2026-12-04: it held a peaceful restart)."""
     mine = {r for _, _, r, _ in jobs}
+    stuck = {r: j for j, st, r, t in jobs if st == 2 and t and time.time() - t > 300} if want <= 0 else {}
     for r in gh(f"/repos/{repo}/actions/runners?per_page=100")["runners"]:
+        if r["name"] in stuck and r["status"] == "online" and not r["busy"]:
+            if DRY:
+                print(f"would remove stuck runner {r['name']} ({stuck[r['name']]}, {repo})"); continue
+            subprocess.run(["condor_rm", stuck[r["name"]]], capture_output=True)
+            gh(f"/repos/{repo}/actions/runners/{r['id']}", method="DELETE")
+            print(f"{repo}: removed stuck runner {r['name']} ({stuck[r['name']]}): online, idle, nothing queued", flush=True)
+            continue
         if r["name"].startswith("condor-") and r["status"] == "offline" and r["name"] not in mine:
             if DRY:
                 print(f"would delete stale registration {r['name']} ({repo})"); continue
@@ -115,7 +125,7 @@ def once(n=0):
             for job, _, runner, _ in idle[max(want, 0):]:
                 remove(repo, job, runner)
             if DRY or n % 15 == 0:   # every ~5 min
-                prune(repo, jobs)
+                prune(repo, jobs, want)
             if DRY:
                 print(f"{repo}: {want} queued at GitHub, {len(idle)} waiting / {len(jobs) - len(idle)} running in HTCondor")
         except Exception as e:   # one repo or one bad poll must not stop the others
