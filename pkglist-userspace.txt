@@ -43,6 +43,7 @@ fontconfig
 freetype2
 fuzzel
 fzf
+gammastep             # night tint from sunset (dotfiles bin/night-tint; station-maintenance fleet 9, Ben 2026-12-05)   # not: media-center
 gcr
 gdu
 git
