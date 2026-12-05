@@ -5,6 +5,11 @@
 # not an argument: condor_q shows arguments to every user.
 set -eu
 jit=$(cat "$1"); rm -f "$1"
-cp -as /opt/actions-runner/. ./runner   # symlinks: ~0 MB per job instead of the runner's ~200 MB
+# A real copy per job (674 MB, deleted with the job dir). NOT symlinks (cp -as, until 2026-12-04): the runner takes its
+# root from its binary's real path, so it wrote _diag and run-helper.sh into /opt/actions-runner, was refused, and
+# run.sh exited 0 ("Exiting runner...") within 3 s: every HTCondor job "succeeded" and no CI job ever ran. Not hard
+# links either: fs.protected_hardlinks refuses them on root's files, and a ci-owned /opt would let one job's code
+# change the runner the next job (another repo) uses.
+cp -R /opt/actions-runner/. ./runner
 cd runner
 exec ./run.sh --jitconfig "$jit"

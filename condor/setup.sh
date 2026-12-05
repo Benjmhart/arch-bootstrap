@@ -39,6 +39,7 @@ if [ -n "$rtgz" ]; then
     echo "$rv" > /opt/actions-runner.new/.version; rm -rf /opt/actions-runner; mv /opt/actions-runner.new /opt/actions-runner
     said "actions runner $rv"
   fi
+  chmod 644 /opt/actions-runner/.version   # root's umask made it 600, and ci-runner-job copies the whole folder as ci
   put /usr/local/lib/ci/ci-runner-job 755 < "$here/../ci/ci-runner-job" || true
   command -v rustup >/dev/null && ! runuser -u ci -- rustup default >/dev/null 2>&1 && { runuser -u ci -- rustup -q default stable; said "ci: rust stable"; }
 fi
