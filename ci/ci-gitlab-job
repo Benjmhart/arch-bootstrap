@@ -6,6 +6,9 @@ set -eu
 tok=$(cat "$1"); rm -f "$1"
 u=$(id -un); export USER="$u" HOME="$(getent passwd "$u" | cut -d: -f6)" PATH=/usr/local/sbin:/usr/local/bin:/usr/bin LANG=C.UTF-8
 
+# run-single is always concurrent-0, so jobs running at once shared one builds volume and fetched into the same .git
+# ("shallow file has changed", trstn-visualizer 2026-12-05). The docker builds volume is named by a hash of the builds
+# dir, so a dir per HTCondor slot gives each concurrent job its own volume, few in all, each reused (git stays warm).
 exec gitlab-runner run-single --url https://gitlab.com --token "$tok" --executor docker \
-  --docker-image "${CI_GITLAB_IMAGE:-alpine:3}" \
+  --docker-image "${CI_GITLAB_IMAGE:-alpine:3}" --builds-dir "/builds/${_CONDOR_SLOT:-slot1}" \
   --max-builds 1 --wait-timeout 600
