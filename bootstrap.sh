@@ -2169,8 +2169,13 @@ install_herdr_decide() {
   else run git -C "$d" fetch -q --tags && run git -C "$d" -c advice.detachedHead=false checkout -q "$tag" \
       && did "herdr-decide at $tag" || { warn "herdr-decide: checkout of $tag failed -- next run"; return 0; }
   fi
-  if [[ $(readlink "$HOME/.local/bin/decide") == "$d/decide.py" ]]; then ok "decide on PATH"
-  else run mkdir -p "$HOME/.local/bin" && run ln -sfn "$d/decide.py" "$HOME/.local/bin/decide" && did "decide on PATH" || warn "decide: link into ~/.local/bin failed -- next run"; fi
+  local c   # errands: decide's sibling, Ben's own to-dos at a machine (from 0.3.0; fleet 64)
+  for c in decide errands; do
+    [[ -f $d/$c.py ]] || continue
+    if [[ $(readlink "$HOME/.local/bin/$c") == "$d/$c.py" ]]; then ok "$c on PATH"
+    else run mkdir -p "$HOME/.local/bin" && run ln -sfn "$d/$c.py" "$HOME/.local/bin/$c" && did "$c on PATH" || warn "$c: link into ~/.local/bin failed -- next run"; fi
+  done
+  return 0
 }
 
 # agent-upgrade (Ben's own, Benjmhart/agent-upgrade; station-maintenance fleet 40): restarts Claude Code sessions onto
