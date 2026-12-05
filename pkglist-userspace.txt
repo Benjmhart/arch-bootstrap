@@ -236,6 +236,7 @@ nvidia-prime          # only: surfboard
 openbox                    # only: surfboard
 moonlight-qt               # only: carbon,micro   # plays surfboard's Sunshine stream (fleet 57)
 unclutter                  # only: surfboard
+gamemode                   # only: surfboard   # performance governor while a game runs; the games session asks for it (fleet 59)
 retroarch                  # only: surfboard
 retroarch-assets-ozone     # only: surfboard
 libretro-core-info         # only: surfboard
