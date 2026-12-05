@@ -5212,7 +5212,7 @@ setup_condor() {
   run sudo bash "$SCRIPT_DIR/condor/setup.sh" "$CONDOR_ROLE" "$CONDOR_CM" "$c/condor.tgz" $rt || { warn "HTCondor setup failed (read above)"; return 0; }
   if [[ $CONDOR_ROLE == cm && -n $CI_CONDOR_REPOS && -s $HOME/.config/ci-condor/github-token ]]; then
     printf '%s\n' $CI_CONDOR_REPOS | tr '|' ' ' | run sudo install -D -m 644 /dev/stdin /etc/ci-condor/repos
-    for t in "$HOME"/.config/ci-condor/github-token*; do  # github-token.<owner>: an org's own token (confluence-consist)
+    for t in "$HOME"/.config/ci-condor/github-token* "$HOME"/.config/ci-condor/gitlab-token; do  # github-token.<owner>: an org's own token (confluence-consist); gitlab-token: read_api (2026-12-05)
       [[ -f $t ]] && run sudo install -D -m 600 -o ci -g ci "$t" "/etc/ci-condor/${t##*/}"
     done
     run sudo install -D -m 755 "$SCRIPT_DIR/ci/ci-condor" /usr/local/lib/ci/ci-condor

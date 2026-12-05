@@ -1,0 +1,11 @@
+#!/bin/sh
+# ci-gitlab-job TOKENFILE -- an HTCondor job (ci-condor, station-maintenance fleet 64): one GitLab CI job on this host.
+# `gitlab-runner run-single` with the project runner's token, docker executor, one build, then exit; if another runner
+# took the job, it gives up after --wait-timeout. The token comes as a file (condor_q shows arguments to every user).
+set -eu
+tok=$(cat "$1"); rm -f "$1"
+u=$(id -un); export USER="$u" HOME="$(getent passwd "$u" | cut -d: -f6)" PATH=/usr/local/sbin:/usr/local/bin:/usr/bin LANG=C.UTF-8
+
+exec gitlab-runner run-single --url https://gitlab.com --token "$tok" --executor docker \
+  --docker-image "${CI_GITLAB_IMAGE:-alpine:3}" \
+  --max-builds 1 --wait-timeout 600

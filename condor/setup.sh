@@ -56,6 +56,16 @@ if [ -n "$rtgz" ]; then
   fi
   chmod 644 /opt/actions-runner/.version   # root's umask made it 600, and ci-runner-job copies the whole folder as ci
   put /usr/local/lib/ci/ci-runner-job 755 < "$here/../ci/ci-runner-job" || true
+  put /usr/local/lib/ci/ci-gitlab-job 755 < "$here/../ci/ci-gitlab-job" || true   # GitLab jobs (fleet 64, 2026-12-05)
+  # ci-condor (on the cm) hands GitLab jobs this host's project-runner token (glrt-, from gitlab-runner's own config);
+  # never printed. Absent: GitLab lines in the repos file just log an error.
+  if [ "$role" = cm ] && [ -r /etc/gitlab-runner/config.toml ]; then
+    glt=$(sed -n 's/^ *token = "\(glrt-[^"]*\)".*/\1/p' /etc/gitlab-runner/config.toml | head -1)
+    if [ -n "$glt" ] && [ "$(cat /etc/ci-condor/gitlab-runner-token 2>/dev/null)" != "$glt" ]; then
+      install -d -m 755 /etc/ci-condor
+      printf '%s\n' "$glt" | install -m 600 -o ci -g ci /dev/stdin /etc/ci-condor/gitlab-runner-token && said "gitlab runner token for ci-condor"
+    fi
+  fi
   command -v rustup >/dev/null && ! runuser -u ci -- rustup default >/dev/null 2>&1 && { runuser -u ci -- rustup -q default stable; said "ci: rust stable"; }
 fi
 
