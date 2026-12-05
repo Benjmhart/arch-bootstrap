@@ -2147,7 +2147,7 @@ install_tui_plugins() {
   fi
 }
 
-# herdr-decide (Ben's own, Benjmhart/herdr-decide; station-maintenance fleet 62): `decide` shows every agent's pending
+# agent-decide (Ben's own, Benjmhart/agent-decide, herdr-decide until 2026-12-05; station-maintenance fleet 62): `decide` shows every agent's pending
 # decision on every machine, one at a time, and answers it. Agents write theirs with `decide ask`; the Claude hooks
 # (dotfiles settings.json) record AskUserQuestion. Release copy at the newest v* tag, as agent-upgrade; on PATH as decide.
 # barva (Ben 2026-12-03): pulses the terminal background in time with the music (`barva pulse-term`; the dotfiles'
@@ -2160,11 +2160,12 @@ install_barva() {
 }
 
 install_herdr_decide() {
-  local d=$HOME/.local/share/herdr-decide url=https://github.com/Benjmhart/herdr-decide tag
+  local d=$HOME/.local/share/herdr-decide url=https://github.com/Benjmhart/agent-decide tag   # folder keeps its old name: the links point into it
   have python3 || return 0
   tag=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git ls-remote --tags --refs "$url" 'v*' 2>/dev/null </dev/null | sed 's#.*/##' | sort -V | tail -1)
   [[ -n $tag ]] || { warn "herdr-decide: no release tag found -- left as is"; return 0; }
   [[ -d $d/.git ]] || run git clone -q "$url" "$d" || { warn "herdr-decide: clone failed -- next run"; return 0; }
+  [[ $(git -C "$d" remote get-url origin) == "$url" ]] || run git -C "$d" remote set-url origin "$url"   # the 2026-12-05 rename
   if [[ $(git -C "$d" describe --tags --exact-match 2>/dev/null) == "$tag" ]]; then ok "herdr-decide at $tag"
   else run git -C "$d" fetch -q --tags && run git -C "$d" -c advice.detachedHead=false checkout -q "$tag" \
       && did "herdr-decide at $tag" || { warn "herdr-decide: checkout of $tag failed -- next run"; return 0; }
