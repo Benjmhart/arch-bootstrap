@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# tests/steam-watch -- chores/steam-watch stops a steamwebhelper over 80 % of a core for 30+ min only when no game
+# runs, and only that one. Fake helpers (a copy of bash named steamwebhelper, niced, a few seconds) and a fake game
+# (a cmdline with the launch marker); the 30 min is faked by back-dating the state file. Never touches a real Steam.
+# Run: tests/steam-watch (from a shell whose own command line doesn't hold the launch marker, or it reads as a game).
+set -uo pipefail
+run=$(cd "$(dirname "$0")/.." && pwd)/chores/steam-watch/run.sh
+t=$(mktemp -d); export XDG_STATE_HOME=$t/state; st=$t/state/steam-watch
+mkdir "$t/bin"; cp "$(command -v bash)" "$t/bin/steamwebhelper"
+hz=$(getconf CLK_TCK); pass=0 fail=0; pids=()
+trap 'kill "${pids[@]}" 2>/dev/null; wait 2>/dev/null; rm -rf "$t"' EXIT
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+helper() { nice -n 19 "$t/bin/steamwebhelper" -c "$1" </dev/null >/dev/null 2>&1 & pids+=($!); }
+seed() {   # <pid> <pct> <secs ago>: as if it had burned pct % of a core since then
+  local tk; tk=$(awk '{print $14 + $15}' "/proc/$1/stat"); echo "$(( tk - $2 * hz * $3 / 100 )) $(( $(date +%s) - $3 ))" > "$st/$1"; }
+alive() { kill -0 "$1" 2>/dev/null; }
+
+helper 'while :; do :; done'; busy=$!; helper 'while sleep 1; do :; done'; idle=$!; sleep 0.5
+"$run" >/dev/null; rc=$?
+check "first run records each helper"          '[[ -s $st/$busy && -s $st/$idle ]] && (( rc == 0 ))'
+seed "$busy" 90 1200; "$run" >/dev/null; rc=$?
+check "90 % for 20 min: kept"                  'alive $busy && (( rc == 0 ))'
+marker="SteamLaunch AppId"; bash -c "exec -a 'reaper $marker=1 -- game' sleep 60" </dev/null >/dev/null 2>&1 & game=$!; pids+=($game); sleep 0.3
+seed "$busy" 90 1860; out=$("$run"); rc=$?
+check "game running: kept, state cleared"      'alive $busy && (( rc == 0 )) && [[ $out == *"game is running"* && -z $(ls "$st") ]]'
+kill "$game"; wait "$game" 2>/dev/null
+"$run" >/dev/null; seed "$busy" 90 1860; seed "$idle" 2 1860; "$run" >/dev/null; rc=$?; sleep 0.3
+check "no game, 90 % for 31 min: stopped, rc 75" '! alive $busy && (( rc == 75 ))'
+check "the quiet helper is kept"               'alive $idle'
+helper 'while :; do :; done'; b2=$!; sleep 0.3; "$run" >/dev/null; seed "$b2" 70 1860; "$run" >/dev/null; rc=$?
+check "70 % for 31 min: kept"                  'alive $b2 && (( rc == 0 ))'
+echo "$pass passed, $fail failed"; (( fail == 0 ))
