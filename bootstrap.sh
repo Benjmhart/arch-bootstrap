@@ -2178,7 +2178,7 @@ install_herdr_decide() {
   done
   # tabs: which DevTools ports are Ben's Chromiums, on the machine that runs them (decisions.md "Browsers").
   if [[ $(uname -n) == "${BROWSER_HOST:-beast-arch}" ]]; then
-    local bf=$HOME/.config/decide/browsers bc=$'# name  DevTools port (station-maintenance decisions.md "Browsers"); written by arch-bootstrap\npersonal 9223\nmlabs 9222'
+    local bf=$HOME/.config/decide/browsers bc=$'# name  DevTools port  sentinel title (start of the first tab title; decisions.md "Browsers"); written by arch-bootstrap\npersonal 9223 PERSONAL BROWSER (Ben)\nmlabs 9222 MLABS-BROWSER beast-arch'
     [[ $(cat "$bf" 2>/dev/null) == "$bc" ]] || { run mkdir -p "${bf%/*}" && printf '%s\n' "$bc" > "$bf" && did "tabs: browsers file"; }
   fi
   # 0.4.0: decide reaches agents only through connectors on PATH (decide-connector-herdr, -tmux); none = no agents.
