@@ -2175,6 +2175,11 @@ install_herdr_decide() {
     if [[ $(readlink "$HOME/.local/bin/$c") == "$d/$c.py" ]]; then ok "$c on PATH"
     else run mkdir -p "$HOME/.local/bin" && run ln -sfn "$d/$c.py" "$HOME/.local/bin/$c" && did "$c on PATH" || warn "$c: link into ~/.local/bin failed -- next run"; fi
   done
+  # 0.4.0: decide reaches agents only through connectors on PATH (decide-connector-herdr, -tmux); none = no agents.
+  for c in "$d"/connectors/decide-connector-*; do
+    [[ -f $c ]] || continue
+    [[ $(readlink "$HOME/.local/bin/${c##*/}") == "$c" ]] || { run ln -sfn "$c" "$HOME/.local/bin/${c##*/}" && did "${c##*/} on PATH"; }
+  done
   return 0
 }
 
