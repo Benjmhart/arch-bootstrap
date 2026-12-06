@@ -4717,6 +4717,16 @@ install_system_dropins() {
 "# Written by arch-bootstrap.
 i2c-dev" "i2c-dev at boot (ddcutil)" || true
 
+  # rtkit (pkglist) grants PipeWire realtime only to an active session, and PipeWire runs in the user manager, which
+  # polkit never counts as active: pkcheck said "Not authorized" on every host (station-maintenance fleet 57, stream
+  # audio stutter; Ben 2026-12-05: "yes, make the polkit rule"). RealtimeKit's actions only, this user only; rtkit keeps
+  # its own caps (max priority, RLIMIT_RTTIME watchdog). polkitd reads it at once; PipeWire takes it at its next start.
+  put_etc_file /etc/polkit-1/rules.d/50-rtkit.rules "// Written by arch-bootstrap (install_system_dropins): realtime audio for $USER's PipeWire.
+polkit.addRule(function(action, subject) {
+  if (action.id.indexOf('org.freedesktop.RealtimeKit1.') == 0 && subject.user == '$USER')
+    return polkit.Result.YES;
+});" "polkit: $USER's PipeWire may ask rtkit for realtime" || true
+
   put_etc_file /etc/systemd/coredump.conf.d/limits.conf \
 "# Written by arch-bootstrap.
 [Coredump]
