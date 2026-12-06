@@ -87,7 +87,7 @@ ocrmypdf                             58eb75ee1cbb7d996663309b6d854cf61af6c5de   
 tome4                                26de10f03f01532cfa4baddbb9c42d97422e7a22   # not: media-center
 # Antigravity CLI 1.5.17 (`agy`), back for the google-automation agent in herdr (Ben 2026-11-28; removed 2026-11-05 as
 # unused). Google's own release tarball + sha256 into /usr/bin/agy, no install hooks (post_install only echoes).
-antigravity-cli                      324d131797ad5d75f3fae29a983cce33ba87d150   # only: beast-arch
+antigravity-cli                      7ea73832a8da9a354e29b7ac00198053c353e2fc   # only: beast-arch
 # Terminal screensavers (Ben 2026-11-29, station-maintenance fleet 59): run by hand; both can start on an idle zsh
 # prompt (TMOUT/TRAPALRM), so at most one is wired into .zshrc. drift-bin: upstream's release binary, sha256 in the
 # PKGBUILD, no install hooks (drift itself runs only `tmux set status`). metrocity: the v0.5.0 tag tarball + sha256,
