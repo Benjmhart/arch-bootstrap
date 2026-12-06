@@ -22,3 +22,5 @@ networkmanager-openvpn
 ntfs-3g
 # The LAN package cache for the home machines (bootstrap setup_package_cache; station-maintenance fleet 6, Ben 2026-11-08).
 pacoloco
+# DNS ad and tracker blocking for the home network (Ben 2026-12-05, station-maintenance fleet 66): setup_adguardhome.
+adguardhome

@@ -5504,6 +5504,9 @@ setup_firewall() {
   tcp="$(echo $tcp | tr ' ' ',')"; udp="$(echo $udp | tr ' ' ',')"
   # libvirt's NAT network: its guests ask dnsmasq on virbr0 for DHCP and DNS, which the drop policy refused (the
   # castiron Windows CI VM on beast-arch fell back to 169.254.x, 2026-10-23; arch-bootstrap inbox from castiron).
+  # AdGuard Home (setup_adguardhome): DNS from the home network only; the VPN interfaces stay shut, the tailnet is open.
+  pacman -Qq adguardhome >/dev/null 2>&1 && extra+="
+    ip saddr 192.168.0.0/16 meta l4proto { tcp, udp } th dport 53 accept"
   pacman -Qq libvirt >/dev/null 2>&1 && extra+="
     iifname \"virbr0\" udp dport { 53, 67 } accept
     iifname \"virbr0\" tcp dport 53 accept"
@@ -5928,6 +5931,45 @@ data_dir = \"/var/lib/castiron\"
 # 2026-12-05): its 30k rules name no compiler or linker, and they put every `node` (agents' tests, dev servers) at
 # SCHED_IDLE. nice 10 + idle-ish I/O, never SCHED_IDLE: a build still runs while anything else does, only behind it.
 # Names are the process's comm (15 characters: build-script-build is "build-script-b").
+# AdGuard Home (Ben 2026-12-05, station-maintenance fleet 66; profile media-center): DNS ad and tracker blocking for
+# every device at home, once the router hands out this host's LAN address as DNS. adguardhome/AdGuardHome.yaml is
+# SEEDED here only when there is no config: AdGuard Home owns the file after that (its UI, on 127.0.0.1:3000 only, no
+# login: ssh -L 3000:127.0.0.1:3000 media-center). It listens on this host's LAN and tailnet addresses, filled in at
+# seeding: systemd-resolved holds 127.0.0.53:53, so 0.0.0.0 fails (tried 2026-12-05). Started only after seeding: a first
+# start without a config opens the setup wizard to whoever reaches :3000. A changed address is reported, not rewritten.
+setup_adguardhome() {
+  pacman -Qq adguardhome >/dev/null 2>&1 || return 0
+  local d=/var/lib/adguardhome f=/var/lib/adguardhome/AdGuardHome.yaml dev lan ts tmp
+  dev=$(ip route show default | awk '{print $5; exit}')
+  lan=$(ip -4 -o addr show dev "$dev" 2>/dev/null | awk '{print $4; exit}'); lan=${lan%/*}
+  ts=$(tailscale ip -4 2>/dev/null | head -1)
+  [[ -n $lan && -n $ts ]] || { warn "adguardhome: no LAN ($dev) or tailnet address yet -- not set up"; return 0; }
+  put_etc_file /etc/systemd/system/adguardhome.service.d/10-arch-bootstrap.conf '# Written by arch-bootstrap (setup_adguardhome).
+# It binds the tailnet address, which exists only once tailscaled is up: wait for it, and retry a failed bind.
+[Unit]
+Wants=tailscaled.service
+After=tailscaled.service
+[Service]
+Restart=on-failure
+RestartSec=10' "adguardhome: after tailscaled, restart on failure" && run sudo systemctl daemon-reload
+  if ! sudo test -f "$f"; then
+    tmp=$(mktemp)
+    awk -v b="    - $lan"$'\n'"    - $ts" '$0 == "@BIND@" { print b; next } { print }' "$SCRIPT_DIR/adguardhome/AdGuardHome.yaml" >"$tmp"
+    if ! /usr/bin/adguardhome --check-config --no-permcheck -c "$tmp" -w "$(dirname "$tmp")" >/dev/null 2>&1; then
+      rm -f "$tmp"; warn "adguardhome: the seeded config fails --check-config -- not set up"; return 0
+    fi
+    run sudo install -d -o adguardhome -g adguardhome -m 750 "$d" \
+      && run sudo install -o adguardhome -g adguardhome -m 600 "$tmp" "$f" && did "adguardhome: config seeded ($lan, $ts)"
+    rm -f "$tmp"
+  elif ! sudo grep -qx -- "    - $lan" "$f" || ! sudo grep -qx -- "    - $ts" "$f"; then
+    warn "adguardhome: bind_hosts in $f are not this host's addresses now ($lan, $ts): edit them, then restart it"
+  fi
+  if ! systemctl is-enabled --quiet adguardhome || ! systemctl is-active --quiet adguardhome; then
+    run sudo systemctl enable --now adguardhome && did "adguardhome enabled and started"
+  else ok "adguardhome running"; fi
+  return 0
+}
+
 configure_ananicy() {
   pacman -Qq ananicy-cpp >/dev/null 2>&1 || return 0
   local changed=0 rules="" n
@@ -6892,6 +6934,7 @@ stage_services() {
   setup_castiron
   configure_earlyoom
   configure_ananicy
+  setup_adguardhome
   configure_smartd
   setup_clamav_onaccess
 
