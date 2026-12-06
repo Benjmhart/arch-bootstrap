@@ -4,7 +4,7 @@
 # date; a report in $OPS that maintenance agents act on). Daily on every machine.
 #
 # Pushes: every branch with a same-named upstream that is ahead and not behind (after a fetch), never forced, and only when
-# tools/secret-scan finds nothing in the outgoing commits. ~/.dot and ~/secrets are reported, never pushed: they
+# the secret scan (gitleaks + tools/secret-scan --paths) finds nothing in the outgoing commits. ~/.dot and ~/secrets are reported, never pushed: they
 # move through fpush. Writes $OPS/<host>-repo-hygiene-<date>.log. Exit 75 (notify) when something needs a person:
 # a push held by the secret scan, a diverged or failed push. REPO_HYGIENE_DRY=1: fetch and report, push nothing.
 set -uo pipefail
@@ -17,6 +17,21 @@ export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=20" GIT_TERMINAL_
 pushed=0 attention=0 suggest=0
 declare -A need=()   # project repo dir -> why, for section 5
 out() { echo "$*" >> "$log"; }
+# The push gate: gitleaks for the contents (entropy and keywords: tools/secret-scan's key regex held resume-maker on a
+# "...-task-..." slug, station-maintenance fleet, Ben 2026-12-06 "gitleaks for the secret scan"), secret-scan --paths
+# for files that must never go out (vaults, ssh keys, browser profiles), which gitleaks does not look for. Without
+# gitleaks, the full secret-scan as before. A gitleaks that fails holds the push: never pushed unscanned.
+outgoing_secrets() {   # REPO RANGE -> "file: what (n lines)", nothing when clean
+  local diff; diff=$(git -C "$1" log -p --no-renames --format= "$2")
+  if ! command -v gitleaks >/dev/null; then python3 "$scan" <<< "$diff"; return; fi
+  python3 "$scan" --paths <<< "$diff"
+  local csv err; err=$(mktemp)
+  csv=$(gitleaks git --no-banner -l error --redact --exit-code 0 -f csv -r - --log-opts="$2" "$1" 2>"$err")
+  if (( $? )) || [[ -s $err ]]; then echo "gitleaks failed (exit or error output), not pushed unscanned"; rm -f "$err"; return; fi
+  rm -f "$err"
+  # ponytail: CSV split on commas; a file name with a comma reads wrong in the report (the hold still happens)
+  tail -n +2 <<< "$csv" | awk -F, 'NF { n[$3 ": gitleaks " $1]++ } END { for (k in n) print k " (" n[k] " line" (n[k] > 1 ? "s" : "") ")" }' | sort
+}
 : > "$log"
 out "# repo-hygiene $host $(date -Is). PUSHED/HELD/DIVERGED/FAILED = acted on; SUGGEST = for a maintenance agent."
 
@@ -45,7 +60,7 @@ for d in "$HOME"/projects/*/; do
     read -r ahead behind < <("${g[@]}" rev-list --left-right --count "$b...$u" 2>/dev/null) || continue
     (( ahead )) || continue
     if (( behind )); then out "DIVERGED $p: $b is $ahead ahead, $behind behind $u -- rebase or merge, then push"; (( attention++ )); need[$d]+="$b diverged from $u; "; continue; fi
-    hits=$("${g[@]}" log -p --no-renames --format= "$u..$b" | python3 "$scan")
+    hits=$(outgoing_secrets "$d" "$u..$b")
     if [[ -n $hits ]]; then out "HELD $p: $b not pushed, the secret scan flagged: ${hits//$'\n'/; }"; (( attention++ )); continue; fi
     remote=${u%%/*}
     # only a branch into its own name: story/6.27 tracking origin/staging pushed unreviewed work into staging (2026-11-30)

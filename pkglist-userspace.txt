@@ -50,6 +50,7 @@ gdu
 git
 git-delta
 github-cli
+gitleaks              # repo-hygiene push gate (station-maintenance fleet, Ben 2026-12-06)
 glow
 gnome-keyring
 go
