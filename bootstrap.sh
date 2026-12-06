@@ -2173,11 +2173,19 @@ install_herdr_decide() {
       && did "herdr-decide at $tag" || { warn "herdr-decide: checkout of $tag failed -- next run"; return 0; }
   fi
   local c   # errands: decide's sibling, Ben's own to-dos at a machine (from 0.3.0; fleet 64)
-  for c in decide errands tabs; do   # tabs: owned browser tabs (0.6.0; fleet 64)
-    [[ -f $d/$c.py ]] || continue
-    if [[ $(readlink "$HOME/.local/bin/$c") == "$d/$c.py" ]]; then ok "$c on PATH"
-    else run mkdir -p "$HOME/.local/bin" && run ln -sfn "$d/$c.py" "$HOME/.local/bin/$c" && did "$c on PATH" || warn "$c: link into ~/.local/bin failed -- next run"; fi
+  # tabs: owned browser tabs (0.6.0; fleet 64). at-desk: the machine Ben is at, freshest X input (0.10.0; fleet 71)
+  for c in decide errands tabs at-desk; do
+    local f=$d/${c//-/_}.py
+    [[ -f $f ]] || continue
+    if [[ $(readlink "$HOME/.local/bin/$c") == "$f" ]]; then ok "$c on PATH"
+    else run mkdir -p "$HOME/.local/bin" && run ln -sfn "$f" "$HOME/.local/bin/$c" && did "$c on PATH" || warn "$c: link into ~/.local/bin failed -- next run"; fi
   done
+  # The machines decide, tabs and at-desk ask (one "name ssh-target" per line). Without it only herdr's list counts, and
+  # media-center and surfboard have none: at-desk there knew only itself (fleet 71, 2026-12-06).
+  local mf=$HOME/.config/decide/machines mc=$'# name  ssh target; written by arch-bootstrap (DESK_HOSTS)' m
+  # Not micro: it takes no ssh in (ops.sh), as herdr's own list leaves it out.
+  for m in ${DESK_HOSTS:-beast-arch carbon media-center surfboard}; do mc+=$'\n'"$m $m"; done
+  if [[ $(cat "$mf" 2>/dev/null) != "$mc" ]]; then run mkdir -p "${mf%/*}" && printf '%s\n' "$mc" > "$mf" && did "decide: machines file"; fi
   # tabs: which DevTools ports are Ben's Chromiums (decisions.md "Browsers"), on every machine that has their profiles:
   # carbon runs both too, and had no file (2026-12-06). The mlabs sentinel names its machine (social-browser.sh).
   local bf=$HOME/.config/decide/browsers bc=$'# name  DevTools port  sentinel title (start of the first tab title; decisions.md "Browsers"); written by arch-bootstrap'
