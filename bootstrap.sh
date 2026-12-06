@@ -3911,6 +3911,7 @@ SYSTEM_UNITS=(
   "docker|docker.service|container runtime"
   "clamav|clamav-freshclam-once.timer|ClamAV signature updates for chores/virus-scan; a timer, no resident daemon"
   "earlyoom|earlyoom.service|kills a memory hog before the box livelocks"
+  "ananicy-cpp|ananicy-cpp.service|renices builds and Docker (configure_ananicy writes its rules; fleet 66)"
   "smartmontools|smartd.service|watches the disks' SMART health; chores/fleet-health reports its warnings (fleet 17); skips itself in a VM"
   "tailscale|tailscaled.service|mesh VPN; joining a tailnet is a separate manual step"
   "openssh|sshd.service|remote shell; harden_sshd() writes the config it needs"
@@ -5908,6 +5909,39 @@ data_dir = \"/var/lib/castiron\"
   return 0
 }
 
+# ananicy-cpp (Ben 2026-12-05, station-maintenance fleet 66): agents' builds and Docker run at low CPU and I/O priority,
+# so the desktop stays responsive under them. Our own short rule set, not CachyOS's (cachyos-ananicy-rules 1.1.50, read
+# 2026-12-05): its 30k rules name no compiler or linker, and they put every `node` (agents' tests, dev servers) at
+# SCHED_IDLE. nice 10 + idle-ish I/O, never SCHED_IDLE: a build still runs while anything else does, only behind it.
+# Names are the process's comm (15 characters: build-script-build is "build-script-b").
+configure_ananicy() {
+  pacman -Qq ananicy-cpp >/dev/null 2>&1 || return 0
+  local changed=0 rules="" n
+  put_etc_file /etc/ananicy.d/ananicy.conf '# Written by arch-bootstrap (configure_ananicy, station-maintenance fleet 66). Not edited by hand.
+check_freq = 15
+cgroup_load = false
+type_load = true
+rule_load = true
+apply_nice = true
+apply_latnice = false
+apply_ionice = true
+apply_sched = false
+apply_oom_score_adj = false
+apply_cgroup = false
+loglevel = warn
+log_applied_rule = false
+cgroup_realtime_workaround = false' "ananicy-cpp: config" && changed=1
+  put_etc_file /etc/ananicy.d/fleet.types '{ "type": "FleetBuild", "nice": 10, "ioclass": "best-effort", "ionice": 7 }' \
+    "ananicy-cpp: the FleetBuild type" && changed=1
+  for n in rustc cargo build-script-b cc1 cc1plus cc as ld ld.bfd ld.gold ld.lld ld.mold mold clang clang++ lld \
+           sccache make ninja cmake go dockerd containerd containerd-shim; do
+    rules+="{ \"name\": \"$n\", \"type\": \"FleetBuild\" }"$'\n'
+  done
+  put_etc_file /etc/ananicy.d/fleet.rules "${rules%$'\n'}" "ananicy-cpp: builds and Docker at low priority" && changed=1
+  if (( changed )) && systemctl is-active --quiet ananicy-cpp; then run sudo systemctl restart ananicy-cpp; fi
+  return 0
+}
+
 configure_earlyoom() {
   [[ -n $EARLYOOM_ARGS ]] || return 0
   pacman -Qq earlyoom >/dev/null 2>&1 || return 0
@@ -6308,6 +6342,15 @@ ALL_kver="/boot/vmlinuz-linux"
 PRESETS=('"'"'fallback'"'"')
 fallback_image="/boot/initramfs-linux-fallback.img"
 fallback_options="-S autodetect"' "mkinitcpio: fallback image only" && rebuild=1
+  # A spare kernel (Ben 2026-12-05, station-maintenance fleet 66): linux-lts, its own GRUB entry, for when an update
+  # breaks `linux`. dracut's pacman hook builds /boot/initramfs-linux-lts.img with the same config (FIDO2, remote
+  # unlock); this preset, written before the package arrives, keeps mkinitcpio from writing two images over it (/boot
+  # is 1 GiB, surfboard's images are 250 MB each).
+  put_etc_file /etc/mkinitcpio.d/linux-lts.preset \
+'# Written by arch-bootstrap (setup_boot, station-maintenance fleet 66): dracut builds /boot/initramfs-linux-lts.img;
+# mkinitcpio builds nothing for this kernel.
+ALL_kver="/boot/vmlinuz-linux-lts"
+PRESETS=()' "mkinitcpio: no images for linux-lts" || true
   # Plymouth was tried on 2026-11-07 and retired the same day (Ben: "call this a loss"; station-maintenance carbon 12):
   # on carbon it hung with no prompt, or showed a prompt with no text (label-freetype), then hung again with
   # label-pango. pkglist-remove.txt takes the package off; this takes off what setup_boot wrote for it.
@@ -6322,7 +6365,7 @@ fallback_options="-S autodetect"' "mkinitcpio: fallback image only" && rebuild=1
   # The images.
   # The listing goes into a variable first: piped into `grep -q`, lsinitrd dies of SIGPIPE at the first match
   # and pipefail makes that a failure (micro, 2026-10-16 20:43: a good image refused).
-  dracut_ok() { local l; l=$(sudo lsinitrd "$img" 2>/dev/null) || return 1
+  dracut_ok() { local l; l=$(sudo lsinitrd "${1:-$img}" 2>/dev/null) || return 1
     grep -q libcryptsetup-token-systemd-fido2 <<<"$l" && grep -q 'systemd-cryptsetup$' <<<"$l" \
       && grep -q 'systemd-cryptsetup@.service.d/50-console-notices.conf$' <<<"$l" \
       && { (( ! REMOTE_UNLOCK_ON )) || grep -q 'usr/bin/unlock-prompt$' <<<"$l"; }; }
@@ -6334,6 +6377,24 @@ fallback_options="-S autodetect"' "mkinitcpio: fallback image only" && rebuild=1
     did "boot images: dracut $img, mkinitcpio fallback ($kver)"
   else
     ok "boot images in place (dracut with FIDO2, mkinitcpio fallback)"
+  fi
+  # The spare kernel (preset above): installed only with room for it; its one image checked like the main one.
+  if ! pacman -Qq linux-lts >/dev/null 2>&1; then
+    local free; free=$(df --output=avail -m /boot | tail -1 | tr -d ' ')
+    if (( free >= 300 )); then
+      run sudo pacman -S --needed --noconfirm linux-lts && did "linux-lts installed: the spare kernel"
+    else warn "linux-lts not installed: /boot has $free MB free, it needs 300"; fi
+  fi
+  local lts=/boot/initramfs-linux-lts.img
+  if pacman -Qq linux-lts >/dev/null 2>&1; then
+    if (( rebuild )) || ! dracut_ok "$lts"; then
+      local lkver; lkver=$(pacman -Qlq linux-lts | grep -m1 '/vmlinuz$'); lkver=${lkver%/vmlinuz}; lkver=${lkver##*/}
+      if run sudo dracut --force "$lts" "$lkver" && dracut_ok "$lts"; then did "boot image: dracut $lts ($lkver)"
+      else warn "$lts failed its checks -- the LTS entry stays out of the menu"; run sudo rm -f "$lts"; fi
+    else ok "LTS image in place (dracut with FIDO2)"; fi
+    if sudo test -e /boot/initramfs-linux-lts-fallback.img; then
+      run sudo rm -f /boot/initramfs-linux-lts-fallback.img && did "mkinitcpio's linux-lts fallback image removed"
+    fi
   fi
 
   # The menu: generate, check, and install only when it differs.
@@ -6488,7 +6549,7 @@ common="$common vt.default_red=40,255,80,241,189,255,139,248,77,255,90,244,64,25
 rd="rd.luks.name=$luks_uuid=root systemd.setenv=SYSTEMD_CRYPTSETUP_USE_TOKEN_MODULE=0"
 tail=${GRUB_CMDLINE_LINUX_DEFAULT-loglevel=3 quiet}
 
-entry() { # title, message, kernel options, image
+entry() { # title, message, kernel options, image[, kernel: vmlinuz-linux]
   cat <<EOF
 menuentry '"'"'$1'"'"' --class arch --class gnu-linux --class os {
 	insmod all_video
@@ -6498,7 +6559,7 @@ menuentry '"'"'$1'"'"' --class arch --class gnu-linux --class os {
 	insmod $boot_fs
 	search --no-floppy --fs-uuid --set=root $boot_uuid
 	echo '"'"'$2'"'"'
-	linux $p/vmlinuz-linux $3
+	linux $p/${5:-vmlinuz-linux} $3
 	initrd $ucode$p/$4
 }
 EOF
@@ -6530,6 +6591,12 @@ fi
 if [ -f /boot/initramfs-linux-fallback.img ]; then
   entry "Arch Linux (fallback)" "Fallback image (mkinitcpio), passphrase unlock" \
     "$common cryptdevice=UUID=$luks_uuid:root $tail" initramfs-linux-fallback.img
+fi
+# The spare kernel (fleet 66): the same dracut image type, so password or remote unlock, as the main entry offers.
+if [ -f /boot/vmlinuz-linux-lts ] && [ -f /boot/initramfs-linux-lts.img ]; then
+  entry "Arch Linux LTS (spare kernel): password or remote unlock" \
+    "The LTS kernel, for when the main one fails: passphrase prompt, or unlock <host> from another machine" \
+    "$common $rd $tail" initramfs-linux-lts.img vmlinuz-linux-lts
 fi'
 
 # pam_prepend <pam file> <what> <line>...: put the lines ahead of the file's first auth line (PAM_AT: the first
@@ -6810,6 +6877,7 @@ stage_services() {
   setup_flaresolverr
   setup_castiron
   configure_earlyoom
+  configure_ananicy
   configure_smartd
   setup_clamav_onaccess
 

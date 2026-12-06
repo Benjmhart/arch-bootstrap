@@ -42,5 +42,13 @@ for h in media-center surfboard; do
 done
 KEYS= HOST=carbon PATH=$t/bin:$PATH sh "$t/10_arch" > "$t/out.cfg"
 check "no key: skip_menu default names the only entry" 'grep -q "set default=\"Arch Linux\"" "$t/out.cfg" && grep -q "menuentry .Arch Linux. " "$t/out.cfg"'
+# The spare kernel (fleet 66): an entry only when its kernel and image are both in /boot (a stand-in /boot here).
+sed "s|/boot/|$t/boot/|g" "$t/10_arch" > "$t/10_arch_lts"; mkdir "$t/boot"
+KEYS=1 HOST=carbon PATH=$t/bin:$PATH sh "$t/10_arch_lts" > "$t/out.cfg"
+check "no LTS kernel in /boot: no LTS entry" '! grep -q "LTS" "$t/out.cfg"'
+touch "$t/boot/vmlinuz-linux-lts" "$t/boot/initramfs-linux-lts.img"
+KEYS=1 HOST=carbon PATH=$t/bin:$PATH sh "$t/10_arch_lts" > "$t/out.cfg"; { echo 'set timeout=300'; cat "$t/out.cfg"; } > "$t/full.cfg"
+check "LTS entry boots vmlinuz-linux-lts with its own image" 'grep -A12 "menuentry .Arch Linux LTS" "$t/out.cfg" | grep -q "vmlinuz-linux-lts .*rd.luks.name" && grep -A12 "menuentry .Arch Linux LTS" "$t/out.cfg" | grep -q "initrd .*initramfs-linux-lts.img"'
+check "with LTS: grub.cfg parses, the YubiKey entry is still first" 'grub-script-check "$t/full.cfg" >/dev/null 2>&1 && [[ $(first) == *"YubiKey on this machine"* ]]'
 echo "$pass passed, $fail failed"
 (( fail == 0 ))
