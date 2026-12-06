@@ -128,6 +128,7 @@ ripgrep-all
 ruby
 rustup
 sccache
+cargo-sweep           # chores/build-prune trims target/ dirs by artifact age (station-maintenance fleet 66)
 shellcheck
 shfmt
 signal-desktop   # not: media-center
