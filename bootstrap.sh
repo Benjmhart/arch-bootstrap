@@ -2240,6 +2240,26 @@ sys.exit(0 if all(os.path.exists(p) and open(p).read() == c for p, c in f.items(
 # a pass every 10 min asks a Claude agent below 60% context to save its handoff, then /clear + "Continue from your
 # handoff". Imports agent_upgrade from ~/.local/share/agent-upgrade, so it runs after install_agent_upgrade. Newest v*
 # tag, like agent-upgrade. Its setup has no dry run: rerun it only when the units don't point at this copy.
+# browser-steering (Ben's Claude plugin, herdr-plugins; station-maintenance fleet 64, Ben 2026-12-06 "Plugin, pinned by
+# tag"): the image-downscale + browser-budget hooks and the browser skill. The dotfiles' settings.json pins its marketplace
+# by `ref`; nothing else installs a plugin from settings, so this installs it at that ref and re-pins on a bump (the
+# marketplace checkout's tag is the check). A host without it has neither hook.
+install_browser_steering() {
+  local c=${CLAUDE_CONFIG_DIR:-$HOME/.claude} ref
+  have claude && have jq || return 0
+  ref=$(jq -r '.extraKnownMarketplaces["browser-steering"].source.ref // empty' "$c/settings.json" 2>/dev/null)
+  [[ -n $ref ]] || return 0
+  if [[ $(git -C "$c/plugins/marketplaces/browser-steering" describe --tags --exact-match 2>/dev/null) == "$ref" ]] \
+     && jq -e '.plugins["browser-steering@browser-steering"]' "$c/plugins/installed_plugins.json" >/dev/null 2>&1; then
+    ok "browser-steering plugin at $ref"
+  else
+    claude plugin marketplace remove browser-steering >/dev/null 2>&1 || true   # an older ref, or none: added afresh
+    run claude plugin marketplace add "Benjmhart/browser-steering#$ref" >/dev/null \
+      && run claude plugin install browser-steering@browser-steering >/dev/null \
+      && did "browser-steering plugin at $ref" || warn "browser-steering: install at $ref failed -- next run"
+  fi
+}
+
 install_agent_refresh() {
   local d=$HOME/.local/share/agent-refresh url=https://github.com/Benjmhart/agent-refresh tag
   have python3 && have claude && [[ -f $HOME/.local/share/agent-upgrade/agent_upgrade.py ]] || return 0
@@ -7042,6 +7062,7 @@ stage_services() {
   [[ -f ${ZSH:-$HOME/.oh-my-zsh}/oh-my-zsh.sh ]] && install_oh_my_zsh   # every run: a new plugin or pin reaches set-up machines (fzf-tab never did, 2026-12-04)
   install_agent_upgrade
   install_agent_refresh
+  install_browser_steering
   install_herdr_decide
   install_keybind_find
   install_idle_games
