@@ -1,0 +1,9 @@
+[Unit]
+Description=Every minute: regenerate the HTCondor compute page (arch-bootstrap chores/compute-board, tools/compute-board)
+
+[Timer]
+OnCalendar=*:*
+Unit=chore@compute-board.service
+
+[Install]
+WantedBy=timers.target

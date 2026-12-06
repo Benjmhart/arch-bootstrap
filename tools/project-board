@@ -204,7 +204,7 @@ h3{{margin:14px 0 4px;font-size:15px}} small,.m{{color:#9a9aae}} a{{color:#8ab4f
 .bar{{height:8px;background:#33334a;border-radius:4px;display:block}} .bar i{{display:block;height:100%;background:#5fb37a;border-radius:4px}}
 .b{{padding:1px 7px;border-radius:9px;font-size:13px}} .g{{background:#24452f}} .r{{background:#5a2626}} .y{{background:#4a4224}}
 .warn{{color:#f0a0a0}}</style></head><body><h1>Project board</h1>
-<p class="m">Generated {time.strftime("%Y-%m-%d %H:%M")} on {os.uname().nodename} by arch-bootstrap tools/project-board; reloads every 5 min.</p>
+<p class="m">Generated {time.strftime("%Y-%m-%d %H:%M")} on {os.uname().nodename} by arch-bootstrap tools/project-board; reloads every 5 min. <a href="compute.html">Compute (HTCondor)</a></p>
 <main><div class="hd m"><span>project</span><span>plan</span><span></span><span>CI</span><span>production</span><span>fails 24h</span><span>DORA F L C R</span><span>in progress</span></div>{"".join(cards)}</main></body></html>"""
     OUT.parent.mkdir(parents=True, exist_ok=True)
     tmp = OUT.with_suffix(".tmp"); tmp.write_text(page); tmp.replace(OUT)

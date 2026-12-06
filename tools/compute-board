@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""compute-board -- the HTCondor pool on one page: each machine's cores and memory in use, the queue (held jobs with
+their reason), and the last finished jobs (Ben 2026-12-06: "is there a way to visualize the htcondor jobs?";
+station-maintenance fleet 66/64). Writes compute.html beside the project board (served at http://beast-arch:8780/compute.html),
+every minute (chore compute-board, on the project-board host, where the central manager and schedd run).
+Reads only condor_status / condor_q / condor_history JSON; condor_watch_q needs each job's event log, which the ci
+user's jobs keep out of ben's reach.
+"""
+import html, json, os, subprocess, time
+from pathlib import Path
+
+OUT = Path(os.environ.get("COMPUTE_BOARD_OUT", Path.home() / ".local/share/project-board/compute.html"))
+STATUS = {1: "idle", 2: "running", 3: "removed", 4: "done", 5: "held", 6: "transferring", 7: "suspended"}
+E = html.escape
+
+def cq(*a):
+    try: return json.loads(subprocess.run(a, capture_output=True, text=True, timeout=30).stdout or "[]")
+    except Exception: return []
+
+def dur(s):
+    s = int(s or 0)
+    return f"{s}s" if s < 120 else f"{s // 60} min" if s < 7200 else f"{s / 3600:.1f} h"
+
+def bar(used, total, label):
+    pct = round(100 * used / total) if total else 0
+    cls = "r" if pct >= 90 else "y" if pct >= 60 else "g"
+    return f'<div class="lbl">{label}</div><span class="bar"><i class="{cls}" style="width:{pct}%"></i></span>'
+
+def main():
+    now = time.time()
+    slots = cq("condor_status", "-json", "-attributes", "Machine,Name,SlotType,State,Activity,Cpus,Memory,TotalSlotCpus,TotalSlotMemory,LoadAvg")
+    jobs = cq("condor_q", "-all", "-json", "-attributes",
+              "ClusterId,ProcId,CiRepo,Owner,Cmd,JobStatus,RemoteHost,JobCurrentStartDate,QDate,RequestCpus,RequestMemory,ResidentSetSize,HoldReason,EnteredCurrentStatus")
+    hist = cq("condor_history", "-limit", "15", "-json", "-attributes",
+              "ClusterId,CiRepo,Owner,Cmd,ExitCode,JobStatus,CompletionDate,RemoteWallClockTime,LastRemoteHost")
+    name = lambda j: j.get("CiRepo", "").split("/")[-1] or os.path.basename(j.get("Cmd", "?"))
+    machines = {}
+    for s in slots:
+        m = machines.setdefault(s["Machine"], {"cpus": 0, "free_c": 0, "mem": 0, "free_m": 0, "state": set(), "load": s.get("LoadAvg", 0)})
+        if s.get("SlotType") != "Dynamic":   # partitionable (or static) slot: the machine's totals, and what is left
+            m["cpus"] += s.get("TotalSlotCpus", 0); m["mem"] += s.get("TotalSlotMemory", 0)
+            m["free_c"] += s.get("Cpus", 0); m["free_m"] += s.get("Memory", 0)
+        m["state"].add(s.get("State"))
+    running = {}
+    for j in jobs:
+        if j.get("JobStatus") == 2 and j.get("RemoteHost"): running.setdefault(j["RemoteHost"].split("@")[-1], []).append(j)
+    cards = []
+    for host, m in sorted(machines.items()):
+        busy_c, busy_m = m["cpus"] - m["free_c"], m["mem"] - m["free_m"]
+        tag = ('<span class="b y">paused: someone at the desk</span>' if "Owner" in m["state"]
+               else '<span class="b g">working</span>' if busy_c else '<span class="b m">idle</span>')
+        js = "".join(f'<li>{E(name(j))} <span class="m">#{j["ClusterId"]} · {j.get("RequestCpus", "?")} cores · '
+                     f'{dur(now - j.get("JobCurrentStartDate", now))}</span></li>' for j in running.get(host, []))
+        cards.append(f'<div class="card"><h2>{E(host)} {tag}</h2>{bar(busy_c, m["cpus"], f"cores {busy_c:g} of {m["cpus"]:g}")}'
+                     f'{bar(busy_m, m["mem"], f"memory {busy_m / 1024:.0f} of {m["mem"] / 1024:.0f} GB")}'
+                     f'<div class="m">load {m["load"]:.1f}</div><ul>{js or "<li class=m>no jobs</li>"}</ul></div>')
+    rows = []
+    for j in sorted(jobs, key=lambda j: (j.get("JobStatus") != 5, j.get("ClusterId", 0))):
+        st = STATUS.get(j.get("JobStatus"), "?")
+        cls = "r" if st == "held" else "g" if st == "running" else "y"
+        rss = j.get("ResidentSetSize")
+        mem = f'{rss / 1048576:.1f} / {j.get("RequestMemory", 0) / 1024:.0f} GB' if rss else f'{j.get("RequestMemory", 0) / 1024:.0f} GB asked'
+        since = dur(now - j.get("EnteredCurrentStatus", now))
+        why = f'<div class="warn">{E(j.get("HoldReason", "")[:220])}</div>' if st == "held" else ""
+        rows.append(f'<tr><td>#{j["ClusterId"]}</td><td>{E(name(j))}{why}</td><td><span class="b {cls}">{st}</span></td>'
+                    f'<td>{E((j.get("RemoteHost") or "").split("@")[-1]) or "-"}</td><td>{since}</td><td>{mem}</td></tr>')
+    done = []
+    for j in hist:
+        ok = j.get("ExitCode") == 0 and j.get("JobStatus") == 4
+        res = "ok" if ok else STATUS.get(j.get("JobStatus"), "?") if j.get("JobStatus") != 4 else f'exit {j.get("ExitCode")}'
+        done.append(f'<tr><td>#{j["ClusterId"]}</td><td>{E(name(j))}</td><td><span class="b {"g" if ok else "r"}">{E(str(res))}</span></td>'
+                    f'<td>{E((j.get("LastRemoteHost") or "").split("@")[-1]) or "-"}</td><td>{dur(j.get("RemoteWallClockTime"))}</td>'
+                    f'<td>{dur(now - j.get("CompletionDate", now))} ago</td></tr>')
+    page = f"""<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta http-equiv="refresh" content="60"><title>Compute</title><style>
+body{{font:15px/1.45 system-ui,sans-serif;margin:24px;background:#16161e;color:#d8d8e0}} h1{{font-size:20px}} h2{{font-size:16px;margin:0 0 8px}}
+.cards{{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px}} .card{{background:#1f1f2b;border-radius:8px;padding:12px 14px}}
+.bar{{height:10px;background:#33334a;border-radius:5px;display:block;margin:2px 0 8px}} .bar i{{display:block;height:100%;border-radius:5px}}
+.bar .g{{background:#5fb37a}} .bar .y{{background:#c9a94a}} .bar .r{{background:#d06060}} .lbl{{font-size:13px}}
+ul{{margin:6px 0 0;padding-left:18px}} table{{border-collapse:collapse;margin-top:6px}} td{{padding:3px 14px 3px 0;vertical-align:top;white-space:nowrap}} td:nth-child(2){{white-space:normal}}
+.b{{padding:1px 7px;border-radius:9px;font-size:13px;margin-left:6px}} .b.g{{background:#24452f}} .b.r{{background:#5a2626}} .b.y{{background:#4a4224}} .b.m{{background:#2a2a38}}
+.m{{color:#9a9aae}} .warn{{color:#f0a0a0;font-size:13px;max-width:60em}} a{{color:#8ab4f8}}</style></head><body>
+<h1>Compute <span class="m">(HTCondor pool)</span></h1>
+<p class="m">Generated {time.strftime("%Y-%m-%d %H:%M:%S")} on {os.uname().nodename} by arch-bootstrap tools/compute-board; reloads every minute. <a href="index.html">Project board</a></p>
+<div class="cards">{"".join(cards) or "<p class=warn>no machines answered condor_status</p>"}</div>
+<h2 style="margin-top:20px">Queue</h2>{f"<table>{''.join(rows)}</table>" if rows else "<p class=m>empty</p>"}
+<h2 style="margin-top:20px">Last finished</h2><table>{"".join(done)}</table></body></html>"""
+    OUT.parent.mkdir(parents=True, exist_ok=True)
+    tmp = OUT.with_suffix(".tmp"); tmp.write_text(page); tmp.replace(OUT)
+
+if __name__ == "__main__":
+    main()
