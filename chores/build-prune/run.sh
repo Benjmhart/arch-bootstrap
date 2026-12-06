@@ -23,9 +23,17 @@ while IFS= read -r -d '' tag; do
   n=$((n + 1)) freed=$((freed + kb))
 done < <(find "$root" -mindepth 2 -maxdepth 4 -path '*/target/CACHEDIR.TAG' -not -path '*/.git/*' -print0)
 echo "build-prune: $n target dir(s) removed, $((freed / 1048576)) G freed under $root"
-if command -v cargo-sweep >/dev/null; then
-  [[ $(findmnt -no OPTIONS -T "$root") != *noatime* ]] || { echo "cargo-sweep skipped: $root is mounted noatime"; exit 0; }
-  cargo-sweep sweep --time "$sweep_days" -r "$root" 2>&1 | grep -E 'Cleaned [^n]' || true
-else
+if ! command -v cargo-sweep >/dev/null; then
   echo "cargo-sweep not installed: no trimming"
+elif [[ $(findmnt -no OPTIONS -T "$root") == *noatime* ]]; then
+  echo "cargo-sweep skipped: $root is mounted noatime"
+else
+  cargo-sweep sweep --time "$sweep_days" -r "$root" 2>&1 | grep -E 'Cleaned [^n]' || true
+fi
+# Docker (fleet 66, Ben 2026-12-06 "accept your recommendation"): images no container uses, then the build cache down
+# to 20 GB, in that order (the images hold cache back: 2026-12-06 beast-arch freed 36 G + 58 G). Both come back by
+# pulling or rebuilding. Volumes are never pruned here: an orphan one may hold a database.
+if docker info >/dev/null 2>&1; then
+  docker image prune -af 2>&1 | sed -n 's/^Total reclaimed space/docker images freed/p'
+  docker builder prune -f --max-used-space 20GB 2>&1 | sed -n 's/^Total:/docker build cache freed:/p'
 fi
