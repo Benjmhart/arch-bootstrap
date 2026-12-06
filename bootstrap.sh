@@ -2178,10 +2178,13 @@ install_herdr_decide() {
     if [[ $(readlink "$HOME/.local/bin/$c") == "$d/$c.py" ]]; then ok "$c on PATH"
     else run mkdir -p "$HOME/.local/bin" && run ln -sfn "$d/$c.py" "$HOME/.local/bin/$c" && did "$c on PATH" || warn "$c: link into ~/.local/bin failed -- next run"; fi
   done
-  # tabs: which DevTools ports are Ben's Chromiums, on the machine that runs them (decisions.md "Browsers").
-  if [[ $(uname -n) == "${BROWSER_HOST:-beast-arch}" ]]; then
-    local bf=$HOME/.config/decide/browsers bc=$'# name  DevTools port  sentinel title (start of the first tab title; decisions.md "Browsers"); written by arch-bootstrap\npersonal 9223 PERSONAL BROWSER (Ben)\nmlabs 9222 MLABS-BROWSER beast-arch'
-    [[ $(cat "$bf" 2>/dev/null) == "$bc" ]] || { run mkdir -p "${bf%/*}" && printf '%s\n' "$bc" > "$bf" && did "tabs: browsers file"; }
+  # tabs: which DevTools ports are Ben's Chromiums (decisions.md "Browsers"), on every machine that has their profiles:
+  # carbon runs both too, and had no file (2026-12-06). The mlabs sentinel names its machine (social-browser.sh).
+  local bf=$HOME/.config/decide/browsers bc=$'# name  DevTools port  sentinel title (start of the first tab title; decisions.md "Browsers"); written by arch-bootstrap'
+  [[ -d $HOME/.config/chromium-personal ]] && bc+=$'\npersonal 9223 PERSONAL BROWSER (Ben)'
+  [[ -d $HOME/projects/social-browser && -d $HOME/.config/chromium ]] && bc+=$'\nmlabs 9222 MLABS-BROWSER '"$(uname -n)"
+  if [[ $bc == *$'\n'* && $(cat "$bf" 2>/dev/null) != "$bc" ]]; then
+    run mkdir -p "${bf%/*}" && printf '%s\n' "$bc" > "$bf" && did "tabs: browsers file"
   fi
   # 0.4.0: decide reaches agents only through connectors on PATH (decide-connector-herdr, -tmux); none = no agents.
   for c in "$d"/connectors/decide-connector-*; do
