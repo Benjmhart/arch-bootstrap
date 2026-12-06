@@ -2242,7 +2242,6 @@ sys.exit(0 if all(os.path.exists(p) and open(p).read() == c for p, c in f.items(
 # tag, like agent-upgrade. Its setup has no dry run: rerun it only when the units don't point at this copy.
 install_agent_refresh() {
   local d=$HOME/.local/share/agent-refresh url=https://github.com/Benjmhart/agent-refresh tag
-  local u=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
   have python3 && have claude && [[ -f $HOME/.local/share/agent-upgrade/agent_upgrade.py ]] || return 0
   tag=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git ls-remote --tags --refs "$url" 'v*' 2>/dev/null </dev/null | sed 's#.*/##' | sort -V | tail -1)
   [[ -n $tag ]] || { warn "agent-refresh: no release tag found -- left as is"; return 0; }
@@ -2253,13 +2252,16 @@ install_agent_refresh() {
     run git -C "$d" fetch -q --tags && run git -C "$d" -c advice.detachedHead=false checkout -q "$tag" \
       && did "agent-refresh at $tag" || { warn "agent-refresh: checkout of $tag failed -- next run"; return 0; }
   fi
-  if grep -qF "$d/agent_refresh.py once" "$u/agent-refresh.service" 2>/dev/null && [[ -f $u/agent-refresh.timer ]] \
+  # An fpush runs over ssh: set the environment setup writes into the unit (PATH), rather than inherit it; the check
+  # runs with the same, so a release that changes the unit text is rewritten. setup_systemd(write=False): v0.1.2+.
+  local e=(env -u HERDR_SOCKET_PATH PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin")
+  if "${e[@]}" python3 -c 'import os,sys; sys.path.insert(0, sys.argv[1]); import agent_refresh as a
+f = a.setup_systemd(write=False)
+sys.exit(0 if all(os.path.exists(p) and open(p).read() == c for p, c in f.items()) else 1)' "$d" 2>/dev/null \
      && systemctl --user is-enabled --quiet agent-refresh.timer 2>/dev/null; then
     ok "agent-refresh scheduled"
   else
-    # An fpush runs over ssh: set the environment setup writes into the unit, rather than inherit it.
-    run env -u HERDR_SOCKET_PATH PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" \
-        python3 "$d/agent_refresh.py" setup systemd >/dev/null \
+    run "${e[@]}" python3 "$d/agent_refresh.py" setup systemd >/dev/null \
       && run systemctl --user daemon-reload && run systemctl --user enable --now agent-refresh.timer \
       && did "agent-refresh scheduled (every 10 min)" || warn "agent-refresh: setup failed -- next run"
   fi
