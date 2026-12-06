@@ -28,6 +28,9 @@ script="$here/$name/run.sh"
 mkdir -p "$state/unsent"
 started=$(date -Is)
 
+# The user manager's PATH is /usr/local/bin:/usr/bin: put the login shell's own bins first, so a chore finds the same
+# tools Ben's shell does (tabs-sweep ran ncurses' /usr/bin/tabs instead of agent-decide's and failed hourly; fleet 64).
+export PATH="$HOME/.local/bin:$HOME/bin:$PATH"
 ( set -a; [[ -f $here/../bootstrap.conf ]] && . "$here/../bootstrap.conf"; set +a
   exec "$script" ) 2>&1 | tee "$state/$name.log"
 rc=${PIPESTATUS[0]}
