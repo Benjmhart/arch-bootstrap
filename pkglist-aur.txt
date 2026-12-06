@@ -95,3 +95,8 @@ antigravity-cli                      324d131797ad5d75f3fae29a983cce33ba87d150   
 drift-bin                            36b1d4c7907f612be92c52cbbe951f64b5a809b0   # not: media-center
 metrocity                            d4c05549fdb063c09f35edcdee6908b66d10cfb4   # not: media-center
 mpv-uosc                             ed9c19be9ed6a369274aa27b79af121109289ebc   # mpv interface (Ben 2026-12-03); PKGBUILD read: tagged tarball + sha256, go-built helper; the dotfiles link it into ~/.config/mpv
+# Round 6 (Ben 2026-12-06, fleet 59). The Powder Toy 100.1.400: upstream GitHub tag tarball + sha256, meson, built with
+# -Dignore_updates=true; tuned to the building CPU (each host builds its own); install hook only prints a 96.0 save-dir
+# note. Test-built in an archlinux:latest container on beast-arch 2026-12-06 (its meson tests pass). Not moon-buggy (AUR
+# d4bc2d8, 1.0.51, upstream's last release, 2006): GCC 14+ stops at an implicit declaration (highscore.c fclean).
+powder-toy                           dbfee5bad4268d48293355f34004017f47be5e6f   # not: media-center

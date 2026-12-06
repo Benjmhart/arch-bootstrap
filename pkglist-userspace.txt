@@ -301,6 +301,19 @@ endless-sky           # not: media-center
 # II-style economy game. Added to surfboard's Steam as non-Steam games by dotfiles games-shortcuts at each games start.
 hedgewars             # not: media-center
 widelands             # not: media-center
+# Round 6 (Ben 2026-12-06, station-maintenance fleet 59: "naev, freeorion, simutrans, Lincity, powder toy, angband, moon
+# buggy, ytfzf, warzone 2100 are yes"). Naev 294 MB (space trading/combat), FreeOrion 184 MB (space 4X), Warzone 2100
+# 415 MB (RTS), Simutrans + pak64 (the standard graphics set, 14 MB; pak128 is 407 MB), LinCity-NG (city builder),
+# Angband (roguelike, `angband -mgcu` in a terminal), ytfzf (YouTube search into mpv). The graphical ones go into
+# surfboard's Steam by dotfiles games-shortcuts; all are in the `fun` menu (mod-y).
+naev                  # not: media-center
+freeorion             # not: media-center
+warzone2100           # not: media-center
+simutrans             # not: media-center
+simutrans-pak64       # not: media-center
+lincity-ng            # not: media-center
+angband               # not: media-center
+ytfzf                 # not: media-center
 # OCRmyPDF's English text (Ben 2026-12-05, fleet 59): tesseract needs one language's data; ocrmypdf is in pkglist-aur.txt.
 tesseract-data-eng    # only: beast-arch,carbon,micro
 # bsd-games (Ben 2026-11-29): atc (air traffic control), trek, sail, robots, klondike, adventure and more.
