@@ -3,6 +3,7 @@ adsb_deku
 age
 alacritty
 alsa-utils
+ansible               # only: micro   # the fleet controller (station-maintenance fleet 68, Ben 2026-12-06)
 arandr
 atuin
 base-devel
@@ -146,6 +147,7 @@ swh-plugins           # the louder compressor/limiter (dotfiles .config/pipewire
 tailscale
 tealdeer
 terminus-font
+terraform             # only: micro   # tailnet as code, state in ~/secrets (fleet 68, Ben 2026-12-06)
 texlive-basic
 texlive-fontsrecommended
 texlive-latex

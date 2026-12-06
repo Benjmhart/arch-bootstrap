@@ -1,0 +1,10 @@
+# The fleet (station-maintenance fleet 68). Controller: micro, outbound-only; the others by their tailnet names.
+# fpush (bootstrap.sh) stays the only writer of machine config: playbooks here check, or do jobs bootstrap does not.
+all:
+  children:
+    desktops:   { hosts: { beast-arch: {}, carbon: {} } }
+    servers:    { hosts: { media-center: {} } }
+    games:      { hosts: { surfboard: {} } }
+    controller: { hosts: { micro: { ansible_connection: local } } }
+  vars:
+    ansible_python_interpreter: /usr/bin/python3

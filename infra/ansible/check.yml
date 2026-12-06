@@ -1,0 +1,49 @@
+# ansible-playbook check.yml -- read-only fleet checks after an fpush. Changes nothing; fails a host that is off.
+# -e min_tailscale=1.106 -e "cmds=['hoshi','pqcli']" to override.
+- name: Fleet checks
+  hosts: all
+  gather_facts: true
+  vars:
+    min_tailscale: "1.106"
+    min_root_free_gb: 5
+    cmds: [hoshi, pqcli, fun]
+  tasks:
+    - name: Tailscale version
+      command: tailscale version
+      register: ts
+      changed_when: false
+    - assert:
+        that: ts.stdout_lines[0] is version(min_tailscale, '>=')
+        fail_msg: "tailscale {{ ts.stdout_lines[0] }} < {{ min_tailscale }}"
+        quiet: true
+
+    - name: Failed system and user units
+      shell: systemctl --failed --no-legend --plain; systemctl --user --failed --no-legend --plain
+      register: failed
+      changed_when: false
+    - assert: { that: failed.stdout == "", fail_msg: "{{ failed.stdout_lines }}", quiet: true }
+
+    - name: Root free space
+      assert:
+        that: (ansible_mounts | selectattr('mount','==','/') | first).size_available > min_root_free_gb * 1024**3
+        fail_msg: "/ under {{ min_root_free_gb }} GB free"
+        quiet: true
+
+    - name: Commands present
+      shell: "for c in {{ cmds | join(' ') }}; do command -v $c >/dev/null || echo $c; done"
+      args: { executable: /bin/bash }
+      register: missing
+      changed_when: false
+    - assert: { that: missing.stdout == "", fail_msg: "missing: {{ missing.stdout_lines }}", quiet: true }
+      when: inventory_hostname != 'media-center'
+
+    - name: PipeWire data loop realtime (fleet 57)
+      shell: p=$(pgrep -xu "$USER" pipewire) && ps -L -o cls=,comm= -p "$p" | awk '$2 ~ /^data-loop/ {print $1}'
+      register: pw
+      changed_when: false
+      failed_when: false
+    - assert:
+        that: pw.stdout_lines | difference(['RR', 'FF']) | length == 0
+        fail_msg: "data loop {{ pw.stdout_lines }}"
+        quiet: true
+      when: pw.stdout != ""
