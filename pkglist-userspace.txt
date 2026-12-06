@@ -114,6 +114,7 @@ pkgconf
 pnpm
 poppler
 poppler-data
+python-adblock        # qutebrowser's Brave ad blocker: the config asks for content.blocking.method "both" (fleet 66)
 python-gobject
 python-pip
 python-plyvel
