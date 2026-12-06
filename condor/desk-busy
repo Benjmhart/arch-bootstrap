@@ -5,7 +5,7 @@
 # the desk alone, CI still starts, as the per-repo runners always did (Ben works at beast-arch while agents push).
 #   all hosts: desk-presence's desk-local = 1 (input in 10 min, screen unlocked, a game or a stream), or ? (can't tell)
 #   surfboard: /run/ci-hold (a game), an Actions job of a per-repo runner service (not one HTCondor runs) or a surf-test run
-#   carbon:    home-only.target inactive (away from home or on battery: no heavy work, fleet 45)
+#   carbon:    no /run/user/1000/home-only from chores/home-only (away from home or on battery: no heavy work, fleet 45)
 # A missing desk-local (no desk-presence running) is busy, except on carbon at home (lid closed, docked).
 mkdir -p /run/condor-desk; f=/run/condor-desk/busy; h=$(uname -n)
 while :; do
@@ -18,7 +18,7 @@ while :; do
     for w in $(pgrep -x Runner.Worker); do grep -q '/actions\.runner\.' /proc/$w/cgroup 2>/dev/null && { why="${why:+$why, }an Actions job"; break; }; done
     pgrep -f '[c]i-run env CARGO_TARGET_DIR' >/dev/null && why="${why:+$why, }a surf-test run"
   fi
-  if [ "$h" = carbon ] && ! systemctl --user -M ben@ is-active -q home-only.target 2>/dev/null; then why="${why:+$why, }away or on battery"; fi
+  if [ "$h" = carbon ] && [ ! -e /run/user/1000/home-only ]; then why="${why:+$why, }away or on battery"; fi
   [ "$why" != "$soft" ] && hard=true
   if [ -n "$why" ]; then printf 'DeskBusy = true\nDeskHard = %s\nDeskWhy = "%s"\n' "${hard:-false}" "$why"
   else printf 'DeskBusy = false\nDeskHard = false\nDeskWhy = "idle"\n'; fi > $f.tmp

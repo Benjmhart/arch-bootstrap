@@ -21,6 +21,9 @@ fi
 ac=0; for s in /sys/class/power_supply/*; do
   [[ $(cat "$s/type" 2>/dev/null) == Mains && $(cat "$s/online" 2>/dev/null) == 1 ]] && ac=1; done
 (( ac )) || why+="${why:+, }on battery"
+# For condor/desk-busy (root, every 5 s): a file it can read, so it never opens a user-bus session to ask (each one was
+# a PAM login with a gkr-pam "couldn't unlock" line, ~700/h on carbon; fleet 39).
+flag=/run/user/$(id -u)/home-only; if [[ -n $why ]]; then rm -f "$flag"; else : > "$flag"; fi
 if [[ -n $why ]]; then
   systemctl --user is-active --quiet "$target" || { echo "away ($why): $target already stopped"; exit 0; }
   systemctl --user stop "$target" && echo "away ($why): stopped $target and its units"
