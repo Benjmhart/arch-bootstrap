@@ -26,6 +26,10 @@ check "nothing failing now"                                     '[[ $(jq .failin
 echo '{"kind":"fpush","finished":"2026-12-01T11:00:00-05:00","ok":false}' >> "$t/deploys.jsonl"
 out=$(d --line)
 check "a failure not yet restored shows as FAILING for 1.0 h"     'grep -q "FAILING for 1.0 h" <<<"$out"'
+echo '{"kind":"verdict","fpush":"2026-11-30T20:00:00-05:00","ok":false,"restored":"2026-11-30T20:30:00-05:00","by":"Ben"}' >> "$t/deploys.jsonl"
+out=$(d --json)
+check "verdict: an applied fpush counted failed by Ben (4 of 5, the restore line not a push)" '[[ $(jq .cfr <<<"$out") == 0.8 ]]'
+check "...restored 30 min later: restores 170 and 30 min, median 100 min"                     '[[ $(jq ".restore_median_s | floor" <<<"$out") == 6000 ]]'
 rm "$t/deploys.jsonl"; out=$(d --line)
 check "no outcomes yet: says so"                                'grep -q "fail not recorded yet" <<<"$out"'
 echo; echo "$pass passed, $fail failed"; (( fail == 0 ))
