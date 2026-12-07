@@ -335,6 +335,11 @@ if [[ -d $DOTDIR ]]; then
     'env $xenv ~/bin/compositor-start' 'picom setup changed: picom restarted'
   reload voxl         "$X"' && pgrep -u "$USER" -f "[v]oxl --addr 127.0.0.1 --port 6901 "' .local/bin/voxl-start \
     '~/.local/bin/voxl-start --stop' 'voxl-start changed: voxl stopped (it starts on demand: peek, voxl-shot)'
+  # qutebrowser (fleet 72): the warm instance IS Ben's windows, so never restarted. No silent reload either: a command
+  # over its IPC socket raises a window, or opens one when the warm instance has none (qutebrowser app.py
+  # process_pos_args -> get_window; tried on micro 2026-12-07). So a change is listed at the end of the push.
+  reload qutebrowser  'pgrep -u "$USER" -x qutebrowser' '.config/qutebrowser .local/bin/qutebrowser-warm' \
+    'echo "ATTENTION: qutebrowser setup changed: :config-source in it, or close every window (it starts again warm)"' 'qutebrowser'
   reload wallpaper-rotate "$X"' && [[ -x ~/.local/bin/wallpaper-rotate ]]' .local/bin/wallpaper-rotate \
     "pkill -u \"\$USER\" -f '^(/bin/)?sh .*/\\.local/bin/wallpaper-rotate\$'; env \$xenv setsid -f ~/.local/bin/wallpaper-rotate >/dev/null 2>&1 </dev/null" \
     'wallpaper rotation restarted (new wallpaper now)'

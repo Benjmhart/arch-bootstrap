@@ -76,6 +76,7 @@ cat > "$t/bin/pgrep" <<STUB
 [[ "\$*" == "-x herdr" && -e "$t/herdr.on" ]] && exit 0
 [[ "\$*" == "-u "*" -x dunst" && -e "$t/dunst.on" ]] && exit 0
 [[ "\$*" == "-u "*" -x fcitx5" && -e "$t/fcitx.on" ]] && exit 0
+[[ "\$*" == "-u "*" -x qutebrowser" && -e "$t/qute.on" ]] && exit 0
 [[ "\$*" == "-u "*" -o -x xmonad-x86_64-l" && -e "$t/xmonad.pid" ]] && { cat "$t/xmonad.pid"; exit 0; }
 exit 1
 STUB
@@ -184,6 +185,12 @@ check "fcitx5 config changed, fcitx5 running: reloaded"     'grep -qx "fcitx5-re
 rm -f "$H/fcitx.calls"; echo pw-ok | fa self apply "$ab2" "$dot14" "$sec2" keys >/dev/null 2>&1
 check "...fcitx5 config unchanged: no reload"               '[[ ! -e $H/fcitx.calls ]]'
 rm "$t/fcitx.on"
+dot15=$(commit "$t/dot-seed" .config/qutebrowser/config.py q15 "qute"); dot16=$(commit "$t/dot-seed" .zshrc rc16 "dot sixteen"); touch "$t/qute.on"
+out=$(echo pw-ok | fa self apply "$ab2" "$dot15" "$sec2" keys 2>&1)
+check "qutebrowser config changed, running: listed for Ben, nothing sent to it" 'grep -q "ATTENTION: qutebrowser setup changed: :config-source" <<<"$out"'
+out=$(echo pw-ok | fa self apply "$ab2" "$dot16" "$sec2" keys 2>&1)
+check "...qutebrowser config unchanged: not listed"          '! grep -q "qutebrowser setup changed" <<<"$out"'
+rm "$t/qute.on"
 
 # ================= fleet-apply secrets-push (h1 is the vault host)
 sp() { fa "$1" secrets-push 2>&1; }
