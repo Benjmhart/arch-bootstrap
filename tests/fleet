@@ -272,7 +272,9 @@ rm -f "$t/chkpwd.fail" "$t/sudo.fail"
 git -C "$t/home-h2/secrets" pull -q; echo k-h2b > "$t/home-h2/secrets/ssh/keys"; git -C "$t/home-h2/secrets" commit -qam h2b
 commit "$t/sec-seed" ssh/keys k-origin x >/dev/null
 rm -f "$t/ticket"; printf '\ny\n' > "$t/answers"   # keep all; confirm
-out=$(printf 'typo\npw-ok\n' | fleet push 2>&1); rc=$?   # a typo first: asked again, and the push goes on
+printf '#!/bin/sh\ncat > "%s/changed.saw"\necho "try: press M-x"\n' "$t" > "$t/notes"; chmod +x "$t/notes"
+out=$(printf 'typo\npw-ok\n' | FLEET_GOLDFISH=1 GOLDFISH_CMD=$t/notes fleet push 2>&1); rc=$?   # a typo first: asked again, and the push goes on
+check "what changed for you: the note at the end, from the approved dotfiles commit, kept in a log" 'grep -A1 "^=== what changed for you" <<<"$out" | grep -q "^try: press M-x" && grep -q "^=== [0-9a-f]* dot four" "$t/changed.saw" && grep -q "^try: press M-x" "$H/.local/state/fleet/what-changed.log"'
 check "a typo in the login password: asked again, never reaches sudo" 'grep -q "was not accepted: try again" <<<"$out" && [[ -s $t/chkpwd.fail && ! -s $t/sudo.fail ]] && grep -q "^h1 .*ok" <<<"$out"'
 check "h2 with out-of-sync secrets: FAILED, not updated; others go on" '(( rc != 0 )) && grep -q "^h2 .*FAILED secrets out of sync, not updated" <<<"$out" && [[ $(dotat h2) == "$dot3" && $(dotat h1) == "$dot4" && $(dotat self) == "$dot4" ]]'
 git -C "$t/home-h2/secrets" reset -q --hard '@{u}'

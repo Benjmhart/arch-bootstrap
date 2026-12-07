@@ -231,6 +231,32 @@ goldfish_join() {  # wait (bar) for the goldfish; its verdict joins SUMMARY, its
   else SUMMARY+=("goldfish  no verdict (timed out, failed or off): review as usual"); fi
 }
 
+# The "what changed for you" note (fleet 72 item 3, Ben 2026-12-06): a few plain lines on what Ben will notice, from the
+# approved commits, written in the background while the machines apply; shown at the end, kept in $STATE/what-changed.log.
+CHANGED_PROMPT='Five personal Linux machines (Arch, xmonad desktops) are about to get these commits. Tell their one user,
+Ben, what he will notice: a new key, a bar field, a new command, a changed default, something that now restarts or
+stops nagging. Skip what he will never see (tests, refactors, comments, task bookkeeping). One plain sentence a line, at
+most 8 lines, most noticeable first; name the machines when not all. Something new for him to try starts "try: " and
+ends with the exact command or key. Nothing he will notice: the single line "Nothing you will notice." No preamble.'
+changed_start() {  # changed_start <base-ab> <base-dot> <ab> <dot>
+  [[ ${FLEET_GOLDFISH:-1} == 1 ]] && command -v "${GOLDFISH_CMD:-claude}" >/dev/null || return 0
+  rm -f "$STATE/what-changed.txt"
+  { gitr ab log --reverse --no-ext-diff -p --stat --format='=== %h %s%n%b' "$1..$3" 2>/dev/null
+    gitr dot log --reverse --no-ext-diff -p --stat --format='=== %h %s%n%b' "$2..$4" 2>/dev/null; } | head -c 300000 > "$STATE/changed.in"
+  [[ -s $STATE/changed.in ]] || return 0
+  ( cd "$STATE" && timeout 600 nice -n 10 "${GOLDFISH_CMD:-claude}" -p --model sonnet --tools "" --strict-mcp-config \
+      --no-session-persistence --system-prompt "$CHANGED_PROMPT" "What will Ben notice?" < changed.in > changed.part 2>/dev/null \
+      && [[ -s changed.part ]] && mv changed.part what-changed.txt ) &
+  CHANGED_PID=$!
+}
+changed_show() {
+  [[ -n ${CHANGED_PID:-} ]] || return 0
+  wait "$CHANGED_PID" 2>/dev/null; CHANGED_PID=
+  [[ -s $STATE/what-changed.txt ]] || return 0
+  echo; echo "=== what changed for you"; cat "$STATE/what-changed.txt"
+  { echo "== $(date '+%F %H:%M') ${ab:0:7} ${dot:0:7}"; cat "$STATE/what-changed.txt"; } >> "$STATE/what-changed.log"
+}
+
 review_all() {  # review_all <base-ab> <base-dot> <base-sec>: one screen, one prompt; sets ab dot sec
   local ans tok r k; local -A ex=()
   { list_repo ab "$1"; list_repo dot "$2"; list_repo sec "$3"
@@ -878,6 +904,7 @@ push)
   # against its own bootstrap.sh. Catches a function that would end a stage on a failed `a && b` (beast-arch, 2026-11-08).
   ab_tests "$ab" "$dot" || die "pre-flight failed (above): nothing applied"
   echo "fpush: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7} -> $SELF, then ${hosts[*]}"
+  changed_start "$b_ab" "$b_dot" "$ab" "$dot"
 
   # 4. micro first; it records the snapshot once it holds it.
   apply_all "$ab" "$dot" "$sec" "$SELF" "${hosts[@]}"
@@ -893,6 +920,7 @@ push)
   verify || true   # each machine as it is now (fleet 35); informs, never changes the push's result
   table "fleet push: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}"; rc=$?
   [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec"   # a partial push (stages, keys) isn't a deploy
+  changed_show
   echo; "$here/dora" --days 30 --line 2>/dev/null || true
   if (( rc == 0 )); then finish "FPUSH OK -- every machine is at this snapshot"
   else printf '%s!!!  ❌ FPUSH FAILED -- see the lines above; full logs: %s/apply-<machine>.log%s\n' "$_R" "$STATE" "$_0"; fi
