@@ -9,6 +9,21 @@ u=${SUDO_USER:-}
 [ -n "$u" ] && [ "$u" != root ] || { echo "ci-run: run it as 'sudo ci-run CMD...' from your own user" >&2; exit 2; }
 [ $# -gt 0 ] || { echo "usage: sudo ci-run CMD..." >&2; exit 2; }
 h=$(getent passwd "$u" | cut -d: -f6)
-exec systemd-run --quiet --pipe --wait --collect --slice=ci.slice -p RuntimeMaxSec=2h \
+# A dropped caller ends the run (station-maintenance fleet 39, 2026-12-06: two dungeon-smash runs built on for over an
+# hour after their callers timed out). With --pipe the unit holds the ssh pipe itself and systemd ignores SIGPIPE, so
+# systemd-run never notices; instead a watcher follows this run's sshd-session and stops the unit when it goes. Needs
+# the caller's own connection: surf-test uses ControlPath=none (a shared ControlMaster session outlives the caller).
+unit=ci-run-$$ s= w=$$
+while [ "${w:-1}" -gt 1 ]; do
+  case $(cat "/proc/$w/comm" 2>/dev/null) in sshd-session|sshd) s=$w; break ;; esac
+  w=$(ps -o ppid= -p "$w" | tr -d ' ')
+done
+if [ -n "$s" ]; then
+  ( while kill -0 "$s" 2>/dev/null; do sleep 5; done; systemctl stop "$unit" 2>/dev/null ) </dev/null >/dev/null 2>&1 &
+  watch=$!
+fi
+systemd-run --quiet --pipe --wait --collect --unit="$unit" --slice=ci.slice -p RuntimeMaxSec=2h \
   --uid="$u" --gid="$(id -gn "$u")" -p WorkingDirectory="$(pwd)" \
-  -E HOME="$h" -E USER="$u" -E PATH="$h/.cargo/bin:/usr/local/bin:/usr/bin" -- "$@"
+  -E HOME="$h" -E USER="$u" -E PATH="$h/.cargo/bin:/usr/local/bin:/usr/bin" -- "$@" && rc=0 || rc=$?
+[ -z "${watch:-}" ] || kill "$watch" 2>/dev/null || true
+exit "$rc"
