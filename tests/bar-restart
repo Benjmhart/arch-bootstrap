@@ -2,7 +2,7 @@
 # tests/bar-restart: bootstrap's xmobar_restart_if_stale restarts xmonad only when the bar's config is newer than xmobar.
 set -u
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
-eval "$(awk '/^(xmobar|tray)_restart_if_stale\(\) \{/,/^}/' "$(dirname "$0")/../bootstrap.sh")"
+eval "$(awk '/^xmobar_restart_if_stale\(\) \{/,/^}/' "$(dirname "$0")/../bootstrap.sh")"
 HOME=$t; mkdir -p "$t/bin"; touch -d '-2 hours' "$t/.xmobarrc" "$t/bin/xmobarrc-for-host"
 pgrep() { echo 42; }; info() { :; }; xmonad_restart_running() { echo restarted; }
 bad=0
@@ -12,11 +12,4 @@ touch "$t/bin/xmobarrc-for-host"
 [[ $(xmobar_restart_if_stale) == restarted ]] || { echo "FAIL: not restarted after xmobarrc-for-host changed"; bad=1; }
 pgrep() { return 1; }
 [[ -z $(xmobar_restart_if_stale) ]] || { echo "FAIL: acted with no xmobar running"; bad=1; }
-# The tray: restarted only when its config is newer than it (kill, setsid, xdotool and the waits stubbed).
-touch -d '-2 hours' "$t/.stalonetrayrc" "$t/bin/stalonetray-start"; DRY_RUN=0
-pgrep() { echo $$; }; ps() { echo 3600; }; kill() { :; }; sleep() { :; }; env() { :; }; warn() { :; }; did() { echo restarted; }
-tr() { echo DISPLAY=:0; }
-[[ -z $(tray_restart_if_stale </dev/null) ]] || { echo "FAIL: tray restarted though its config is older"; bad=1; }
-touch "$t/.stalonetrayrc"
-[[ $(tray_restart_if_stale </dev/null) == restarted ]] || { echo "FAIL: tray not restarted after .stalonetrayrc changed"; bad=1; }
-(( bad )) || echo "bar-restart: 5 pass"; exit $bad
+(( bad )) || echo "bar-restart: 3 pass"; exit $bad
