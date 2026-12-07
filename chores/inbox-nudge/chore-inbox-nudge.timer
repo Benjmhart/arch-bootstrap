@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 30 minutes: prompt the agent an unread agent-inbox request is for (arch-bootstrap chores/inbox-nudge)
+
+[Timer]
+OnCalendar=*:0/30
+Unit=chore@inbox-nudge.service
+
+[Install]
+WantedBy=timers.target
