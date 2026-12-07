@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""tests/bar-fit DOTDIR: each host's xmobar, drawn on Xvfb at that host's width with long field values, shows the whole
+clock on the screen (fleet 72). On 2026-12-06 micro's clock ran off its 1366 px screen after a bar field was tested
+with short sample values. DOTDIR holds the dotfiles' .xmobarrc, bin/xmobarrc-for-host and .xmonad/xmonad.hs (fpush
+pre-flight extracts them from the commit going out). Needs Xvfb, xmobar, ffmpeg and the bar's fonts: run it on micro.
+
+The clock is the only pink (#ff79c6) text in the sample (the sample's workspaces are not pink): it passes when the pink's
+width equals that of the clock drawn alone (xmobar cuts an overflowing bar to "12:…") and its right edge is at least
+MARGIN px inside the screen."""
+from concurrent.futures import ThreadPoolExecutor
+import json, os, re, shutil, subprocess, sys, tempfile, time
+from datetime import datetime
+
+# host, bar width, right margin the clock must keep, which bar (0 = the tray screen's, 1 = xmonad.hs's other-screen -t),
+# fields its scripts leave empty there (read on each host 2026-12-06: no battery or wifi on the desktops)
+DESK = {"battery", "wifi"}
+BARS = [("micro", 1366, 4, 0, set()), ("carbon", 1920, 4, 0, set()), ("beast-arch", 1920, 4, 0, DESK),
+        ("beast-arch", 1080, 4, 1, DESK),
+        ("media-center", 1360, 32, 0, DESK)]   # media-center: the TV's overscan hides the last ~32 px
+LONGEST = datetime(2026, 9, 30, 12, 59)  # Wed Sep 30 12:59: widest day, month, date and hour
+WS = "<fc=#3a3c4e><fn=1></fn></fc><fc=#f8f8f2,#3a3c4e:3> " + " ".join(
+    f"<fc=#8be9fd,#3a3c4e:3>{i}</fc>" for i in range(1, 10)) + " </fc><fc=#3a3c4e><fn=1></fn></fc>"
+SEP = "<fc=#44475a> │ </fc>"
+FIELDS = {  # long but everyday values, in each script's markup (its output on micro 2026-12-06). Not tested: the
+    # centre's brief "starting <app>" and CAPS, which xmobar cuts to "…" first.
+    "launching": "<hspace=1/>", "locks": "<hspace=1/>",
+    "volume": "<fn=1>\U000f057e</fn> 100", "im": "<fc=#f1fa8c,#3a3c4e:3>EN</fc>",
+    "wifi": "<fc=#bd93f9,#3a3c4e:3><fn=1>\U000f0928</fn> 100%</fc>  ",
+    "cputemp": "<fc=#ffb86c,#3a3c4e:3><fn=1></fn> 95°C</fc>",
+    "battery": "  <fc=#50fa7b,#3a3c4e:3><fn=1>\U000f0079</fn> 100%</fc>",
+    "inbox": "<fn=1>\U000f01ee</fn> 99", "decide": "<fn=1></fn> 12 <fn=1></fn> 25",
+    "dunstwait": "<fn=1>\U000f009b</fn> Off (9 held)"}
+
+
+def commands(tpl, date, empty):
+    """Each field of the template as a Run Com echoing its sample, so its markup is read as a script's would be."""
+    run = ["Run UnsafeStdinReader"] + [
+        f'Run Com "/bin/echo" ["-n", {json.dumps(date if f == "date" else "" if f in empty else FIELDS.get(f, "x" * 12), ensure_ascii=False)}] "{f}" 36000'
+        for f in sorted(set(re.findall(r"%(\w+)%", tpl)) - {"UnsafeStdinReader"})]
+    return ", commands = [ " + ", ".join(run) + " ]"
+
+
+def pink_span(rc, tpl, width, line, disp):
+    """Draws the bar; returns (leftmost, rightmost) column of clock pink, or None when there is none."""
+    x = subprocess.Popen(["Xvfb", f":{disp}", "-screen", "0", f"{width}x200x24", "-nolisten", "tcp"],
+                         stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(1)
+        env = dict(os.environ, DISPLAY=f":{disp}")
+        bar = subprocess.Popen(["xmobar", "-x", "0", "-t", tpl, rc], stdin=subprocess.PIPE, env=env,
+                               stderr=subprocess.DEVNULL)
+        bar.stdin.write((line + "\n").encode()); bar.stdin.flush()   # left open: closing it would end the reader
+        time.sleep(3)
+        raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "x11grab", "-video_size", f"{width}x22", "-i",
+                              f":{disp}", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                             capture_output=True).stdout
+        bar.kill()
+    finally:
+        x.kill(); x.wait()
+    cols = sorted({(i // 3) % width for i in range(0, len(raw) - 2, 3)
+                   if raw[i] > 150 and raw[i + 1] < 110 and raw[i + 2] > 120})   # #ff79c6, also anti-aliased on the pill
+    return (cols[0], cols[-1]) if cols else None
+
+
+def check(bar, disp, dot, t, other, cut):
+    host, width, margin, screen, empty = bar
+    rc = subprocess.run(["sh", os.path.join(dot, "bin/xmobarrc-for-host")], capture_output=True, text=True,
+                        env=dict(os.environ, HOME=t, BAR_HOST=host, XDG_CACHE_HOME=f"{t}/cache-{disp}")).stdout.strip()
+    cfg = open(rc, encoding="utf-8").read()
+    date = LONGEST.strftime(re.search(r'Run Date "([^"]*)"', cfg)[1])
+    tpl = re.search(r'template = "(.*)"', cfg)[1] if screen == 0 else other
+    if tpl is None:
+        return f"FAIL {host} {width}px: no other-screen template found in xmonad.hs"
+    # No script of the bar runs (decide's is an ssh to every host): each field echoes its sample.
+    cfg = re.sub(r"(?ms)^\s*, commands =.*?^\s*\]\s*$", lambda _: commands(tpl, date, empty), cfg)
+    test_rc = os.path.join(t, f"rc-{disp}"); open(test_rc, "w", encoding="utf-8").write(cfg)
+    n = cut[1] if width < cut[0] else cut[2]   # xmonad.hs: no title at all when n is 0
+    title = f"{SEP}<fc=#50fa7b>kitty: {'nvim ~/BRAIN/projects/fleet-control.md'[:n]}</fc>" if n else ""
+    line = f"{WS}{SEP}<fc=#8be9fd>Tall</fc>{SEP}<fc=#bd93f9><fn=1>\uf120</fn></fc>{title}"
+    alone = pink_span(test_rc, "<fc=#ff79c6,#3a3c4e:3>%date%</fc>", 1920, "", disp)
+    got = pink_span(test_rc, tpl, width, line, disp)
+    need = alone[1] - alone[0]
+    if got is None:
+        return f"FAIL {host} {width}px: no clock on the bar"
+    if got[1] - got[0] < need - 2:
+        return f"FAIL {host} {width}px: clock cut ({got[1] - got[0]} of {need} px drawn)"
+    if got[1] > width - margin:
+        return f"FAIL {host} {width}px: clock ends at x{got[1]}, past x{width - margin}"
+    return f"pass {host} {width}px: clock x{got[0]}-{got[1]}, {width - got[1]} px spare"
+
+
+def main(dot):
+    t = tempfile.mkdtemp()
+    os.symlink(os.path.join(dot, ".xmobarrc"), os.path.join(t, ".xmobarrc"))
+    if "BAR_HOST" not in open(os.path.join(dot, "bin/xmobarrc-for-host")).read():
+        print("bar-fit: skipped (this xmobarrc-for-host has no BAR_HOST)"); return 0
+    hs = open(os.path.join(dot, ".xmonad/xmonad.hs"), encoding="utf-8").read()
+    other = re.search(r"-t '(.*?)'\"", hs)   # the template of a bar on a screen without the tray
+    other = other and re.sub(r"\\x([0-9a-f]+)", lambda m: chr(int(m[1], 16)), other[1])
+    cut = re.search(r"if w < (\d+) then (\d+) else (\d+)", hs)   # the title's length by bar width
+    cut = tuple(map(int, cut.groups())) if cut else (1600, 16, 50)
+    with ThreadPoolExecutor() as pool:   # one Xvfb display each
+        out = list(pool.map(lambda i: check(BARS[i], 91 + i, dot, t, other, cut), range(len(BARS))))
+    print("\n".join(out)); shutil.rmtree(t, True)
+    return int(any(o.startswith("FAIL") for o in out))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/projects/dotfiles-dev")))
