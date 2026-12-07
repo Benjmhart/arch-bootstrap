@@ -3621,6 +3621,23 @@ xmonad_restart_running() {
   fi
 }
 
+# The bar reads its config once, at start: a changed ~/.xmobarrc or xmobarrc-for-host stays unseen until xmonad
+# restarts, and the xmonad stage restarts it only after a recompile (micro 2026-12-06: the clock fix, dotfiles 720e357,
+# shipped and the clock stayed off the screen; Ben counted that fpush failed for DORA). So: restart when either file is
+# newer than the running xmobar.
+xmobar_restart_if_stale() {
+  local pid start f
+  pid=$(pgrep -u "$USER" -o -x xmobar) || return 0
+  start=$(( $(date +%s) - $(ps -o etimes= -p "$pid") ))
+  for f in "$HOME/.xmobarrc" "$HOME/bin/xmobarrc-for-host"; do
+    if [[ -f $f ]] && (( $(stat -Lc %Y "$f") > start )); then
+      info "${f/#$HOME/~} is newer than the running xmobar (pid $pid)"
+      xmonad_restart_running
+      return 0
+    fi
+  done
+}
+
 # Handy grabs its dictation key (super+s, dotfiles handy-settings) once, at start. A key the old xmonad held stays
 # Handy-less after xmonad lets go of it (mod-s, 2026-11-09: the showcase had it), so a restarted xmonad restarts Handy
 # too, on its own display (Ben 2026-11-09: "can the fpush also restart handy?"; station-maintenance fleet 9).
@@ -3680,6 +3697,7 @@ stage_xmonad() {
     # There is nothing to validate when no input has changed. Force it with
     # `--redo xmonad`, or touch the config.
     ok "xmonad binary is newer than its sources -- nothing to build or recompile"
+    xmobar_restart_if_stale
     return 0
   fi
 

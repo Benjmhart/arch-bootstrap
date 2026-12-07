@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# tests/bar-restart: bootstrap's xmobar_restart_if_stale restarts xmonad only when the bar's config is newer than xmobar.
+set -u
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+eval "$(awk '/^xmobar_restart_if_stale\(\) \{/,/^}/' "$(dirname "$0")/../bootstrap.sh")"
+HOME=$t; mkdir -p "$t/bin"; touch -d '-2 hours' "$t/.xmobarrc" "$t/bin/xmobarrc-for-host"
+pgrep() { echo 42; }; info() { :; }; xmonad_restart_running() { echo restarted; }
+bad=0
+ps() { echo 3600; }   # xmobar up 1 h: both files older
+[[ -z $(xmobar_restart_if_stale) ]] || { echo "FAIL: restarted though the config is older"; bad=1; }
+touch "$t/bin/xmobarrc-for-host"
+[[ $(xmobar_restart_if_stale) == restarted ]] || { echo "FAIL: not restarted after xmobarrc-for-host changed"; bad=1; }
+pgrep() { return 1; }
+[[ -z $(xmobar_restart_if_stale) ]] || { echo "FAIL: acted with no xmobar running"; bad=1; }
+(( bad )) || echo "bar-restart: 3 pass"; exit $bad
