@@ -115,6 +115,7 @@ pipewire-pulse
 rtkit           # realtime priority for PipeWire audio threads (Ben 2026-12-05, station-maintenance fleet 57: stream audio stutter)
 pkgconf
 pnpm
+polkit-gnome          # the password dialog polkit asks through: KeePassXC quick unlock had "no agent" (2026-12-07)
 poppler
 poppler-data
 python-adblock        # qutebrowser's Brave ad blocker: the config asks for content.blocking.method "both" (fleet 66)
