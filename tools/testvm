@@ -35,9 +35,9 @@ live()  { local p c n=0 e f=0; (( $(lease "$1") < idle )) && f=1; for p in $(por
             done; done; echo "$n"; }
 mon()   { python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); time.sleep(.3); s.recv(4096)
 s.sendall(sys.argv[2].encode()+b"\n"); time.sleep(1); s.close()' "$root/$1/mon.sock" "$2" 2>/dev/null; }   # no socat on surfboard
-check() { # the VM disks live on surfboard's games HDD (/srv/games/fleet37-vm, linked from $root; fleet 39, 2026-11-29)
+check() { # the VM disks live on surfboard's VM SSD (/srv/vms/fleet37-vm, linked from $root; fleet 39, 2026-12-07)
   [[ -x $root/$1/run.sh ]] && return 0
-  if [[ -L $root/$1 ]] && ! mountpoint -q /srv/games; then echo "$1: games drive not mounted (/srv/games; $root/$1 links there)" >&2
+  if [[ -L $root/$1 && ! -d $root/$1/ ]]; then echo "$1: its drive is not mounted ($root/$1 links to $(readlink "$root/$1"))" >&2
   elif [[ -f $root/$1/run.sh ]]; then echo "$1: being moved (run.sh not executable until the move ends)" >&2
   else echo "no test VM '$1' (no $root/$1/run.sh)" >&2; fi
   exit 2; }
