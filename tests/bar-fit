@@ -29,7 +29,8 @@ FIELDS = {  # long but everyday values, in each script's markup (its output on m
     "cputemp": "<fc=#ffb86c,#3a3c4e:3><fn=1></fn> 95°C</fc>",
     "battery": "  <fc=#50fa7b,#3a3c4e:3><fn=1>\U000f0079</fn> 100%</fc>",
     "inbox": "<fn=1>\U000f01ee</fn> 99", "decide": "<fn=1></fn> 12 <fn=1></fn> 25",
-    "dunstwait": "<fn=1>\U000f009b</fn> Off (9 held)"}
+    "dunstwait": "<fn=1>\U000f009b</fn> Off 12",
+    "traypad": "<hspace=74/>"}   # bin/tray-pad with 4 tray icons (16 px each, + 10)
 
 
 def commands(tpl, date, empty):

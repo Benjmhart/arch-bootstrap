@@ -680,6 +680,14 @@ ab_tests() {
   # 2026-11-12, mpv-thumbfast-git and mpv-sponsorblock-minimal-git 2026-12-03 (fleet 54). Pin a release or vendor it.
   local g; g=$(gitr ab show "$1:pkglist-aur.txt" 2>/dev/null | sed 's/#.*//' | awk '$1 ~ /-git$/ {print $1}')
   [[ -z $g ]] || { echo "pkglist-aur.txt pins -git package(s), which never match a pin: $g"; rc=1; }
+  # Each host's bar drawn at its width with that dotfiles commit: the clock must show whole (fleet 72; 2026-12-06 micro's
+  # clock ran off the screen after an fpush).
+  if [[ -n ${2:-} ]] && gitr ab show "$1:tests/bar-fit" > "$d/tests/bar-fit" 2>/dev/null; then
+    mkdir -p "$d/dot/bin" "$d/dot/.xmonad"
+    local f; for f in .xmobarrc bin/xmobarrc-for-host .xmonad/xmonad.hs; do gitr dot show "$2:$f" > "$d/dot/$f"; done
+    local out; out=$(python3 "$d/tests/bar-fit" "$d/dot") || { rc=1; echo "a bar's clock would be cut or off its screen (tests/bar-fit):"; }
+    grep -v '^pass' <<<"$out" || true
+  fi
   rm -rf "$d"; return $rc
 }
 
@@ -723,7 +731,7 @@ preflight() {
     else nogo "archive.archlinux.org does not answer and this push moves the package date: retry later"; n=$((n+1)); fi
   fi
   [[ -n ${last[3]:-} ]] && gitr sec diff --name-only "${last[3]}" origin/master | grep -qxF Passwords.kdbx && vault=1
-  ab_tests "${T[ab]}" || { nogo "arch-bootstrap ${T[ab]:0:7}: its own tests fail (above)"; n=$((n+1)); }
+  ab_tests "${T[ab]}" "${T[dot]}" || { nogo "arch-bootstrap ${T[ab]:0:7}: its own tests fail (above)"; n=$((n+1)); }
   off=$(tailscale status --json 2>/dev/null | jq -r '.Peer[] | select(.Online == false) | .DNSName | split(".")[0]' 2>/dev/null || true)
   for h in "$SELF" "${hosts[@]}"; do
     grep -qxF "$h" <<<"$off" && { note "$h: offline on the tailnet, skipped (next fpush)"; continue; }
@@ -863,7 +871,7 @@ push)
   [[ -t 1 ]] && clear
   # Pre-flight on the arch-bootstrap commit about to go out (station-maintenance fleet 11): its own tests/stage-steps
   # against its own bootstrap.sh. Catches a function that would end a stage on a failed `a && b` (beast-arch, 2026-11-08).
-  ab_tests "$ab" || die "pre-flight failed (above): nothing applied"
+  ab_tests "$ab" "$dot" || die "pre-flight failed (above): nothing applied"
   echo "fpush: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7} -> $SELF, then ${hosts[*]}"
 
   # 4. micro first; it records the snapshot once it holds it.

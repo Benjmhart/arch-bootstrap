@@ -3649,6 +3649,27 @@ xmobar_restart_if_stale() {
   done
 }
 
+# stalonetray too reads its geometry once, and xmonad starts it once per login (spawnOnce): a changed ~/.stalonetrayrc or
+# stalonetray-start stays unseen (fleet 72; 2026-12-07 the tray became one that grows from its right edge). Restart it
+# as xmonad's trayRestart does, on the display it runs on; apps re-dock their icons in the new tray.
+tray_restart_if_stale() {
+  local pid start f env
+  pid=$(pgrep -u "$USER" -o -x stalonetray) || return 0
+  start=$(( $(date +%s) - $(ps -o etimes= -p "$pid") ))
+  for f in "$HOME/.stalonetrayrc" "$HOME/bin/stalonetray-start"; do
+    if [[ -f $f ]] && (( $(stat -Lc %Y "$f") > start )); then
+      info "${f/#$HOME/~} is newer than the running stalonetray (pid $pid)"
+      (( DRY_RUN )) && { info "(dry run) would restart stalonetray"; return 0; }
+      env=$(tr '\0' '\n' < "/proc/$pid/environ" | grep -E '^(DISPLAY|XAUTHORITY)=') || { warn "stalonetray pid $pid has no DISPLAY -- log in again for the new tray"; return 0; }
+      kill "$pid"; sleep 1
+      env $env setsid -f "$HOME/bin/stalonetray-start" >/dev/null 2>&1
+      sleep 3; env $env xdotool search --classname '^stalonetray$' windowraise >/dev/null 2>&1
+      did "stalonetray restarted (pid $pid was older than ${f/#$HOME/~})"
+      return 0
+    fi
+  done
+}
+
 # Handy grabs its dictation key (super+s, dotfiles handy-settings) once, at start. A key the old xmonad held stays
 # Handy-less after xmonad lets go of it (mod-s, 2026-11-09: the showcase had it), so a restarted xmonad restarts Handy
 # too, on its own display (Ben 2026-11-09: "can the fpush also restart handy?"; station-maintenance fleet 9).
@@ -3708,7 +3729,7 @@ stage_xmonad() {
     # There is nothing to validate when no input has changed. Force it with
     # `--redo xmonad`, or touch the config.
     ok "xmonad binary is newer than its sources -- nothing to build or recompile"
-    xmobar_restart_if_stale
+    xmobar_restart_if_stale; tray_restart_if_stale
     return 0
   fi
 
@@ -3734,7 +3755,7 @@ stage_xmonad() {
   if have xmonad; then
     if ( cd "$XMONAD_DIR" && xmonad --recompile ); then
       did "xmonad --recompile clean"
-      xmonad_restart_running
+      xmonad_restart_running; tray_restart_if_stale
     else
       warn "recompile failed -- see $XMONAD_DIR/xmonad.errors"
       return 1
