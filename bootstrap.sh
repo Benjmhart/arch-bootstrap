@@ -4034,8 +4034,14 @@ harden_sshd() {
   # mlkem768x25519; this refuses the classical fallback. Every client and server we use offers it (OpenSSH 10.6 on all
   # five, GitHub, GitLab, AUR: checked 2026-12-05); an ssh older than 8.5 (2021) can no longer connect.
   local PQ_KEX=mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com
+  # Loopback keeps a classical fallback (Ben 2026-12-07, castiron story 0.21): surfboard's test VMs (127.0.0.1:2223
+  # win11, :2224 macos) run an OpenSSH without mlkem/sntrup. Loopback traffic never crosses a wire to be recorded.
+  # ssh takes the first value it obtains, so this block must come before the global line.
   put_etc_file /etc/ssh/ssh_config.d/10-pq-kex.conf "# Written by arch-bootstrap (fleet 65).
-KexAlgorithms $PQ_KEX" "ssh client: post-quantum key exchange only" || true
+Match host 127.0.0.1,localhost,::1
+  KexAlgorithms mlkem768x25519-sha256,curve25519-sha256
+Match all
+KexAlgorithms $PQ_KEX" "ssh client: post-quantum key exchange only (loopback: curve25519 fallback)" || true
   # X11Forwarding (Ben, 2026-10-31, on trial beside xpra): `ssh -X host vivaldi` draws a remote GUI here. Only the
   # peers' keys reach sshd at all (tailnet-only grants, from= on every key), and they could already run anything.
   local want="# Written by arch-bootstrap. Edit bootstrap.conf, not this file.
