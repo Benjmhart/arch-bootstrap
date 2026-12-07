@@ -6277,6 +6277,16 @@ auth		sufficient	$u2f
 auth		include		system-local-login
 account		include		system-local-login" "xsecurelock: YubiKey touch, password fallback" || true
   fi
+  # polkit (Ben 2026-12-07): KeePassXC quick unlock, pkexec and udisks prompts take a touch too, password fallback, as
+  # sudo already does. /etc/pam.d/polkit-1 overrides the package's /usr/lib/pam.d/polkit-1 (system-auth only), whose
+  # four lines it repeats under the YubiKey's.
+  put_etc_file /etc/pam.d/polkit-1 "#%PAM-1.0
+# Written by arch-bootstrap (setup_yubikey). Overrides /usr/lib/pam.d/polkit-1.
+auth		sufficient	$u2f
+auth		include		system-auth
+account		include		system-auth
+password	include		system-auth
+session		include		system-auth" "polkit: YubiKey touch, password fallback" || true
   # Touch or password for swaylock, the sway session's locker (station-maintenance beast-arch 44).
   [[ -f /etc/pam.d/swaylock ]] && pam_prepend /etc/pam.d/swaylock "sway screen lock: YubiKey touch, password fallback" "auth\t\tsufficient\t$u2f"
   return 0
@@ -7362,6 +7372,7 @@ stage_verify() {
   check "sudo over ssh: client YubiKey (pam_rssh)" "grep -q pam_rssh /etc/pam.d/sudo"
   check "sudo: names the machine it wants a touch at" "grep -q 'sudo-u2f-skip agent' /etc/pam.d/sudo"
   if [[ -x /usr/bin/xsecurelock ]]; then check "xsecurelock: YubiKey touch (pam_u2f)" "grep -q pam_u2f /etc/pam.d/xsecurelock"; fi
+  if [[ -s $SECRETS_DIR/yubikey/u2f_mappings ]]; then check "polkit: YubiKey touch (pam_u2f)" "grep -q pam_u2f /etc/pam.d/polkit-1"; fi
   if awk -v h="$(uname -n)" '$1 == h { f=1 } END { exit !f }' "$SECRETS_DIR/wake/hosts" 2>/dev/null; then
     check "Wi-Fi wake on magic packet (wake/hosts)" \
       "( for c in \$(nmcli -t -f UUID,TYPE c show | awk -F: '\$2 == \"802-11-wireless\" { print \$1 }'); do (( \$(nmcli -g 802-11-wireless.wake-on-wlan c show \$c) & 0x8 )) || exit 1; done )"
