@@ -92,6 +92,8 @@ chmod +x "$t/bin/systemctl"
 printf '#!/bin/sh\necho "herdr: $*" >> "$HOME/herdr.calls"\n' > "$t/bin/herdr"   # stub: a running herdr server
 chmod +x "$t/bin/"*; export PATH="$t/bin:$PATH"
 
+# micro's snapshot signing key (fleet 70 step 5): fleet push signs with it; micro-signers is put in place only below
+ssh-keygen -q -t ed25519 -N '' -f "$t/signkey"; export FLEET_SIGNKEY=$t/signkey
 # fleet-apply as machine $1 (its own HOME), request in the remaining args, stdin passed through
 fa() { local h=$1; shift; HOME=$t/home-$h FLEET_HOST=$h FLEET_VAULT_HOST=h1 "$t/home-$h/projects/arch-bootstrap/tools/fleet-apply" "$@"; }
 H=$t/home-self
@@ -449,5 +451,17 @@ touch "$t/locked"
 out=$(echo pw-ok | HOME=$H FLEET_HOSTS="h1 h2" FLEET_SELF_HOST=self FLEET_HOST=self FLEET_VAULT_HOST=h1 FLEET_INPUT=/dev/null "$H/projects/arch-bootstrap/tools/fleet" push 2>&1); rc=$?
 check "faillock lockout: named with its unlock time, not 'rejected'"  '(( rc != 0 )) && grep -q "sudo is locked here until [0-9:]* (pam_faillock" <<<"$out"'
 rm -f "$t/locked"
+
+# ================= micro's signature over the snapshot (fleet 70 step 5)
+printf 'micro namespaces="fleet-snapshot" %s\n' "$(cut -d' ' -f1,2 "$t/signkey.pub")" > "$H/projects/arch-bootstrap/micro-signers"
+sign() { printf 'fleet-snapshot %s %s %s\n' "$@" | ssh-keygen -q -Y sign -f "$t/signkey" -n fleet-snapshot; }
+req="apply $ab2 $dot2 $sec2 keys"
+out=$(printf 'pw-ok\n%s\n' "$(sign "$ab2" "$dot2" "$sec2")" | SSH_ORIGINAL_COMMAND=$req fa self 2>&1); rc=$?
+check "signed: applied"                          '(( rc == 0 )) && grep -q "snapshot signed by micro" <<<"$out"'
+check "unsigned: refused"                        '! echo pw-ok | SSH_ORIGINAL_COMMAND=$req fa self >/dev/null 2>&1'
+check "signed for another snapshot: refused"     '! printf "pw-ok\n%s\n" "$(sign "$ab2" "$dot1" "$sec2")" | SSH_ORIGINAL_COMMAND=$req fa self >/dev/null 2>&1'
+check "FLEET_APPLY_UNSIGNED over ssh: refused"   '! echo pw-ok | FLEET_APPLY_UNSIGNED=1 SSH_ORIGINAL_COMMAND=$req fa self >/dev/null 2>&1'
+check "FLEET_APPLY_UNSIGNED, local run: applied" 'echo pw-ok | FLEET_APPLY_UNSIGNED=1 fa self apply "$ab2" "$dot2" "$sec2" keys >/dev/null 2>&1'
+rm -f "$H/projects/arch-bootstrap/micro-signers"
 
 echo; echo "$pass passed, $fail failed"; (( fail == 0 ))

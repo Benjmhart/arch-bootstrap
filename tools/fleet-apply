@@ -259,6 +259,24 @@ if [[ -f $HOLD ]]; then
 fi
 IFS= read -r pw || die "no sudo password on stdin"
 
+# 0. micro's signature over exactly this snapshot (fleet 70 step 5), the rest of stdin, checked against micro-signers in
+# the arch-bootstrap this machine runs now, BEFORE anything moves. Not on the re-exec: the copy that re-execs checked.
+# A machine with no micro-signers yet (the fpush that delivers it) takes the request as before, and says so. A LOCAL run
+# (no SSH_ORIGINAL_COMMAND: sshd passes no such variable to the forced command) may skip it with FLEET_APPLY_UNSIGNED=1:
+# the VM canary on beast-arch, which has no micro key (tests/rehearse-install).
+snap_ok() {  # snap_ok <signers> <ab> <dot> <sec> <signature>
+  local f rc; f=$(mktemp); printf '%s\n' "$5" > "$f"
+  printf 'fleet-snapshot %s %s %s\n' "$2" "$3" "$4" | ssh-keygen -q -Y verify -f "$1" -I micro -n fleet-snapshot -s "$f" >/dev/null 2>&1
+  rc=$?; rm -f "$f"; return $rc
+}
+if [[ -z ${FLEET_APPLY_REEXEC:-} ]]; then
+  sig=$(cat)
+  if [[ ${FLEET_APPLY_UNSIGNED:-} == 1 && -z ${SSH_ORIGINAL_COMMAND:-} ]]; then echo "note  local run, FLEET_APPLY_UNSIGNED=1: signature not checked"
+  elif [[ ! -f $REPO/micro-signers ]]; then echo "note  no micro-signers here yet: snapshot taken unsigned (checked from the next fpush)"
+  elif snap_ok "$REPO/micro-signers" "$ab" "$dot" "$sec" "$sig"; then echo "ok    snapshot signed by micro"
+  else die "the snapshot is not signed by micro's key (micro-signers): nothing applied"; fi
+fi
+
 # 1. The snapshot: exactly these three commits.
 self_sum=$(sha256sum < "$REPO/tools/fleet-apply")
 move arch-bootstrap "${FLEET_AB_BRANCH:-main}" "$ab" 0 git -C "$REPO"

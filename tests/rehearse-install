@@ -276,7 +276,7 @@ elif PHASE in ("provision", "canary"):
     # What fpush runs on each machine; then its verify's FAIL lines, sorted, for the comparison.
     # What fpush runs on each machine, through zsh as sshd would (its .zshenv puts ~/.local/bin on PATH; plain bash
     # did not, and verify then failed "herdr installed"). Then its verify's FAIL lines, sorted, for the comparison.
-    apply = (f"sec=$(git -C ~/secrets rev-parse HEAD) && echo {PW} | zsh -c '~/projects/arch-bootstrap/tools/fleet-apply apply {AB} {DOT} '$sec"
+    apply = (f"sec=$(git -C ~/secrets rev-parse HEAD) && echo {PW} | zsh -c 'FLEET_APPLY_UNSIGNED=1 ~/projects/arch-bootstrap/tools/fleet-apply apply {AB} {DOT} '$sec"
              " > ~/canary/apply.out 2>&1; r=$?; cat ~/canary/apply.out; sed 's/\\x1b\\[[0-9;]*m//g' ~/.local/state/fleet/last.log"
              " > ~/canary/last.txt; grep -- '-- FAILED' ~/canary/last.txt | sed 's/^ *warn *//' | sort -u > ~/canary/fails; (exit $r)")
     if PHASE == "provision":
