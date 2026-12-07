@@ -3081,6 +3081,9 @@ clone_projects() {
 # ~/.zshrc with its template, which would clobber the dotfiles' copy. Plugins are
 # cloned only if .zshrc actually names them in its plugins=(...) line.
 OMZ_REMOTE="https://github.com/ohmyzsh/ohmyzsh.git"
+# oh-my-zsh itself, pinned like its plugins (Ben 2026-12-06, station-maintenance fleet 66): its own updater pulled
+# upstream master into every shell on a "[Y/n]" (off in the dotfiles' .zshrc). To update, read the diff, change this.
+OMZ_SHA=bb9193fa45531ff70a9beb969ddca40d5f3c8cb3   # 2026-12-04
 # "url commit": each plugin is checked out at a pinned commit (Ben 2026-12-04, after the fpush reviewer flagged
 # that they load whatever upstream has into every shell). To update, read upstream's diff and change the commit.
 declare -A OMZ_EXTERNAL_PLUGINS=(
@@ -3155,6 +3158,14 @@ install_oh_my_zsh() {
   else
     run git clone --depth 1 "$OMZ_REMOTE" "$zdir"
     did "cloned oh-my-zsh into $zdir"
+  fi
+  if [[ $(git -C "$zdir" rev-parse HEAD 2>/dev/null) == "$OMZ_SHA" ]]; then
+    ok "oh-my-zsh at ${OMZ_SHA:0:7}"
+  elif run git -C "$zdir" fetch -q --depth 1 origin "$OMZ_SHA" \
+       && run git -C "$zdir" -c advice.detachedHead=false checkout -q "$OMZ_SHA"; then
+    did "oh-my-zsh at ${OMZ_SHA:0:7} (pinned)"
+  else
+    warn "oh-my-zsh: could not check out ${OMZ_SHA:0:7} -- next run"
   fi
 
   local zshrc="$HOME/.zshrc" plugins_line="" name
