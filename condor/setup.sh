@@ -22,7 +22,7 @@ ldconfig -p | grep -q '^[[:space:]]*libselinux\.so\.1 ' \
   || ln -sfn /opt/condor/usr/x86_64/utils/lib/libselinux.so.1 /opt/condor/usr/lib64/condor/libselinux.so.1
 for b in /opt/condor/usr/bin/condor_*; do [ "$(readlink "/usr/local/bin/${b##*/}")" = "$b" ] || ln -sfn "$b" /usr/local/bin/; done
 id condor >/dev/null 2>&1 || { useradd --system --user-group --home-dir /var/lib/condor --shell /usr/bin/nologin condor; said "user condor"; }
-ex=/var/lib/condor/execute; [ -d /srv/games/ci ] && ex=/srv/games/ci/condor/execute   # surfboard: the HDD, not the SSD
+ex=/var/lib/condor/execute   # surfboard's scratch was on its games HDD (sdb) until that drive failed, 2026-12-07 12:21
 # A /home of its own (beast-arch: / is a 49 GB LV beside a 1.8 TB /home): job scratch and the ci user's caches go there.
 # 2026-12-05 beast-arch's / fell to 4 GB free and every CI job (request_disk 10 GB) stopped matching.
 cih=/var/lib/ci
@@ -124,8 +124,7 @@ U
 { sed 's#^ExecStart=.*#ExecStart=/opt/condor/usr/sbin/condor_master -f#; s#^EnvironmentFile=.*#Environment=CONDOR_CONFIG=/etc/condor/condor_config#' \
     /opt/condor/usr/lib/systemd/system/condor.service |
   sed 's#^\[Unit\]#[Unit]\nWants=condor-desk.service\nAfter=condor-desk.service#' |
-  if systemctl cat ci.slice >/dev/null 2>&1; then sed 's#^\[Service\]#[Service]\nSlice=ci.slice#'; else cat; fi |
-  if [ -d /srv/games/ci ]; then sed 's#^\[Unit\]#[Unit]\nRequiresMountsFor=/srv/games#'; else cat; fi
+  if systemctl cat ci.slice >/dev/null 2>&1; then sed 's#^\[Service\]#[Service]\nSlice=ci.slice#'; else cat; fi
 } | put /etc/systemd/system/condor.service 644 && units=1 || true
 [ -n "${units:-}" ] && systemctl daemon-reload
 [ -n "$desk" ] && systemctl is-active -q condor-desk && systemctl restart condor-desk   # the loop only, not condor
