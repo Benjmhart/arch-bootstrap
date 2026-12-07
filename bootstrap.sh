@@ -5036,12 +5036,19 @@ setup_ci_desk_yield() {
   local uid; uid=$(id -u)
   put_etc_file /usr/local/lib/arch-bootstrap/ci-desk-yield \
 "# Written by arch-bootstrap (setup_ci_desk_yield; station-maintenance fleet 39). Run by ci-desk-yield.service.
-f=/run/user/$uid/desk-present last=
+# Too hot (desk-presence's thermal-hot, fleet 73): ci.slice gets CPUQuota a quarter of the machine until it cools.
+f=/run/user/$uid/desk-present h=/run/user/$uid/thermal-hot last= lasth=
+q=\$(( \$(getconf _NPROCESSORS_ONLN) * 25 ))%
 while :; do
   now=\$(cat \$f 2>/dev/null || echo 1)
   if [ \"\$now\" != \"\$last\" ]; then
     w=10; [ \"\$now\" = 0 ] && w=100
     systemctl set-property --runtime ci.slice CPUWeight=\$w IOWeight=\$w && echo \"ci.slice weight \$w (desk-present \$now)\" && last=\$now
+  fi
+  hot=\$(cat \$h 2>/dev/null || echo 0)
+  if [ \"\$hot\" != \"\$lasth\" ]; then
+    c=; [ \"\$hot\" = 1 ] && c=\$q
+    systemctl set-property --runtime ci.slice CPUQuota=\$c && echo \"ci.slice CPUQuota '\$c' (thermal-hot \$hot)\" && lasth=\$hot
   fi
   sleep 15
 done" "ci-desk-yield loop" || true

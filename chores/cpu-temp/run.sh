@@ -19,4 +19,13 @@ t=$(sed -n 10p "${log%/*}/.cpu-temp.$$"); mx=$(tail -1 "${log%/*}/.cpu-temp.$$")
 th=$(cat /sys/devices/system/cpu/cpu0/thermal_throttle/package_throttle_total_time_ms 2>/dev/null || echo -)
 # time  median-C  load  max-C  throttled-ms-since-boot (the last two since 2026-12-02)
 printf '%s %s %s %s %s\n' "$(date +%FT%H:%M)" "$t" "$(cut -d' ' -f1 /proc/loadavg)" "$mx" "$th" >> "$log"
+# Too hot (station-maintenance fleet 73, Ben 2026-12-07: media-center sat at 84-85 C, crit 85, for hours unnoticed):
+# exit 75 so chore-run notifies, while the median is within 5 C of the sensor's crit. desk-presence caps the heavy
+# slices at the same line (its log: ~/.local/state/desk-presence.log); its $XDG_RUNTIME_DIR/thermal-hot says so.
+crit=$(( $(cat "${f%_input}_crit" 2>/dev/null || echo 100000) / 1000 ))
+if (( t >= crit - 5 )); then
+  capped=$(cat "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/thermal-hot" 2>/dev/null)
+  echo "${t} C (max $mx, crit $crit): too hot; $([[ $capped == 1 ]] && echo "heavy work capped by desk-presence" || echo "NOT capped (desk-presence not running?)"). Check the fan and what runs: top"
+  exit 75
+fi
 echo "${t} C (max $mx)"
