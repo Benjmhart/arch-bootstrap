@@ -326,11 +326,19 @@ check "...with a no-touch key: one presence touch, then that key" 'grep -q "flee
 rm -f "$H/.ssh/id_ed25519_sk_42" "$H/.ssh/id_ed25519_sk_nt_42" "$t/bin/ssh-keygen"
 check "fleet-apply status: repo holds of this host"           '[[ $(HOME=$t/home-h1 FLEET_HOST=h1 "$t/home-h1/projects/arch-bootstrap/tools/fleet-apply" status | head -1) == "hold held 1.0-1 repo" ]]'
 cp -r "$H/projects/arch-bootstrap" "$t/ab-due"; mkdir -p "$t/ab-due/chores/fleet-due"; cp "$root/chores/fleet-due/run.sh" "$t/ab-due/chores/fleet-due/"
-due() { FLEET_SNAPSHOTS=$SN FLEET_TODAY=$1 "$t/ab-due/chores/fleet-due/run.sh"; }
+due() { FLEET_SNAPSHOTS=$SN FLEET_TODAY=$1 FLEET_DOTDIR=$t/none FLEET_SECRETS=$t/none FLEET_BACKLOG_FETCH=0 "$t/ab-due/chores/fleet-due/run.sh"; }
 out=$(due 2026-10-12); rc=$?
 check "fleet-due: 3 days old, quiet (rc 0)"                   '(( rc == 0 )) && [[ $out == "fleet packages at 2026-10-09 (3 days old"* ]]'
 out=$(due 2026-10-16); rc=$?
 check "fleet-due: a week old, needs you (rc 75), holds named" '(( rc == 75 )) && grep -q "pinned to 2026-10-09 (7 days); 1 held package" <<<"$out"'
+b=$t/backlog; git init -q "$b"; git -C "$b" commit -q --allow-empty -m snap; bsnap=$(git -C "$b" rev-parse HEAD)
+GIT_COMMITTER_DATE="1700000000 +0000" git -C "$b" commit -q --allow-empty -m new; git -C "$b" update-ref refs/remotes/origin/main HEAD
+bl() { printf '%s\n' "2026-10-09T00:00 $(tail -1 "$SN" | cut -d' ' -f2) $bsnap $bsnap" > "$t/sn-bl"
+  FLEET_SNAPSHOTS=$t/sn-bl FLEET_TODAY=2026-10-12 FLEET_DOTDIR=$b FLEET_SECRETS=$t/none FLEET_BACKLOG_FETCH=0 FLEET_NOW=$1 "$t/ab-due/chores/fleet-due/run.sh"; }
+out=$(bl $((1700000000 + 7*3600))); rc=$?
+check "fleet-due: dotfiles commit waiting 7 h, needs you (rc 75)" '(( rc == 75 )) && grep -q "fpush backlog: dotfiles 1 commit(s), oldest 7 h" <<<"$out"'
+out=$(bl $((1700000000 + 2*3600))); rc=$?
+check "...waiting 2 h: quiet (rc 0)"                            '(( rc == 0 )) && ! grep -q backlog <<<"$out"'
 
 # ================= the fleet forced-command line passes tools/authorized-keys check
 s=$t/secrets; mkdir -p "$s/ssh/pubkeys" "$s/ssh/fleet" "$s/ssh/authorized_keys"

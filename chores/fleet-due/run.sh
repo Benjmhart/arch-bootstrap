@@ -24,7 +24,22 @@ for h in ${FLEET_HOSTS:-beast-arch carbon media-center surfboard}; do
   (( ${up:-0} / 86400 >= rdays )) && why+="${why:+; }up $(( up / 86400 )) days"
   [[ -n $why ]] && reboot+="${reboot:+, }$h ($why)"
 done
+# An fpush backlog: commits on origin that have waited FLEET_BACKLOG_HOURS since the last approved snapshot (Ben 2026-12-06,
+# "fpush alert: Yes, send it to micro"; fleet 30/53). Fetch only: micro never pulls these repos.
+read -r _ _ snapdot snapsec _ <<<"$(tail -1 "$snaps")"
+bhours=${FLEET_BACKLOG_HOURS:-6}; now=${FLEET_NOW:-$(date +%s)}; backlog=""
+for r in "arch-bootstrap $repo $ab" "dotfiles ${FLEET_DOTDIR:-$HOME/.dot} $snapdot" "secrets ${FLEET_SECRETS:-$HOME/secrets} $snapsec"; do
+  read -r name dir snap <<<"$r"
+  [[ -d $dir/.git || -f $dir/HEAD ]] || continue
+  [[ ${FLEET_BACKLOG_FETCH:-1} == 1 ]] && timeout 60 git -C "$dir" fetch -q origin 2>/dev/null
+  tip=$(git -C "$dir" rev-parse -q --verify origin/HEAD || git -C "$dir" rev-parse -q --verify origin/main ||
+        git -C "$dir" rev-parse -q --verify origin/master) || continue
+  first=$(git -C "$dir" log --reverse --format=%ct "$snap..$tip" 2>/dev/null | head -1)
+  [[ -n $first ]] && (( (now - first) / 3600 >= bhours )) || continue
+  backlog+="${backlog:+, }$name $(git -C "$dir" rev-list --count "$snap..$tip") commit(s), oldest $(( (now - first) / 3600 )) h"
+done
 due=0
+[[ -n $backlog ]] && { echo "fpush backlog: $backlog waiting since the last approved snapshot -- run fpush"; due=1; }
 if (( age >= days )); then
   echo "fleet update due: packages are pinned to $date ($age days); $held held package(s) to review -- run fpush"; due=1
 else
