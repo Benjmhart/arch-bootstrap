@@ -80,7 +80,7 @@ agents() { herdr --machine "$1" agent list 2>/dev/null | python3 -c 'import json
 for a in json.load(sys.stdin)["result"]["agents"]:
     s = (a.get("agent_session") or {}).get("value")
     if a.get("agent") == "claude" and s:
-        print(a["pane_id"], s, a.get("cwd", ""), a.get("agent_status", ""), sep="\t")'; }
+        print(a["pane_id"], s, a.get("cwd", ""), a.get("agent_status", ""), sep="\t")' 2>/dev/null; }  # herdr not answering yet after a boot: empty input, no traceback (the caller retries)
 status() { herdr --machine "$1" agent get "$2" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["agent"]["agent_status"])' 2>/dev/null || echo "?"; }
 # say HOST PANE TEXT: type it into a Claude pane and submit (Alt+Enter: Ben's keybindings make Enter a newline; the
 # dotfiles agent-prompt, across machines). True once the agent is working.
