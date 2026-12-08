@@ -44,7 +44,7 @@ def commands(tpl, date, empty):
 def pink_span(rc, tpl, width, line, disp):
     """Draws the bar; returns (leftmost, rightmost) column of clock pink, or None when there is none."""
     x = subprocess.Popen(["Xvfb", f":{disp}", "-screen", "0", f"{width}x200x24", "-nolisten", "tcp"],
-                         stderr=subprocess.DEVNULL)
+                         stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         # Waits, not fixed sleeps: under load (micro at load 8, 2026-12-08 fpush NO-GO) 1 s + 3 s missed the clock.
         deadline = time.time() + 20
@@ -68,9 +68,11 @@ def pink_span(rc, tpl, width, line, disp):
 
 
 def grab_span(disp, width):
-    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "x11grab", "-video_size", f"{width}x22", "-i",
+    # -nostdin: ffmpeg puts a terminal on stdin in raw mode; five at once restore each other's raw mode, and fpush's
+    # login prompt then never saw Enter (2026-12-08 00:3x fpush hang).
+    raw = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "x11grab", "-video_size", f"{width}x22", "-i",
                           f":{disp}", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-                         capture_output=True).stdout
+                         stdin=subprocess.DEVNULL, capture_output=True).stdout
     cols = sorted({(i // 3) % width for i in range(0, len(raw) - 2, 3)
                    if raw[i] > 150 and raw[i + 1] < 110 and raw[i + 2] > 120})   # #ff79c6, also anti-aliased on the pill
     return (cols[0], cols[-1]) if cols else None

@@ -717,7 +717,7 @@ ab_tests() {
   if [[ -n ${2:-} ]] && gitr ab show "$1:tests/bar-fit" > "$d/tests/bar-fit" 2>/dev/null; then
     mkdir -p "$d/dot/bin" "$d/dot/.xmonad"
     local f; for f in .xmobarrc bin/xmobarrc-for-host .xmonad/xmonad.hs; do gitr dot show "$2:$f" > "$d/dot/$f"; done
-    local out; out=$(python3 "$d/tests/bar-fit" "$d/dot") || { rc=1; echo "a bar's clock would be cut or off its screen (tests/bar-fit):"; }
+    local out; out=$(python3 "$d/tests/bar-fit" "$d/dot" </dev/null) || { rc=1; echo "a bar's clock would be cut or off its screen (tests/bar-fit):"; }
     grep -v '^pass' <<<"$out" || true
   fi
   rm -rf "$d"; return $rc
