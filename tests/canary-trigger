@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# tests/canary-trigger -- chores/canary's choice of when to run (fleet-control fleet 39, 2026-12-08): new settled heads
+# run; the same heads after a pass do not; after a FAIL only once 12 h have passed; a push younger than
+# CANARY_SETTLE_MIN waits; a busy guest is no result. Offline: temp git repos stand in for both origins and a fake
+# tests/rehearse-install for the VM. Run: tests/canary-trigger
+set -uo pipefail
+src=$(cd "$(dirname "$0")/.." && pwd)/chores/canary/run.sh
+S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
+mkdir -p "$S/work/uefi-virtio" "$S/ops" "$S/st" "$S/ab/chores/canary" "$S/ab/tests"
+: > "$S/work/uefi-virtio/provision.log"; echo x > "$S/work/uefi-virtio/disk.raw"
+printf '#!/bin/sh\necho ran >> %s/ran; exit ${FAKE_RC:-0}\n' "$S" > "$S/ab/tests/rehearse-install"; chmod +x "$S/ab/tests/rehearse-install"
+g() { git -C "$S/ab" -c user.name=t -c user.email=t@t "$@"; }
+g init -q -b main; old=$(( $(date +%s) - 7200 ))
+GIT_COMMITTER_DATE="@$old +0000" GIT_AUTHOR_DATE="@$old +0000" g commit -q --allow-empty -m a
+git init -q --bare -b main "$S/origin.git"; g remote add origin "$S/origin.git"; g push -q origin main
+# the dotfiles repo is the same stand-in: one origin, one head
+sed -e "s#^work=.*#work=$S/work#" -e "s#--git-dir=\"\$HOME/.dot\"#-C $S/ab#g" -e 's#origin/master#origin/main#' "$src" > "$S/ab/chores/canary/run.sh"
+chmod +x "$S/ab/chores/canary/run.sh"
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+r() { rm -f "$S/ran"; out=$(env OPS="$S/ops" FLEET_STATE="$S/st" "$@" "$S/ab/chores/canary/run.sh" 2>&1); rc=$?; }
+ran() { [[ -f $S/ran ]]; }
+H=$(g rev-parse HEAD)
+r;                 check "new settled heads run, pass recorded" 'ran && [[ $rc == 0 ]] && grep -q " pass " "$S/st/canary"'
+r;                 check "same heads after a pass: no run" '! ran && [[ $rc == 0 ]]'
+echo "$H $H $(date -Iseconds) FAIL x" > "$S/st/canary"
+r;                 check "same heads, FAIL just now: no run" '! ran && [[ $rc == 0 ]]'
+echo "$H $H $(date -Iseconds -d '13 hours ago') FAIL x" > "$S/st/canary"
+r FAKE_RC=1;       check "same heads, FAIL 13 h ago: retried, exit 75" 'ran && [[ $rc == 75 ]] && grep -q " FAIL " "$S/st/canary"'
+g commit -q --allow-empty -m b; g push -q origin main
+r;                 check "a push just now waits to settle" '! ran && [[ $rc == 0 && $out == *"waiting"* ]]'
+before=$(cat "$S/st/canary")
+flock "$S/work/canary.lock" sleep 3 & sleep 0.3
+r CANARY_SETTLE_MIN=0; check "busy guest: no result recorded" '! ran && [[ $rc == 0 && $(cat "$S/st/canary") == "$before" ]]'
+wait
+r CANARY_SETTLE_MIN=0; check "settled after the busy look: runs" 'ran && [[ $rc == 0 ]]'
+echo "$pass passed, $fail failed"; (( fail == 0 ))

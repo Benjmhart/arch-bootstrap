@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# canary -- nightly on the KVM host (beast-arch): the VM canary (tests/rehearse-install canary) on origin's heads of
+# canary -- on the KVM host, soon after each push: the VM canary (tests/rehearse-install canary) on origin's heads of
 # arch-bootstrap and the dotfiles, so `fleet push` can say whether what it is about to apply already ran in a fleet-like
 # guest (station-maintenance fleet 11; Ben 2026-11-10). Result: ~/.local/state/fleet/canary, one line
 # "<ab> <dot> <time> pass|FAIL <log>", which fleet-apply's `canary` request hands to fleet push. Log in $OPS.
-# Skips when the heads are the ones last tested and they passed (a HUNG or flaky FAIL is retried the next night).
+# Every 15 min it looks; it runs once origin's heads differ from the last tested and the newest commit on either is
+# CANARY_SETTLE_MIN (30) old, so a burst of pushes is tested once. Two fpushes a day made the nightly run test what had
+# already shipped (Ben 2026-12-08: "re-think how we do canaries"; fleet-control fleet 39). Same heads: a pass is not
+# rerun, a FAIL or HUNG is retried after 12 h. A passing canary becomes the next one's baseline (tests/rehearse-install).
+# At nice 19 / idle I/O: beast-arch is Ben's desk machine, and these runs now come in the day.
 # Exit 75 (notify) on FAIL or when there is no provisioned guest.
 # The guest: ~/.cache/vm-rehearsal/uefi-virtio, made once by `tests/rehearse-install install` then `... provision`.
 set -uo pipefail
@@ -15,14 +19,19 @@ work=$HOME/.cache/vm-rehearsal
   || { echo "canary: no provisioned guest in $work/uefi-virtio (tests/rehearse-install install, then provision)"; exit 75; }
 git -C "$repo" fetch -q origin && git --git-dir="$HOME/.dot" fetch -q origin || { echo "canary: fetch failed"; exit 1; }
 ab=$(git -C "$repo" rev-parse origin/main) dot=$(git --git-dir="$HOME/.dot" rev-parse origin/master)
-if [[ -f $state ]] && read -r lab ldot lt lres _ < "$state" && [[ $lab == "$ab" && $ldot == "$dot" && $lres == pass ]]; then
+if [[ -f $state ]] && read -r lab ldot lt lres _ < "$state" && [[ $lab == "$ab" && $ldot == "$dot" ]] &&
+   { [[ $lres == pass ]] || (( $(date +%s) - $(date -d "$lt" +%s) < 12 * 3600 )); }; then
   echo "canary: nothing new since $lt ($lres for ${ab:0:7} / ${dot:0:7})"; exit 0
 fi
+ta=$(git -C "$repo" log -1 --format=%ct "$ab") td=$(git --git-dir="$HOME/.dot" log -1 --format=%ct "$dot")
+wait_s=$(( (ta > td ? ta : td) + ${CANARY_SETTLE_MIN:-30} * 60 - $(date +%s) ))
+(( wait_s <= 0 )) || { echo "canary: new heads, waiting $(( wait_s / 60 + 1 )) min more for pushes to settle"; exit 0; }
 mkdir -p "$OPS" "$(dirname "$state")"
 log=$OPS/$(uname -n)-canary-$(date +%F-%H%M).log
 # flock: one guest at a time (a rehearsal by hand holds the disk's write lock too)
-AB=$ab DOT=$dot AB_REPO=$repo VM_MEM=6144 VM_CPUS=6 flock -n "$work/canary.lock" "$repo/tests/rehearse-install" canary > "$log" 2>&1
+AB=$ab DOT=$dot AB_REPO=$repo VM_MEM=6144 VM_CPUS=6 flock -n -E 200 "$work/canary.lock" nice -n 19 ionice -c 3 "$repo/tests/rehearse-install" canary > "$log" 2>&1
 rc=$?
+(( rc == 200 )) && { rm -f "$log"; echo "canary: the guest is busy (a rehearsal by hand): next look"; exit 0; }
 res=pass; (( rc )) && res=FAIL
 printf '%s %s %s %s %s\n' "$ab" "$dot" "$(date -Iseconds)" "$res" "$log" > "$state"
 grep -E '^(FAIL|TIMEOUT|HUNG)' "$log" | head -3

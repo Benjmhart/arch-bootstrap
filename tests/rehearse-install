@@ -44,7 +44,8 @@ VM canary (station-maintenance fleet 11): a fleet-like guest to try a push on be
       approved commits (arch-bootstrap, dotfiles), bootstrap.sh in the guest (no ssh, hardware, secrets,
       obsidian, tailnet: stage 15 is interactive and detects real hardware), then fleet-apply at those commits; its verify FAILs are the baseline.
   AB=<sha> DOT=<sha> tests/rehearse-install canary      the candidate: fleet-apply apply AB DOT, as fpush
-      runs it, on a throwaway copy of that disk (QEMU -snapshot). Passes when it moves to AB/DOT, every stage but
+      runs it, on a copy-on-write layer over that disk, merged into it when the canary passes (so the next one starts from
+      here, as the next fpush starts from what shipped) and deleted when it fails. Passes when it moves to AB/DOT, every stage but
       verify completes, and verify FAILs nothing the baseline did not (verify itself always fails in a guest). The guest gets both repos as git bundles over local HTTP (made from
       AB_REPO, default ~/projects/arch-bootstrap, and ~/.dot, after a fetch), so it holds no keys; ~/secrets
       is an empty local repo and sudo is passwordless (both rehearsal-only).
@@ -94,6 +95,18 @@ if PHASE == "install":
             subprocess.run(["bsdtar", "-xOf", ISO, member], stdout=f, check=True)
     print(f"ISO {os.path.basename(ISO)}; install.sh from {URL}", flush=True)
 DISK, VARS, SOCK = f"{WORK}/disk.raw", f"{WORK}/OVMF_VARS.fd", f"{WORK}/serial.sock"
+FMT = "raw"
+if PHASE == "canary":
+    # A copy-on-write layer over the baseline, merged into it only when the canary passes: the next canary starts from
+    # what passed, as the next fpush starts from what shipped. A throwaway -snapshot left the baseline at its
+    # 2026-11-10 provision, so each night applied a month of upgrades no host ever sees, and failed (aur 12-07) or hung
+    # (12-08) on that (fleet-control fleet 39). A failed canary's layer is deleted.
+    BASE_DISK, BASE_VARS = DISK, VARS
+    DISK, VARS, FMT = f"{WORK}/canary.qcow2", f"{WORK}/OVMF_VARS.canary.fd", "qcow2"
+    for f in (DISK, VARS):
+        if os.path.exists(f): os.unlink(f)
+    subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", BASE_DISK, "-F", "raw", DISK], check=True)
+    if FW == "uefi": shutil.copy(BASE_VARS, VARS)
 LOG = open(f"{WORK}/{PHASE}.log", "ab", buffering=0)
 PW = "rehearsal-not-secret"
 ANSI = re.compile(rb"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\|\r")
@@ -107,12 +120,10 @@ if FW == "uefi":   # BIOS = no pflash: QEMU's default SeaBIOS, and the ISO sees 
     qemu += ["-drive", "if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd",
              "-drive", f"if=pflash,format=raw,file={VARS}"]
 if BUS == "virtio":
-    qemu += ["-drive", f"file={DISK},format=raw,if=virtio"]
+    qemu += ["-drive", f"file={DISK},format={FMT},if=virtio"]
 else:              # sata: an AHCI port clear of the CD's; the guest still names it sda
-    qemu += ["-drive", f"file={DISK},format=raw,if=none,id=d0",
+    qemu += ["-drive", f"file={DISK},format={FMT},if=none,id=d0",
              "-device", "nvme,drive=d0,serial=rehearsal" if BUS == "nvme" else "ide-hd,drive=d0,bus=ide.2"]
-if PHASE == "canary":   # writes go to a temp file (in WORK, not /var/tmp's root fs) and are dropped at exit
-    qemu += ["-snapshot"]
 if PHASE in ("install", "convert"):
     k = f"{WORK}/vmlinuz"; i = f"{WORK}/initrd"
     opts = subprocess.run(["bsdtar", "-xOf", ISO, "loader/entries/01-archiso-linux.conf"],
@@ -314,11 +325,23 @@ elif PHASE in ("provision", "canary"):
         # run before timesyncd's first sync failed it as "new" (2026-11-10).
         step("clock NTP-synchronised, as on a running machine", run(
             "timeout 180 sh -c 'until [ $(timedatectl show -p NTPSynchronized --value) = yes ]; do sleep 2; done'", 200))
+        # The fleet's package cache, as the hosts use it: straight from archive.archlinux.org the guest stalled at
+        # <1 B/s (12-07: mindustry-bin's JDK, stage aur failed; 12-08: pacman's retry without the download timeout
+        # hung). The guest cannot resolve "media-center" through QEMU's NAT, so the host's address for it goes in.
+        try: cip = socket.gethostbyname(os.environ.get("CANARY_PKG_CACHE", "media-center"))
+        except OSError: cip = ""
+        if cip:
+            step("package cache: the fleet's pacoloco", run(
+                "c=~/projects/arch-bootstrap/bootstrap.conf; sed -i '/^PKG_CACHE_/d' $c && "
+                f"printf 'PKG_CACHE_URL=http://{cip}:9129/repo/archive\\nPKG_CACHE_HOSTS=rehearsal\\n' >> $c"))
         # fleet-apply's rc is no test here: verify always fails in a guest (no YubiKey, origin not SSH): baseline FAILs.
         run(apply, 3 * 3600)
         step("fleet-apply moved to AB and DOT", run(f"[ $(git -C ~/projects/arch-bootstrap rev-parse HEAD) = {AB} ] && [ $(git --git-dir=$HOME/.dot rev-parse HEAD) = {DOT} ]"))
         step("every stage but verify completed", run("! grep -E 'did not complete cleanly|not at their pins|makepkg failed' ~/canary/last.txt | grep -v \"stage 'verify'\""))
         step("verify FAILs nothing the baseline did not", run("! comm -13 ~/canary/fails.base ~/canary/fails | sed 's/^/NEW  /' | grep ."))
+        if not FAILS:   # this state becomes the baseline: its FAILs, and the menu skipped again (this boot cleared it)
+            step("baseline FAILs and GRUB menu skip for the next canary",
+                 run("cp ~/canary/fails ~/canary/fails.base && sudo grub-editenv /boot/grub/grubenv set skip_menu=1"))
     send("sudo poweroff"); wait_exit()
 
 else:  # boot
@@ -366,4 +389,10 @@ else:  # boot
         f"cat /proc/cmdline; systemctl --failed --no-legend")
     send(f"echo {PW} | sudo -S -p '' poweroff"); wait_exit()
 
+if PHASE == "canary":
+    if not FAILS and vm.poll() is not None:
+        step("baseline advanced to this canary's disk", subprocess.call(["qemu-img", "commit", "-q", DISK]))
+        if FW == "uefi" and not FAILS: os.replace(VARS, BASE_VARS)
+    for f in (DISK, VARS):
+        if os.path.exists(f): os.unlink(f)
 sys.exit(1 if FAILS else 0)

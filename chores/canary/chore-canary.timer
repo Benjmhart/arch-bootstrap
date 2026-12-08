@@ -1,9 +1,9 @@
 [Unit]
-Description=Nightly on the KVM host: the VM canary on origin's heads (arch-bootstrap chores/canary)
+Description=Every 15 min on the KVM host: the VM canary once origin's heads change and settle (arch-bootstrap chores/canary)
 
 [Timer]
-OnCalendar=*-*-* 03:10
-Persistent=true
+OnBootSec=15min
+OnCalendar=*:0/15
 Unit=chore@canary.service
 
 [Install]
