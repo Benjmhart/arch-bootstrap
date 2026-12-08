@@ -6917,6 +6917,35 @@ WantedBy=timers.target" "docker-prune timer (weekly)" && run sudo systemctl daem
   else run sudo systemctl enable --now docker-prune.timer; did "docker-prune timer on: CI's Docker leftovers removed weekly"; fi
 }
 
+# setup_ci_subvols (fleet 39, Ben 2026-12-07): on a btrfs root with snapper (surfboard), Docker's and containerd's data
+# become their own subvolumes, which snapper's snapshots of / skip: on 2026-12-07 ten snapshots held CI's deleted images
+# and volumes, so a prune freed nothing and / filled. Recreated EMPTY, not copied: it is all cache (CI pulls the images
+# again; the weekly prune drops unused volumes anyway), and a copy would break a btrfs storage driver's own subvolumes.
+# Only while no CI runs (no process of user ci, no container); otherwise the next run does it.
+setup_ci_subvols() {
+  have docker && id ci >/dev/null 2>&1 || return 0
+  [[ $(findmnt -no FSTYPE /) == btrfs ]] || return 0
+  local d todo=()
+  for d in /var/lib/docker /var/lib/containerd; do
+    [[ -d $d && $(stat -c %i "$d") != 256 ]] && todo+=("$d")
+  done
+  (( ${#todo[@]} )) || { ok "Docker data in its own btrfs subvolumes (out of /'s snapshots)"; return 0; }
+  (( DRY_RUN )) && { info "(dry run) would recreate ${todo[*]} as empty btrfs subvolumes"; return 0; }
+  if pgrep -u ci >/dev/null || [[ -n $(sudo docker ps -q 2>/dev/null) ]]; then
+    info "CI is running: ${todo[*]} become subvolumes at the next run"; return 0
+  fi
+  run sudo systemctl stop docker.socket docker.service containerd.service
+  for d in "${todo[@]}"; do
+    if run sudo mv "$d" "$d.old" && run sudo btrfs subvolume create "$d" >/dev/null; then
+      run sudo rm -rf "$d.old" || warn "$d.old left behind: remove it by hand"
+      did "$d is its own btrfs subvolume now (empty: CI pulls its images again)"
+    else
+      warn "$d: could not make it a subvolume"; [[ -d $d ]] || run sudo mv "$d.old" "$d" || warn "$d is at $d.old"
+    fi
+  done
+  run sudo systemctl start docker.service || warn "docker did not start again: sudo systemctl start docker"
+}
+
 # One DHCP client per NIC (station-maintenance beast-arch 147, 2026-11-08). archinstall left systemd-networkd enabled on
 # beast-arch beside NetworkManager, so enp3s0 held two leases (.69 networkd, .74 NM) and every tailnet peer alternated
 # between them: 155 of micro's 157 real path moves on 2026-11-07. Stage 60, not 40, and no prompt, so an fpush applies it
@@ -6999,6 +7028,7 @@ stage_services() {
   install_chores
   setup_log_purge
   setup_docker_prune
+  setup_ci_subvols
   setup_gh_dash
   install_rclone_conf
   espanso_skip_wizard
