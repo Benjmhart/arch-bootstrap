@@ -179,6 +179,7 @@ for _ in range(50):
     except OSError: time.sleep(0.2)
 s.settimeout(1)
 buf = b""
+LAST = ""
 
 def expect(pat, timeout):
     """Wait for regex pat in the (ANSI-stripped) console since the last match."""
@@ -217,13 +218,20 @@ def send(line): s.sendall(line.encode() + b"\r"); time.sleep(0.3)
 
 def run(cmd, timeout=120):
     """Run cmd in the guest shell; return its exit status (marker can't match the echo)."""
+    global LAST
     send(f"{cmd}; echo __RC_$?__")
-    return int(expect(r"__RC_(\d+)__", timeout).group(1))
+    m = expect(r"__RC_(\d+)__", timeout)
+    LAST = m.string[:m.start()].decode(errors="replace")   # its console output, for step() to show on failure
+    return int(m.group(1))
 
 def step(name, rc):
-    global FAILS
+    global FAILS, LAST
     FAILS += rc != 0
     print(f"{'ok  ' if rc == 0 else 'FAIL'} {name} (rc={rc})", flush=True)
+    if rc:   # the check's own output, so the log names what failed (the canary's said only "FAIL", 2026-12-07)
+        for l in [l.strip() for l in LAST.splitlines() if l.strip() and "__RC_" not in l][-10:]:
+            print(f"     {l}", flush=True)
+    LAST = ""
     return rc
 
 if PHASE == "install":
@@ -277,7 +285,7 @@ elif PHASE in ("provision", "canary"):
     # What fpush runs on each machine, through zsh as sshd would (its .zshenv puts ~/.local/bin on PATH; plain bash
     # did not, and verify then failed "herdr installed"). Then its verify's FAIL lines, sorted, for the comparison.
     apply = (f"sec=$(git -C ~/secrets rev-parse HEAD) && echo {PW} | zsh -c 'FLEET_APPLY_UNSIGNED=1 ~/projects/arch-bootstrap/tools/fleet-apply apply {AB} {DOT} '$sec"
-             " > ~/canary/apply.out 2>&1; r=$?; cat ~/canary/apply.out; sed 's/\\x1b\\[[0-9;]*m//g' ~/.local/state/fleet/last.log"
+             " 2>&1 | tee ~/canary/apply.out; r=${PIPESTATUS[1]:-1}; sed 's/\\x1b\\[[0-9;]*m//g' ~/.local/state/fleet/last.log"
              " > ~/canary/last.txt; grep -- '-- FAILED' ~/canary/last.txt | sed 's/^ *warn *//' | sort -u > ~/canary/fails; (exit $r)")
     if PHASE == "provision":
         step("passwordless sudo (rehearsal only)", run(
@@ -309,7 +317,7 @@ elif PHASE in ("provision", "canary"):
         # fleet-apply's rc is no test here: verify always fails in a guest (no YubiKey, origin not SSH): baseline FAILs.
         run(apply, 3 * 3600)
         step("fleet-apply moved to AB and DOT", run(f"[ $(git -C ~/projects/arch-bootstrap rev-parse HEAD) = {AB} ] && [ $(git --git-dir=$HOME/.dot rev-parse HEAD) = {DOT} ]"))
-        step("every stage but verify completed", run("! grep 'did not complete cleanly' ~/canary/last.txt | grep -v \"stage 'verify'\""))
+        step("every stage but verify completed", run("! grep -E 'did not complete cleanly|not at their pins|makepkg failed' ~/canary/last.txt | grep -v \"stage 'verify'\""))
         step("verify FAILs nothing the baseline did not", run("! comm -13 ~/canary/fails.base ~/canary/fails | sed 's/^/NEW  /' | grep ."))
     send("sudo poweroff"); wait_exit()
 

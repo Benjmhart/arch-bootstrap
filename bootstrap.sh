@@ -1615,7 +1615,11 @@ aur_build_pinned() {
         || warn "$name: cannot fetch PGP key $k (makepkg will refuse the source)"
     done
   fi
-  if ( cd "$tmp/$base" && env ${gh:+GNUPGHOME="$gh"} PACMAN_AUTH=sudo makepkg -s --noconfirm ); then
+  # One retry: makepkg -s installs the dependencies with pacman's download timeout, and one stalled mirror download
+  # failed the stage (mindustry-bin's 405 MB JDK from archive.archlinux.org, VM canary 2026-12-07).
+  if ( cd "$tmp/$base" && env ${gh:+GNUPGHOME="$gh"} PACMAN_AUTH=sudo makepkg -s --noconfirm ) \
+     || { warn "$name: makepkg did not finish; once more in 30 s"; sleep 30
+          ( cd "$tmp/$base" && env ${gh:+GNUPGHOME="$gh"} PACMAN_AUTH=sudo makepkg -sf --noconfirm ); }; then
     # <name>, plus every package of the same build that is already installed: a split pkgbase whose halves pin each
     # other's exact version (nvidia-580xx-utils/-dkms) can only move in one transaction. Alone, each broke the
     # other's dependency and surfboard kept 580.178 beside a 580.196 lib32 (fpush 2026-10-31).
