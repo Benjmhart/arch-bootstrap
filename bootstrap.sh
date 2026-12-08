@@ -2199,7 +2199,11 @@ install_herdr_decide() {
   # media-center and surfboard have none: at-desk there knew only itself (fleet 71, 2026-12-06).
   local mf=$HOME/.config/decide/machines mc=$'# name  ssh target; written by arch-bootstrap (DESK_HOSTS)' m
   # Not micro: it takes no ssh in (ops.sh), as herdr's own list leaves it out.
-  for m in ${DESK_HOSTS:-beast-arch carbon media-center surfboard}; do mc+=$'\n'"$m $m"; done
+  # Only the hosts with outbound ssh (CLOUD_BOX_CLIENTS) list peers: the tailnet grants media-center and surfboard none,
+  # and media-center's xmobar spent 5 s per peer a minute on "rejected due to acl" (fleet 39, 2026-12-08).
+  local dh=${DESK_HOSTS:-beast-arch carbon media-center surfboard}
+  [[ " $CLOUD_BOX_CLIENTS " == *" $(uname -n) "* ]] || dh=$(uname -n)
+  for m in $dh; do mc+=$'\n'"$m $m"; done
   if [[ $(cat "$mf" 2>/dev/null) != "$mc" ]]; then run mkdir -p "${mf%/*}" && printf '%s\n' "$mc" > "$mf" && did "decide: machines file"; fi
   # tabs: which DevTools ports are Ben's Chromiums (decisions.md "Browsers"), on every machine that has their profiles:
   # carbon runs both too, and had no file (2026-12-06). The mlabs sentinel names its machine (social-browser.sh).
