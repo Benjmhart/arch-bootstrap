@@ -6875,6 +6875,40 @@ WantedBy=timers.target" "log-purge timer (1st and 15th)" && run sudo systemctl d
   else run sudo systemctl enable --now log-purge.timer; did "log-purge timer on: btmp emptied, journal kept to 14 days, 1st and 15th"; fi
 }
 
+# setup_docker_prune (station-maintenance fleet 39, 2026-12-07): on CI hosts (user ci: condor execute, surfboard and
+# beast-arch) Docker lives on /, and nothing ever removed what CI left: surfboard held 38 unused volumes (11G, the
+# nihongo postgres service containers) and 10.6G of images, 21G of a 47G root that filled and blocked fpush. Weekly:
+# stopped containers, images unused for a week, every unused volume, build cache. Running containers keep theirs.
+setup_docker_prune() {
+  have docker && id ci >/dev/null 2>&1 || return 0
+  put_etc_file /etc/systemd/system/docker-prune.service "# Written by arch-bootstrap (setup_docker_prune, fleet 39).
+[Unit]
+Description=Remove what CI left in Docker: stopped containers, week-old unused images, unused volumes, build cache
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=-/usr/bin/docker container prune -f
+ExecStart=-/usr/bin/docker image prune -af --filter until=168h
+ExecStart=-/usr/bin/docker volume prune -af
+ExecStart=-/usr/bin/docker builder prune -af --filter until=168h" "docker-prune unit" && run sudo systemctl daemon-reload
+  put_etc_file /etc/systemd/system/docker-prune.timer "# Written by arch-bootstrap (setup_docker_prune, fleet 39).
+[Unit]
+Description=Weekly Docker prune on a CI host
+
+[Timer]
+OnCalendar=Sun 04:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target" "docker-prune timer (weekly)" && run sudo systemctl daemon-reload
+  if systemctl is-enabled --quiet docker-prune.timer 2>/dev/null; then ok "docker-prune timer on (weekly)"
+  else run sudo systemctl enable --now docker-prune.timer; did "docker-prune timer on: CI's Docker leftovers removed weekly"; fi
+}
+
 # One DHCP client per NIC (station-maintenance beast-arch 147, 2026-11-08). archinstall left systemd-networkd enabled on
 # beast-arch beside NetworkManager, so enp3s0 held two leases (.69 networkd, .74 NM) and every tailnet peer alternated
 # between them: 155 of micro's 157 real path moves on 2026-11-07. Stage 60, not 40, and no prompt, so an fpush applies it
@@ -6956,6 +6990,7 @@ stage_services() {
   restart_stale_tailscaled
   install_chores
   setup_log_purge
+  setup_docker_prune
   setup_gh_dash
   install_rclone_conf
   espanso_skip_wizard
