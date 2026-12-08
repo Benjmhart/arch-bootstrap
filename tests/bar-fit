@@ -46,8 +46,9 @@ def pink_span(rc, tpl, width, line, disp):
     x = subprocess.Popen(["Xvfb", f":{disp}", "-screen", "0", f"{width}x200x24", "-nolisten", "tcp"],
                          stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        # Waits, not fixed sleeps: under load (micro at load 8, 2026-12-08 fpush NO-GO) 1 s + 3 s missed the clock.
-        deadline = time.time() + 20
+        # Waits, not fixed sleeps: under load (micro at load 8, 2026-12-08 fpush NO-GO) 1 s + 3 s missed the clock, and
+        # 20 s missed it in swap right after an apply (10:02 fpush NO-GO, 1 GB free): 60 s, a ceiling, not a cost.
+        deadline = time.time() + 60
         while not os.path.exists(f"/tmp/.X11-unix/X{disp}") and time.time() < deadline:
             time.sleep(0.1)
         env = dict(os.environ, DISPLAY=f":{disp}")
@@ -63,7 +64,7 @@ def pink_span(rc, tpl, width, line, disp):
             prev = span; time.sleep(0.5)
         bar.kill()
     finally:
-        x.kill(); x.wait()
+        x.terminate(); x.wait()   # not kill: SIGKILL left /tmp/.X9N-lock behind
     return span
 
 
@@ -117,7 +118,7 @@ def main(dot):
     other = other and re.sub(r"\\x([0-9a-f]+)", lambda m: chr(int(m[1], 16)), other[1])
     cut = re.search(r"if w < (\d+) then (\d+) else (\d+)", hs)   # the title's length by bar width
     cut = tuple(map(int, cut.groups())) if cut else (1600, 16, 50)
-    with ThreadPoolExecutor() as pool:   # one Xvfb display each
+    with ThreadPoolExecutor(2) as pool:   # one Xvfb display each; 2 at a time: five at once swapped micro (3.5 GiB)
         out = list(pool.map(lambda i: check(BARS[i], 91 + i, dot, t, other, cut), range(len(BARS))))
     print("\n".join(out)); shutil.rmtree(t, True)
     return int(any(o.startswith("FAIL") for o in out))
