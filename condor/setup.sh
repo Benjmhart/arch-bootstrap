@@ -97,7 +97,9 @@ STARTD_CRON_DESK_MODE = periodic
 FleetTimer = (time() - EnteredCurrentActivity)
 WANT_SUSPEND = (TARGET.IsCI =!= True)
 WANT_VACATE = True
-START = (DeskBusy =!= True) || ((TARGET.IsCI =?= True) && (DeskHard =!= True))
+# At the desk (soft busy): CI starts only while no other CI job runs here (TotalSlotCiSlots - CiSlots = in use), so a
+# present Ben shares the machine with one CI job, not three (fleet 39, Ben 2026-12-07; beast-arch load 377 at 21:17).
+START = (DeskBusy =!= True) || ((TARGET.IsCI =?= True) && (DeskHard =!= True) && ((TotalSlotCiSlots - CiSlots) < 1))
 SUSPEND = (DeskBusy =?= True) && (TARGET.IsCI =!= True)
 CONTINUE = (DeskBusy =!= True) && ($(FleetTimer) > 300)
 PREEMPT = (Activity == "Suspended") && ($(FleetTimer) > 1800)
