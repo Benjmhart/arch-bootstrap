@@ -3,7 +3,8 @@
 # arch-bootstrap and the dotfiles, so `fleet push` can say whether what it is about to apply already ran in a fleet-like
 # guest (station-maintenance fleet 11; Ben 2026-11-10). Result: ~/.local/state/fleet/canary, one line
 # "<ab> <dot> <time> pass|FAIL <log>", which fleet-apply's `canary` request hands to fleet push. Log in $OPS.
-# Skips when the heads are the ones last tested. Exit 75 (notify) on FAIL or when there is no provisioned guest.
+# Skips when the heads are the ones last tested and they passed (a HUNG or flaky FAIL is retried the next night).
+# Exit 75 (notify) on FAIL or when there is no provisioned guest.
 # The guest: ~/.cache/vm-rehearsal/uefi-virtio, made once by `tests/rehearse-install install` then `... provision`.
 set -uo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -14,7 +15,7 @@ work=$HOME/.cache/vm-rehearsal
   || { echo "canary: no provisioned guest in $work/uefi-virtio (tests/rehearse-install install, then provision)"; exit 75; }
 git -C "$repo" fetch -q origin && git --git-dir="$HOME/.dot" fetch -q origin || { echo "canary: fetch failed"; exit 1; }
 ab=$(git -C "$repo" rev-parse origin/main) dot=$(git --git-dir="$HOME/.dot" rev-parse origin/master)
-if [[ -f $state ]] && read -r lab ldot lt lres _ < "$state" && [[ $lab == "$ab" && $ldot == "$dot" ]]; then
+if [[ -f $state ]] && read -r lab ldot lt lres _ < "$state" && [[ $lab == "$ab" && $ldot == "$dot" && $lres == pass ]]; then
   echo "canary: nothing new since $lt ($lres for ${ab:0:7} / ${dot:0:7})"; exit 0
 fi
 mkdir -p "$OPS" "$(dirname "$state")"
