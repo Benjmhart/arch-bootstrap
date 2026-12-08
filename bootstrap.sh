@@ -2165,17 +2165,28 @@ install_barva() {
   else run uv tool install --quiet barva==0.7.0 && did "barva 0.7.0" || warn "barva: install failed -- next run"; fi
 }
 
-install_herdr_decide() {
-  local d=$HOME/.local/share/herdr-decide url=https://github.com/Benjmhart/agent-decide tag   # folder keeps its old name: the links point into it
-  have python3 || return 0
+# release_checkout NAME DIR URL: DIR checked out at URL's newest v* tag; non-zero (warned) when it could not be.
+release_checkout() {
+  local n=$1 d=$2 url=$3 tag
   tag=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git ls-remote --tags --refs "$url" 'v*' 2>/dev/null </dev/null | sed 's#.*/##' | sort -V | tail -1)
-  [[ -n $tag ]] || { warn "herdr-decide: no release tag found -- left as is"; return 0; }
-  [[ -d $d/.git ]] || run git clone -q "$url" "$d" || { warn "herdr-decide: clone failed -- next run"; return 0; }
-  [[ $(git -C "$d" remote get-url origin) == "$url" ]] || run git -C "$d" remote set-url origin "$url"   # the 2026-12-05 rename
-  if [[ $(git -C "$d" describe --tags --exact-match 2>/dev/null) == "$tag" ]]; then ok "herdr-decide at $tag"
+  [[ -n $tag ]] || { warn "$n: no release tag found -- left as is"; return 1; }
+  [[ -d $d/.git ]] || run git clone -q "$url" "$d" || { warn "$n: clone failed -- next run"; return 1; }
+  [[ $(git -C "$d" remote get-url origin) == "$url" ]] || run git -C "$d" remote set-url origin "$url"   # agent-decide's 2026-12-05 rename
+  if [[ $(git -C "$d" describe --tags --exact-match 2>/dev/null) == "$tag" ]]; then ok "$n at $tag"
   else run git -C "$d" fetch -q --tags && run git -C "$d" -c advice.detachedHead=false checkout -q "$tag" \
-      && did "herdr-decide at $tag" || { warn "herdr-decide: checkout of $tag failed -- next run"; return 0; }
+      && did "$n at $tag" || { warn "$n: checkout of $tag failed -- next run"; return 1; }
   fi
+}
+
+install_herdr_decide() {
+  local d=$HOME/.local/share/herdr-decide   # folder keeps its old name: the links point into it
+  have python3 || return 0
+  release_checkout herdr-decide "$d" https://github.com/Benjmhart/agent-decide || return 0
+  # agent-next (Ben 2026-12-08, herdr-queues' tool): every agent's next jobs on one screen; needs decide.py beside
+  # `decide`; other hosts need nothing (it pipes itself over ssh). Sources: dotfiles ~/.config/agent-next/sources.
+  release_checkout agent-next "$HOME/.local/share/agent-next" https://github.com/Benjmhart/agent-next &&
+    { [[ $(readlink "$HOME/.local/bin/agent-next") == $HOME/.local/share/agent-next/agent_next.py ]] && ok "agent-next on PATH" ||
+      { run ln -sfn "$HOME/.local/share/agent-next/agent_next.py" "$HOME/.local/bin/agent-next" && did "agent-next on PATH"; }; }
   local c   # errands: decide's sibling, Ben's own to-dos at a machine (from 0.3.0; fleet 64)
   # tabs: owned browser tabs (0.6.0; fleet 64). at-desk: the machine Ben is at, freshest X input (0.10.0; fleet 71)
   for c in decide errands tabs at-desk; do
