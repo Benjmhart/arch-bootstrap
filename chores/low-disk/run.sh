@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# low-disk -- warn when any local filesystem is LOW_DISK_PCT% full or more (default 90).
+# low-disk -- warn when any local filesystem is LOW_DISK_PCT% full or more (default 85;
+# Ben 2026-12-07, fleet 39: 90 left too little room, surfboard went 68 -> 96 % in a day).
 # Hourly on every machine (station-maintenance beast-arch 76): a full root is how the 2026-10-04
 # runner move went wrong, and a full /boot fails a kernel upgrade half-way. Exit 75 (needs you)
 # when one is over, so chore-run notifies; quiet when all are fine (quiet-ok beside this file).
 set -euo pipefail
-limit=${LOW_DISK_PCT:-90}
+limit=${LOW_DISK_PCT:-85}
 over=() all=()
 while read -r pct avail target; do
   pct=${pct%\%}

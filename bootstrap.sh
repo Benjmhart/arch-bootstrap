@@ -3605,11 +3605,7 @@ EOF
     esac
   fi
 
-  # Deliberately NOT enabling lingering here. systemd starts a user manager at login
-  # and pulls in default.target, so `WantedBy=default.target` units come up by
-  # themselves every session. Linger governs one thing only -- whether user units keep
-  # running while you are logged OUT -- and on a single-user desktop that window is
-  # usually worth nothing. It stays opt-in; see the note in the services stage.
+  # Linger is enabled in install_chores (the chores' timers must run while logged out; fleet 39, 2026-12-07).
 }
 
 # --------------------------------------------------------------------------- 50
@@ -4433,6 +4429,18 @@ install_chores() {
       did "linked $c into ~/.local/bin"
     fi
   done
+  # Chores are user timers: without linger they run only while someone is logged in. surfboard (linger off) ran
+  # none from boot at 13:20 to an ssh at 22:03 on 2026-12-07, and low-disk never saw / reach 96 % (fleet 39).
+  if [[ $(loginctl show-user "$USER" -p Linger --value 2>/dev/null) == yes ]]; then
+    ok "linger on: chores run while logged out"
+  elif (( DRY_RUN )); then
+    info "(dry run) would enable linger for $USER"
+  elif loginctl enable-linger "$USER" 2>/dev/null || run sudo loginctl enable-linger "$USER"; then
+    did "linger on: chores run while logged out"
+  else
+    warn "could not enable linger: chores stop while nobody is logged in"
+    todo "sudo loginctl enable-linger $USER"
+  fi
   # `link` is idempotent: re-linking the same file is a no-op, so no check first.
   for unit in "$d/chore@.service" "$d"/*/chore-*.timer; do
     run systemctl --user --quiet link "$unit"
