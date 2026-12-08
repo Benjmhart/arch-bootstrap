@@ -446,7 +446,7 @@ git -C "$t/ab-seed" pull -q; abp=$(commit "$t/ab-seed" tools/newtool v1 "ab: add
 mkdir -p "$t/home-h1/projects/arch-bootstrap/tools"; echo hand-made > "$t/home-h1/projects/arch-bootstrap/tools/newtool"
 : > "$t/ssh.log"; out=$(echo pw-ok | fleet push 2>&1); rc=$?
 check "pre-flight: a different untracked file the push adds: NO-GO, named"  '(( rc != 0 )) && grep -q "NO-GO: h1: tools/newtool: an untracked file here" <<<"$out"'
-check "...stopped before the password: no apply ssh"           '! grep -qv " peer$" "$t/ssh.log" && ! grep -q "login password" <<<"$out"'
+check "...h1 held, the others go ahead (fleet 39): h1 untouched"  'grep -q "held this push, the others go ahead: h1" <<<"$out" && ! grep -v " peer$" "$t/ssh.log" | grep -qE "^h1 (secrets-push|apply)"'
 echo v1 > "$t/home-h1/projects/arch-bootstrap/tools/newtool"
 out=$(fleet preflight 2>&1); rc=$?
 check "...the same file as incoming: pre-flight passes"        '(( rc == 0 )) && grep -q "ok .*pre-flight: every reachable machine" <<<"$out"'
