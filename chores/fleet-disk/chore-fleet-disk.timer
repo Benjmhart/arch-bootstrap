@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly on micro: another machine's filesystem filling up (arch-bootstrap chores/fleet-disk)
+
+[Timer]
+OnBootSec=10min
+OnCalendar=*:20
+RandomizedDelaySec=60s
+Unit=chore@fleet-disk.service
+
+[Install]
+WantedBy=timers.target
