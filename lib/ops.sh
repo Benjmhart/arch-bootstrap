@@ -81,10 +81,14 @@ declare -A _SECRET=()
 # --- 2. asked once --------------------------------------------------------------------------------------------------
 # ask_secret NAME [again]: prints nothing; the secret is in "${_SECRET[NAME]}". Asks only if not already known this run.
 # Reads $OPS_SECRET_IN (default the terminal; tools/fleet uses stdin, which its tests feed).
+# line_mode [TTY]: Enter ends the line again. 2026-12-07 23:33 fpush hung at the login prompt: the terminal had been left
+# with -icanon -icrnl (a shell line editor's mode), so Enter sent \r and `read` never returned. No-op on a non-tty.
+line_mode() { stty icanon icrnl <"${1:-/dev/tty}" 2>/dev/null || true; }
 ask_secret() {
   local n=$1 again=${2:-} s
   [[ -n ${SECRET_NAMES[$n]:-} ]] || fail "ask_secret: unknown password name '$n' (add it to SECRET_NAMES)"
   [[ -n ${_SECRET[$n]:-} && -z $again ]] && return 0
+  line_mode "${OPS_SECRET_IN:-/dev/tty}"
   IFS= read -rsp "🔑 ${again:+(again) }${SECRET_NAMES[$n]}: " s <"${OPS_SECRET_IN:-/dev/tty}"; echo >&2
   _SECRET[$n]=$s
 }
@@ -95,6 +99,7 @@ new_secret() {
   local n=$1 for=${2:+ for $2} in=${OPS_SECRET_IN:-/dev/tty} a b
   [[ -n ${SECRET_NAMES[$n]:-} ]] || fail "new_secret: unknown password name '$n' (add it to SECRET_NAMES)"
   if ! test -t 0 <"$in"; then IFS= read -r a <"$in" || true; _SECRET[$n]=$a; [[ -n $a ]] && return 0; return 3; fi
+  line_mode "$in"
   while :; do
     IFS= read -rsp "🔑 NEW ${SECRET_NAMES[$n]}$for: " a <"$in"; echo >&2
     [[ -n $a ]] || { attn "no new ${SECRET_NAMES[$n]%% (*} given: skipped"; return 3; }
