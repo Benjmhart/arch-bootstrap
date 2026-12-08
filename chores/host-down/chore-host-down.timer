@@ -1,0 +1,11 @@
+[Unit]
+Description=Every 5 min: an always-on machine off the tailnet 10+ min (arch-bootstrap chores/host-down)
+
+[Timer]
+OnBootSec=5min
+OnCalendar=*:0/5
+RandomizedDelaySec=30s
+Unit=chore@host-down.service
+
+[Install]
+WantedBy=timers.target
