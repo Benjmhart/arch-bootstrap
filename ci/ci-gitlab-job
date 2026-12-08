@@ -13,4 +13,4 @@ u=$(id -un); export USER="$u" HOME="$(getent passwd "$u" | cut -d: -f6)" PATH=/u
 exec gitlab-runner run-single --url https://gitlab.com --token "$tok" --executor docker \
   --docker-image "${CI_GITLAB_IMAGE:-alpine:3}" --builds-dir "/builds/${_CONDOR_SLOT:-slot1}" \
   --docker-cgroup-parent ci.slice --docker-service-cgroup-parent ci.slice \
-  --max-builds 1 --wait-timeout 600
+  --env "CARGO_BUILD_JOBS=${OMP_NUM_THREADS:-4}" --max-builds 1 --wait-timeout 600   # cargo to the job's CPUs (ci-runner-job)
