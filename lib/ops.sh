@@ -180,6 +180,19 @@ _touch_alert() {
   [[ -n ${HERDR_PANE_ID:-} ]] && herdr-queues revisit "$HERDR_PANE_ID" on >/dev/null 2>&1 &
   return 0
 }
+# ssh_fwd HOST SOCK [ssh args...]: ssh -t to HOST forwarding agent SOCK (YubiKey keys only) for sudo there. This OpenSSH
+# forwards only when its IdentityAgent is a live agent, and a peer stanza with YubiKey peer keys (micro) says
+# `IdentityAgent none`, so ForwardAgent did nothing: scripts sat at "touch the YubiKey" with no blink (Ben 2026-12-07,
+# fleet 39). That agent can't simply be the IdentityAgent: its YubiKey keys would be offered first and wait for a touch
+# (2026-10-21). So no config file: the peer key alone logs in, SOCK is the IdentityAgent, nothing is added to it.
+# Checked from micro to surfboard, beast-arch, media-center: peer key offered, no touch, both YubiKey keys forwarded.
+ssh_fwd() {
+  local h=$1 s=$2 k=${PEER_KEY:-$HOME/.ssh/id_ed25519_peer}; shift 2
+  [[ -f $k ]] || { ssh -t -o ControlPath=none -o ForwardAgent="$s" "$h" "$@"; return; }
+  ssh -t -F /dev/null -o HostName="$(ssh -G "$h" | awk '$1 == "hostname" {print $2}')" -o HostKeyAlias="$h" \
+    -o IdentitiesOnly=yes -i "$k" -o IdentityAgent="$s" -o ForwardAgent="$s" -o AddKeysToAgent=no -o ControlPath=none \
+    "$h" "$@"
+}
 # ops_root_on HOST 'COMMAND': COMMAND (one string, a shell command line) as root on HOST in ONE sudo: one touch on the
 # machine whose key this run uses (OPS_VIA's when started from there, else this one's). Its output shows here.
 ops_root_on() {
@@ -187,7 +200,7 @@ ops_root_on() {
   [[ -S $_KEY_SOCK ]] || attn "no YubiKey agent from $_KEY_HOST here: sudo on $h will ask for the login password"
   printf '%s👉 touch the YubiKey on %s when it blinks (sudo on %s)%s\n' "${_Y:-}" "$_KEY_HOST" "$h" "${_0:-}"
   _touch_alert "$_KEY_HOST" "$h"
-  ssh -t -o ControlPath=none -o ForwardAgent="$_KEY_SOCK" "$h" \
+  ssh_fwd "$h" "$_KEY_SOCK" \
     "sh -c $(printf '%q' "$_USE_KEY") sh $(printf '%q' "$_KEY_HOST") && sudo sh -c $(printf '%q' "$c")"
 }
 
