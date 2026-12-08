@@ -5419,15 +5419,43 @@ ExecStart=-/sbin/agetty -o '-p -f -- \\\\u' --noclear --autologin $USER %I \$TER
 setup_lid() {
   local f
   for f in /etc/udev/rules.d/90-lid-unplugged.rules /etc/systemd/system/lid-unplugged.service; do
-    [[ -e $f ]] && run sudo rm -f "$f" && did "removed $f (logind suspends on unplug by itself)"
+    [[ -e $f ]] && run sudo rm -f "$f" && did "removed $f (lid-suspend handles unplug)"
   done
   compgen -G '/proc/acpi/button/lid/*/state' >/dev/null || { ok "no lid: lid handling skipped"; return 0; }
+  # logind suspends at once on a lid close and has no delay setting: carbon slept 19:31-00:20 on 2026-12-07 when its
+  # lid shut on battery. logind only locks now; lid-suspend suspends after 5 min shut and off AC (Ben 2026-12-08).
   put_etc_file /etc/systemd/logind.conf.d/50-lid.conf \
 "# Written by arch-bootstrap (setup_lid, station-maintenance beast-arch 111). Edit bootstrap.sh, not this file.
+# Suspend is lid-suspend.service's: 5 minutes after the lid shuts off AC (Ben 2026-12-08).
 [Login]
-HandleLidSwitch=suspend
+HandleLidSwitch=lock
 HandleLidSwitchExternalPower=lock
-HandleLidSwitchDocked=lock" "lid: lock on AC, suspend on battery (from the next boot)" || true
+HandleLidSwitchDocked=lock" "lid: lock; lid-suspend suspends after 5 min on battery (from the next boot)" || true
+  put_etc_file /usr/local/lib/arch-bootstrap/lid-suspend \
+"# Written by arch-bootstrap (setup_lid). Run by lid-suspend.service: suspend once the lid has been shut, off AC, 5 min.
+n=0
+while :; do
+  ac=0; for p in /sys/class/power_supply/*; do [ \"\$(cat \$p/type)\" = Mains ] && [ \"\$(cat \$p/online)\" = 1 ] && ac=1; done
+  if grep -q closed /proc/acpi/button/lid/*/state && [ \$ac = 0 ]; then n=\$((n + 15)); else n=0; fi
+  if [ \$n -ge 300 ]; then echo 'lid shut on battery 5 min: suspend'; systemctl suspend; n=0; sleep 60; fi
+  sleep 15
+done" "lid-suspend loop" || true
+  if put_etc_file /etc/systemd/system/lid-suspend.service \
+"# Written by arch-bootstrap (setup_lid).
+[Unit]
+Description=Suspend after the lid is shut 5 minutes on battery (logind only locks)
+
+[Service]
+ExecStart=/bin/sh /usr/local/lib/arch-bootstrap/lid-suspend
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target" "lid-suspend unit"; then
+    run sudo systemctl daemon-reload || warn "daemon-reload failed"
+  fi
+  if systemctl is-enabled -q lid-suspend.service 2>/dev/null; then ok "lid-suspend enabled"
+  else run sudo systemctl enable lid-suspend.service && did "lid-suspend enabled (from the next boot)" || warn "lid-suspend not enabled"; fi
   return 0
 }
 
