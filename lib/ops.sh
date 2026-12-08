@@ -170,9 +170,15 @@ _FWD='for s in $(ls -t ~/.ssh/agent/s.*.sshd.* /tmp/ssh-*/agent.* 2>/dev/null); 
 _USE_KEY="s=\$(sh -c '$_FWD' sh \"\$1\") || { echo \"no forwarded key from \$1 on \$(uname -n)\"; exit 1; }
 ln -sfn \"\$s\" ~/.ssh/sudo-agent.sock && printf '%s\\n' \"\$1\" > \"\${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/sudo-agent.pin\""
 # ops_key: the agent socket (_KEY_SOCK) and machine (_KEY_HOST) whose YubiKey answers sudo in this run.
+# Run here without OPS_VIA, it follows `sudo-from` (~/.ssh/sudo-agent.sock, the key pam_rssh uses for sudo here): Ben ran
+# `sudo-from micro` on beast-arch and ops_root_on still asked for beast-arch's key (2026-12-08). A dead link: this one's.
 ops_key() {
   _KEY_HOST=$(uname -n) _KEY_SOCK=${XDG_RUNTIME_DIR:-/run/user/$UID}/ssh-sudo-agent.sock
-  [[ -n $OPS_VIA ]] && _KEY_SOCK=$(sh -c "$_FWD" sh "$OPS_VIA") && _KEY_HOST=$OPS_VIA
+  if [[ -n $OPS_VIA ]]; then _KEY_SOCK=$(sh -c "$_FWD" sh "$OPS_VIA") && _KEY_HOST=$OPS_VIA
+  else
+    local l h; l=$(readlink ~/.ssh/sudo-agent.sock) &&
+      h=$(SSH_AUTH_SOCK=$l ssh-add -l 2>/dev/null | grep -m1 -o 'ben@[^ ]*') && _KEY_SOCK=$l _KEY_HOST=${h#ben@}
+  fi
   return 0
 }
 ops_use_key() { [[ -n $OPS_VIA ]] && sh -c "$_USE_KEY" sh "$OPS_VIA"; }
