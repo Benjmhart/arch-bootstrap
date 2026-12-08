@@ -107,14 +107,35 @@ WANT_SUSPEND = (TARGET.IsCI =!= True)
 WANT_VACATE = True
 # At the desk (soft busy): CI starts only while no other CI job runs here (TotalSlotCiSlots - CiSlots = in use), so a
 # present Ben shares the machine with one CI job, not three (fleet 39, Ben 2026-12-07; beast-arch load 377 at 21:17).
-START = (DeskBusy =!= True) || ((TARGET.IsCI =?= True) && (DeskHard =!= True) && ((TotalSlotCiSlots - CiSlots) < 1))
-SUSPEND = (DeskBusy =?= True) && (TARGET.IsCI =!= True)
+# Agents' builds and tests (fleet-run, +FleetRun) start at the desk too, as CI does, and suspend only for a hard reason (a
+# game): they run in ci.slice under the same memory budget and yield the CPU to Ben (fleet 64, Ben 2026-12-07: "let's
+# get this working": agents' heavy work goes through HTCondor, so it waits for the desk no more than CI does).
+START = (DeskBusy =!= True) || ((DeskHard =!= True) && ((TARGET.FleetRun =?= True) || ((TARGET.IsCI =?= True) && ((TotalSlotCiSlots - CiSlots) < 1))))
+SUSPEND = (DeskBusy =?= True) && (TARGET.IsCI =!= True) && ((TARGET.FleetRun =!= True) || (DeskHard =?= True))
 CONTINUE = (DeskBusy =!= True) && ($(FleetTimer) > 300)
 PREEMPT = (Activity == "Suspended") && ($(FleetTimer) > 1800)
 KILL = (Activity == "Vacating") && ($(FleetTimer) > 600)
 MAXJOBRETIREMENTTIME = ifThenElse(TARGET.IsCI =?= True, 7200, 0)
 POL
+  # Ben's sessions may remove any job, CI's included, without sudo (fleet 64, Ben 2026-12-07, option a: agents clear a
+  # stuck queue themselves instead of waiting for his `sudo condor_rm`).
+  [ "$role" = cm ] && [ -n "${SUDO_USER:-}" ] && echo "QUEUE_SUPER_USERS = root, condor, $SUDO_USER"
 } | put /etc/condor/config.d/50-fleet.conf 644 && changed=1 || true
+# A job the stalled schedd will not kill (2026-12-07: condor_rm left 790/791 running): ci-kill-slot SLOT writes that
+# slot's cgroup.kill. Only job slots (slot1_N), only their processes; Ben's user may run it without a password.
+put /usr/local/lib/ci/ci-kill-slot 755 <<'K' || true
+#!/bin/sh
+# ci-kill-slot SLOT (e.g. slot1_2): kill every process of that HTCondor job slot here (arch-bootstrap condor/setup.sh)
+case $1 in slot1_[0-9]|slot1_[0-9][0-9]) ;; *) echo "usage: ci-kill-slot slot1_N" >&2; exit 2 ;; esac
+n=0; for c in /sys/fs/cgroup/ci.slice/condor.service/htcondor/*_"$1"@*.slice /sys/fs/cgroup/system.slice/condor.service/htcondor/*_"$1"@*.slice; do
+  [ -e "$c/cgroup.kill" ] || continue; echo 1 > "$c/cgroup.kill" && n=$((n + 1)) && echo "killed $c"; done
+[ $n -gt 0 ] || { echo "no cgroup for $1" >&2; exit 1; }
+K
+if [ -n "${SUDO_USER:-}" ]; then
+  k=$(mktemp); echo "$SUDO_USER ALL=(root) NOPASSWD: /usr/local/lib/ci/ci-kill-slot" > "$k"
+  if visudo -cqf "$k"; then cmp -s "$k" /etc/sudoers.d/40-ci-kill-slot || { install -m 440 "$k" /etc/sudoers.d/40-ci-kill-slot; said "sudoers: $SUDO_USER may run ci-kill-slot"; }
+  else echo "condor: sudoers line for ci-kill-slot failed visudo: left out"; fi; rm -f "$k"
+fi
 
 # 4. units
 put /usr/local/lib/condor-desk-busy 755 < "$here/desk-busy" && desk=1 || desk=
