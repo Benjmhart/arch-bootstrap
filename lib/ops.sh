@@ -170,17 +170,21 @@ _FWD='for s in $(ls -t ~/.ssh/agent/s.*.sshd.* /tmp/ssh-*/agent.* 2>/dev/null); 
 _USE_KEY="s=\$(sh -c '$_FWD' sh \"\$1\") || { echo \"no forwarded key from \$1 on \$(uname -n)\"; exit 1; }
 ln -sfn \"\$s\" ~/.ssh/sudo-agent.sock && printf '%s\\n' \"\$1\" > \"\${XDG_RUNTIME_DIR:-/run/user/\$(id -u)}/sudo-agent.pin\""
 # ops_key: the agent socket (_KEY_SOCK) and machine (_KEY_HOST) whose YubiKey answers sudo in this run.
-# Run here without OPS_VIA, it follows a `sudo-from HOST` pin (~/.ssh/sudo-agent.sock, the key pam_rssh uses for sudo here): Ben ran
-# `sudo-from micro` on beast-arch and ops_root_on still asked for beast-arch's key (2026-12-08). A dead link: this one's.
+# Run here without OPS_VIA: the same machine sudo here picks (arch-bootstrap sudo-u2f-skip; Ben 2026-12-08, fleet 64): a
+# `sudo-from HOST` pin under 15 minutes, else the machine Ben last typed at (desk-presence's input-from, < 10 min; it
+# links ~/.ssh/sudo-agent.sock to that client's forwarded key), else this one's. No key from there: _KEY_SOCK is empty
+# and ops_root_on goes straight to the password.
 ops_key() {
   _KEY_HOST=$(uname -n) _KEY_SOCK=${XDG_RUNTIME_DIR:-/run/user/$UID}/ssh-sudo-agent.sock
-  if [[ -n $OPS_VIA ]]; then _KEY_SOCK=$(sh -c "$_FWD" sh "$OPS_VIA") && _KEY_HOST=$OPS_VIA
-  else
-    # Same rule as sudo here (sudo-u2f-skip): only a sudo-from pin under 10 minutes old, not `here`.
-    local l h p=${XDG_RUNTIME_DIR:-/run/user/$UID}/sudo-agent.pin
-    [[ -n $(find "$p" -mmin -10 2>/dev/null) && $(<"$p") != here ]] && l=$(readlink ~/.ssh/sudo-agent.sock) &&
-      h=$(SSH_AUTH_SOCK=$l ssh-add -l 2>/dev/null | grep -m1 -o 'ben@[^ ]*') && _KEY_SOCK=$l _KEY_HOST=${h#ben@}
-  fi
+  if [[ -n $OPS_VIA ]]; then _KEY_SOCK=$(sh -c "$_FWD" sh "$OPS_VIA") && _KEY_HOST=$OPS_VIA; return 0; fi
+  local r=${XDG_RUNTIME_DIR:-/run/user/$UID} want l h
+  want=$(find "$r/sudo-agent.pin" -mmin -15 -exec cat {} \; 2>/dev/null)
+  [[ -z $want ]] && want=$(find "$r/input-from" -mmin -10 -exec cat {} \; 2>/dev/null)
+  [[ -z $want || $want == here || $want == "$_KEY_HOST" ]] && return 0
+  _KEY_HOST=$want _KEY_SOCK=
+  [[ $want == password ]] && return 0
+  l=$(readlink ~/.ssh/sudo-agent.sock) && h=$(SSH_AUTH_SOCK=$l ssh-add -l 2>/dev/null | grep -m1 -o 'ben@[^ ]*') &&
+    [[ ${h#ben@} == "$want" ]] && _KEY_SOCK=$l
   return 0
 }
 ops_use_key() { [[ -n $OPS_VIA ]] && sh -c "$_USE_KEY" sh "$OPS_VIA"; }
@@ -209,14 +213,26 @@ ssh_fwd() {
     "$h" "$@"
 }
 # ops_root_on HOST 'COMMAND': COMMAND (one string, a shell command line) as root on HOST in ONE sudo: one touch on the
-# machine whose key this run uses (OPS_VIA's when started from there, else this one's). Its output shows here.
+# machine ops_key names, said before it asks. No key reachable from there, or no touch (Ctrl-C, or it times out): the
+# login password, asked once per run and piped to sudo -S (Ben 2026-12-08: "always allow us to fall back to a password").
+# Exit 97 from the remote side = the touch step failed, nothing ran. Its output shows here.
 ops_root_on() {
-  local h=$1 c=$2; ops_key
-  [[ -S $_KEY_SOCK ]] || attn "no YubiKey agent from $_KEY_HOST here: sudo on $h will ask for the login password"
-  printf '%s👉 touch the YubiKey on %s when it blinks (sudo on %s)%s\n' "${_Y:-}" "$_KEY_HOST" "$h" "${_0:-}"
-  _touch_alert "$_KEY_HOST" "$h"
-  ssh_fwd "$h" "$_KEY_SOCK" \
-    "sh -c $(printf '%q' "$_USE_KEY") sh $(printf '%q' "$_KEY_HOST") && sudo sh -c $(printf '%q' "$c")"
+  local h=$1 c=$2 rc; ops_key
+  if [[ -S $_KEY_SOCK ]]; then
+    printf '%s👉 touch the YubiKey on %s when it blinks (sudo on %s); no touch or Ctrl-C: the login password instead%s\n' \
+      "${_Y:-}" "$_KEY_HOST" "$h" "${_0:-}"
+    _touch_alert "$_KEY_HOST" "$h"
+    ssh_fwd "$h" "$_KEY_SOCK" "sh -c $(printf '%q' "$_USE_KEY") sh $(printf '%q' "$_KEY_HOST") || exit 97
+      sudo -v || exit 97; sudo -n sh -c $(printf '%q' "$c")"; rc=$?
+    (( rc == 97 )) || return $rc
+    attn "no YubiKey touch at $_KEY_HOST: sudo on $h with the login password"
+  else
+    attn "no YubiKey from $_KEY_HOST reachable here ($([[ $_KEY_HOST == password ]] && echo "sudo-from password" || echo "not forwarded")): sudo on $h with the login password"
+  fi
+  login_ok "$h" || return 3
+  printf '%s\n' "${_SECRET[login]}" | ssh_fwd "$h" none "sudo -S -p '' sh -c $(printf '%q' "$c")" 2>&1 |
+    grep -v -e '^Pseudo-terminal will not be allocated' -e '^Cannot forward agent socket path "none"'
+  return "${PIPESTATUS[1]}"
 }
 
 sudo_login() {

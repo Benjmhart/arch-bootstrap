@@ -6245,12 +6245,13 @@ ACTION=="add|change", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1050", TAG+="uacces
   local gtext; gtext=$(cat <<'GUARD'
 #!/bin/sh
 # Written by arch-bootstrap. pam_exec (seteuid, as root) runs this from /etc/pam.d/sudo; exit 0 skips the next module.
+# Whose YubiKey (Ben 2026-12-08, fleet 64): a `sudo-from` pin under 15 minutes first (<host>, here, or password = no
+# key); else the machine Ben last typed at in the last 10 minutes (desk-presence's input-from: this one's keyboard or a
+# herdr client, whose forwarded agent desk-presence links to ~/.ssh/sudo-agent.sock); else, as before, the client's
+# key under ssh and this machine's own at its keyboard. Every line says which machine; the password is always last.
 #   pipe   stdin is not a terminal (sudo -S: the password is already on stdin): every YubiKey is skipped.
-#   agent  the forwarded client key (pam_rssh): only when this sudo runs under ssh, or `sudo-from <host>` pinned one
-#          in the last 10 minutes.
-#          At the machine's own keyboard it is never used by default (2026-11-07: a forwarded session from micro
-#          silently took carbon's console sudo). Says whose key it wants.
-#   (none) the key plugged in here (pam_u2f): skipped under ssh, where nobody can touch it. Says so.
+#   agent  the forwarded key (pam_rssh).
+#   (none) the key plugged in here (pam_u2f).
 h=$(uname -n) p=$PPID
 case $(readlink "/proc/$p/fd/0") in /dev/pts/*|/dev/tty*) ;; *) exit 0 ;; esac
 [ "$1" = pipe ] && exit 1
@@ -6259,19 +6260,32 @@ while [ "$p" -gt 1 ]; do
   case $(cat "/proc/$p/comm") in sshd*) ssh=1; break ;; esac
   p=$(sed "s/.*) //" "/proc/$p/stat" | cut -d" " -f2)
 done
-home=$(getent passwd "$PAM_USER" | cut -d: -f6)
-# A sudo-from pin counts for 10 minutes after it was set, and lives in /run/user (tmpfs), so a reboot clears it (Ben,
-# 2026-11-07); after that, as if there were none.
-pin=$(find "/run/user/$(id -u "$PAM_USER")/sudo-agent.pin" -mmin -10 -exec cat {} \; 2>/dev/null)
+home=$(getent passwd "$PAM_USER" | cut -d: -f6) run=/run/user/$(id -u "$PAM_USER")
+# Both live in /run/user (tmpfs): a reboot clears them.
+pin=$(find "$run/sudo-agent.pin" -mmin -15 -exec cat {} \; 2>/dev/null)
+typed=$(find "$run/input-from" -mmin -10 -exec cat {} \; 2>/dev/null)
+pw="sudo-from password: the login password instead"
 if [ "$1" = agent ]; then
-  [ "$pin" = here ] && exit 0
-  [ -n "$pin" ] || [ $ssh = 1 ] || exit 0
+  case $pin in here|password) exit 0 ;; esac
+  if [ -z "$pin" ]; then
+    if [ -n "$typed" ]; then [ "$typed" = "$h" ] && exit 0
+    else [ $ssh = 1 ] || exit 0; fi
+  fi
   from=$(SSH_AUTH_SOCK=$home/.ssh/sudo-agent.sock timeout 3 ssh-add -l 2>/dev/null | awk '$3 ~ /@/ {sub(/.*@/, "", $3); print $3; exit}')
-  if [ -z "$from" ]; then echo "sudo on $h: no forwarded YubiKey reachable${pin:+ (sudo-from $pin)}"; exit 0; fi
-  echo "sudo on $h: touch the YubiKey at $from${pin:+ (sudo-from)}"; exit 1
+  want=${pin:-$typed}
+  if [ -z "$from" ] || { [ -n "$want" ] && [ "$from" != "$want" ]; }; then
+    echo "sudo on $h: no forwarded YubiKey from ${want:-a client} reachable"; exit 0
+  fi
+  why="you typed there"; [ -n "$pin" ] && why="sudo-from $pin"
+  echo "sudo on $h: touch the YubiKey at $from ($why; no touch, or $pw)"; exit 1
 fi
-[ $ssh = 1 ] && { echo "sudo on $h: over ssh, no key here -- password"; exit 0; }
-echo "sudo on $h: touch the YubiKey plugged into $h"; exit 1
+[ "$pin" = password ] && { echo "sudo on $h: login password (sudo-from password)"; exit 0; }
+if [ "$pin" != here ]; then
+  [ -n "$pin" ] && { echo "sudo on $h: no YubiKey answered at $pin -- login password"; exit 0; }
+  [ -n "$typed" ] && [ "$typed" != "$h" ] && { echo "sudo on $h: no YubiKey answered at $typed -- login password"; exit 0; }
+  [ -z "$typed" ] && [ $ssh = 1 ] && { echo "sudo on $h: over ssh, no key here -- password"; exit 0; }
+fi
+echo "sudo on $h: touch the YubiKey plugged into $h (no touch, or $pw)"; exit 1
 GUARD
 )
   if put_etc_file "$guard" "$gtext" "sudo: which YubiKey to ask, and saying so"; then
