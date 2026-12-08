@@ -46,18 +46,31 @@ def pink_span(rc, tpl, width, line, disp):
     x = subprocess.Popen(["Xvfb", f":{disp}", "-screen", "0", f"{width}x200x24", "-nolisten", "tcp"],
                          stderr=subprocess.DEVNULL)
     try:
-        time.sleep(1)
+        # Waits, not fixed sleeps: under load (micro at load 8, 2026-12-08 fpush NO-GO) 1 s + 3 s missed the clock.
+        deadline = time.time() + 20
+        while not os.path.exists(f"/tmp/.X11-unix/X{disp}") and time.time() < deadline:
+            time.sleep(0.1)
         env = dict(os.environ, DISPLAY=f":{disp}")
         bar = subprocess.Popen(["xmobar", "-x", "0", "-t", tpl, rc], stdin=subprocess.PIPE, env=env,
                                stderr=subprocess.DEVNULL)
         bar.stdin.write((line + "\n").encode()); bar.stdin.flush()   # left open: closing it would end the reader
-        time.sleep(3)
-        raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "x11grab", "-video_size", f"{width}x22", "-i",
-                              f":{disp}", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
-                             capture_output=True).stdout
+        time.sleep(1)
+        span = prev = None
+        while time.time() < deadline:   # the same clock in two grabs running = drawn and settled
+            span = grab_span(disp, width)
+            if span and span == prev:
+                break
+            prev = span; time.sleep(0.5)
         bar.kill()
     finally:
         x.kill(); x.wait()
+    return span
+
+
+def grab_span(disp, width):
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "x11grab", "-video_size", f"{width}x22", "-i",
+                          f":{disp}", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         capture_output=True).stdout
     cols = sorted({(i // 3) % width for i in range(0, len(raw) - 2, 3)
                    if raw[i] > 150 and raw[i + 1] < 110 and raw[i + 2] > 120})   # #ff79c6, also anti-aliased on the pill
     return (cols[0], cols[-1]) if cols else None
@@ -80,6 +93,8 @@ def check(bar, disp, dot, t, other, cut):
     line = f"{WS}{SEP}<fc=#8be9fd>Tall</fc>{SEP}<fc=#bd93f9><fn=1>\uf120</fn></fc>{title}"
     alone = pink_span(test_rc, "<fc=#ff79c6,#3a3c4e:3>%date%</fc>", 1920, "", disp)
     got = pink_span(test_rc, tpl, width, line, disp)
+    if alone is None:
+        return f"FAIL {host} {width}px: the clock alone was not drawn (Xvfb or xmobar did not start)"
     need = alone[1] - alone[0]
     if got is None:
         return f"FAIL {host} {width}px: no clock on the bar"
