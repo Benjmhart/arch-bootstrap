@@ -36,6 +36,13 @@ install -d -m 755 /etc/condor/config.d; install -d -m 700 /etc/condor/tokens.d /
 # container, root-equivalent, as Ben accepted for the runner user (2026-10-08; again 2026-12-04).
 ci=no
 ncis=1; [ "$h" = beast-arch ] && ncis=3
+# The memory CI may use here, in MB: HTCondor's slots and ci.slice must agree on it (fleet 64, 2026-12-07). HTCondor
+# offered beast-arch's whole 32 GB (3 x 12 GB jobs) while ci.slice's MemoryHigh held CI at 10G, so two Rust builds were
+# reclaimed into swap for hours (load 360) instead of failing, and the schedd, in ci.slice too, stalled with them
+# (condor_q, condor_submit and condor_rm timed out). Now HTCondor hands out cimem (2 x 12 GB jobs; one while Ben is at
+# the desk) and each job's own hard limit (memory.max = request_memory) is what stops it; ci.slice's MemoryHigh sits
+# 2 GB above as a backstop. Other hosts: all of it, as before.
+cimem=; [ "$h" = beast-arch ] && cimem=24576
 if [ -n "$rtgz" ]; then
   ci=yes
   id ci >/dev/null 2>&1 || { useradd --system --create-home --home-dir "$cih" --shell /bin/bash ci; said "user ci"; }
@@ -87,6 +94,7 @@ sed 's#^RELEASE_DIR *=.*#RELEASE_DIR = /opt/condor/usr#; s#^LOCAL_CONFIG_DIR *=.
   # CI jobs at once (each asks 4 CPUs, 8 GB): beast-arch (16 CPUs) ran three repo runners side by side before HTCondor;
   # one slot made every repo's jobs queue behind each other (2026-12-04, fleet 64). The laptops: one.
   echo "MACHINE_RESOURCE_CiSlots = $ncis"
+  [ -n "$cimem" ] && echo "MEMORY = $cimem"
   echo "STARTD_ATTRS = \$(STARTD_ATTRS) FleetHost HasKVM HasTestVMs HasCI"
   cat <<'POL'
 STARTD_CRON_JOBLIST = $(STARTD_CRON_JOBLIST) DESK
@@ -128,6 +136,8 @@ U
   sed 's#^\[Unit\]#[Unit]\nWants=condor-desk.service\nAfter=condor-desk.service#' |
   if systemctl cat ci.slice >/dev/null 2>&1; then sed 's#^\[Service\]#[Service]\nSlice=ci.slice#'; else cat; fi
 } | put /etc/systemd/system/condor.service 644 && units=1 || true
+[ -n "$cimem" ] && systemctl cat ci.slice >/dev/null 2>&1 && printf '%s\n' "# Written by arch-bootstrap (condor/setup.sh): above HTCondor's MEMORY ($cimem MB), a backstop only (fleet 64)" \
+  "[Slice]" "MemoryHigh=$((cimem / 1024 + 2))G" | put /etc/systemd/system/ci.slice.d/condor-memory.conf 644 && units=1 || true
 [ -n "${units:-}" ] && systemctl daemon-reload
 [ -n "$desk" ] && systemctl is-active -q condor-desk && systemctl restart condor-desk   # the loop only, not condor
 systemctl is-enabled -q condor-desk || systemctl enable -q --now condor-desk
@@ -137,7 +147,8 @@ if ! systemctl is-active -q condor; then
 elif [ -n "${changed:-}" ]; then
   /opt/condor/usr/sbin/condor_reconfig >/dev/null && said "reconfigured (jobs keep running)"
   # A new or changed machine resource (CiSlots) needs the startd restarted: only while it runs no job, else at the next idle fpush.
-  if [ "$(/opt/condor/usr/bin/condor_status -direct "slot1@$h" -af TotalSlotCiSlots 2>/dev/null)" != "$ncis" ]; then
+  if [ "$(/opt/condor/usr/bin/condor_status -direct "slot1@$h" -af TotalSlotCiSlots 2>/dev/null)" != "$ncis" ] ||
+     { [ -n "$cimem" ] && [ "$(/opt/condor/usr/bin/condor_status -direct "slot1@$h" -af TotalSlotMemory 2>/dev/null)" != "$cimem" ]; }; then
     if /opt/condor/usr/bin/condor_status -direct "slot1@$h" -af State 2>/dev/null | grep -q Claimed; then /opt/condor/usr/sbin/condor_restart -peaceful -startd >/dev/null && said "startd restarts for CiSlots once its jobs finish (peaceful)"
     else /opt/condor/usr/sbin/condor_restart -startd >/dev/null && said "startd restarted for CiSlots (no jobs)"; fi
   fi
