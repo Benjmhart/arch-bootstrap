@@ -4250,6 +4250,10 @@ install_icon_theme() {
   local src=/usr/share/icons dst="$HOME/.local/share/icons/Papirus-Dark-Dracula" n=0 d f t v
   [[ -f $src/Papirus-Dark/index.theme ]] || { warn "Papirus-Dark not installed -- no violet folders"; return 0; }
   (( DRY_RUN )) && { info "(dry run) would build $dst"; return 0; }
+  # Rebuilt only when Papirus changes (the tray part's stamp, below): ~1000 readlink/ln took 28-33 s of every fpush
+  # (fleet 39, 2026-12-08 timings).
+  local pv; pv=$(pacman -Q papirus-icon-theme 2>/dev/null | awk '{print $2}')
+  [[ -n $pv && -e $dst/.panel-dracula-$pv ]] && { ok "icon theme Papirus-Dark-Dracula built for Papirus $pv"; return 0; }
   mkdir -p "$dst"
   sed -e 's/^Name=.*/Name=Papirus-Dark-Dracula/' -e 's/^Inherits=.*/Inherits=Papirus-Dark,Papirus,breeze-dark,hicolor/' \
     "$src/Papirus-Dark/index.theme" >"$dst/index.theme"
@@ -4456,10 +4460,9 @@ install_chores() {
     warn "could not enable linger: chores stop while nobody is logged in"
     todo "sudo loginctl enable-linger $USER"
   fi
-  # `link` is idempotent: re-linking the same file is a no-op, so no check first.
-  for unit in "$d/chore@.service" "$d"/*/chore-*.timer; do
-    run systemctl --user --quiet link "$unit"
-  done
+  # `link` is idempotent: re-linking the same file is a no-op, so no check first. One call for every unit: one per unit
+  # reloaded systemd each time, 29-44 s of every fpush on micro and media-center (fleet 39, 2026-12-08 timings).
+  run systemctl --user --quiet link "$d/chore@.service" "$d"/*/chore-*.timer
   # fleet-due, fleet-health and backup only on the fleet controller (tools/fleet's FLEET_SELF_HOST, micro). backup: micro
   # backs up every machine through an append-only tunnel (station-maintenance beast-arch 92, decision 4), so
   # a dirty machine's own timer, enabled by earlier runs, is switched off here.
