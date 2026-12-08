@@ -300,6 +300,44 @@ out=$(echo pw-ok | fleet rollback 2>&1); rc=$?
 check "rollback (micro only): self back to the previous snapshot" '(( rc == 0 )) && [[ $(dotat self) == "$dot3" ]] && [[ $(dotat h1) == "$dot4" ]] && grep -q "^h1 .*not touched" <<<"$out"'
 check "...recorded as the newest snapshot"                    '[[ $(tail -1 "$SN") == *" $dot3 "*rollback-of* ]]'
 
+# On a real terminal (2026-12-07/08: four fpushes failed at the login prompt, and every test above pipes its input, so
+# none saw it): the review answered by typing, a child that leaves the tty raw (-icanon -icrnl, as pre-flight's ffmpeg
+# did), a stray Enter typed before the prompt, then the password with the \r a keyboard sends.
+cat > "$t/ptydrive" <<'EOF'
+import os, pty, select, sys, termios, time
+m, s = pty.openpty()
+pid = os.fork()
+if pid == 0:
+    os.setsid(); os.close(m)
+    import fcntl; fcntl.ioctl(s, termios.TIOCSCTTY, 0)
+    for fd in (0, 1, 2): os.dup2(s, fd)
+    os.execvp(sys.argv[1], sys.argv[1:])
+buf, sent, end = b"", set(), time.time() + 120
+while time.time() < end:
+    r, _, _ = select.select([m], [], [], 0.2)
+    if r:
+        try: d = os.read(m, 4096)
+        except OSError: break
+        if not d: break
+        buf += d; sys.stdout.write(d.decode(errors="replace")); sys.stdout.flush()
+    if b"q = abort: " in buf and "review" not in sent: sent.add("review"); os.write(m, b"y\r")
+    if b"ssh-add asks" in buf and "poison" not in sent:   # stub ssh-add sleeps 1 s: both land before the prompt
+        sent.add("poison"); a = termios.tcgetattr(s); a[0] &= ~termios.ICRNL; a[3] &= ~termios.ICANON
+        termios.tcsetattr(s, termios.TCSANOW, a); os.write(m, b"\r")
+    if b"login password" in buf and "pw" not in sent: sent.add("pw"); time.sleep(0.3); os.write(m, b"pw-ok\r")
+    if os.waitpid(pid, os.WNOHANG)[0]: 
+        time.sleep(0.2)
+        try: sys.stdout.write(os.read(m, 65536).decode(errors="replace"))
+        except OSError: pass
+        break
+EOF
+mkdir -p "$t/bin-slow"; printf '#!/bin/sh\nsleep 1\nexit 0\n' > "$t/bin-slow/ssh-add"
+chmod +x "$t/bin-slow/ssh-add"; rm -f "$t/ticket" "$t/chkpwd.fail"
+out=$(PATH=$t/bin-slow:$PATH HOME=$H FLEET_HOSTS="h1 h2" FLEET_SELF_HOST=self FLEET_HOST=self FLEET_VAULT_HOST=h1 \
+      timeout 150 python3 "$t/ptydrive" "$H/projects/arch-bootstrap/tools/fleet" push 2>&1)
+check "on a real tty: raw mode left by a child and a stray Enter, the password still gets through" \
+  '! grep -q "no login password given" <<<"$out" && ! [[ -s $t/chkpwd.fail ]] && grep -q "FPUSH OK" <<<"$out"'
+
 # ================= packages: repo-date bump and holds (beast-arch 76)
 mkdb() {  # mkdb <date> <name-ver-rel...>: a fake archive day with one core repo
   local d=$t/ala/${1//-//}/core/os/x86_64 w=$t/db; shift; rm -rf "$w"; mkdir -p "$d" "$w"

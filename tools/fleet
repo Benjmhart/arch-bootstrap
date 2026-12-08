@@ -265,11 +265,12 @@ review_all() {  # review_all <base-ab> <base-dot> <base-sec>: one screen, one pr
   goldfish_join
   for r in ab dot sec; do [[ -n ${HEADS[$r]:-} ]] || die "$(title "$r"): review failed (see above)"; done
   while :; do
+    line_mode "$IN"   # before the prompt: a key typed after it appears is kept
     draw
     if (( ${#CMT[@]} )); then
       printf '\ny = apply all   x A2 S1 = drop those, apply the rest\nd A2 = one commit   l = long list   q = abort: '
     else printf '\nnothing new: y = re-apply the snapshot   l = long list   q = abort: '; fi
-    line_mode "$IN"; IFS= read -r ans <&3 || die "no answer -- aborted, nothing applied"
+    IFS= read -r ans <&3 || die "no answer -- aborted, nothing applied"
     case $ans in
       q) die "aborted at review, nothing applied" ;;
       y|Y) break ;;
@@ -367,8 +368,9 @@ bump_date() {  # offer the newest archive day; a yes commits it to arch-bootstra
   echo "      $new is newer: $n of the fleet's packages change. To watch:"
   grep -E "^($WATCH$(gitr ab show origin/main:holds 2>/dev/null | awk '!/^#/ && NF { printf "|%s", $2 }')) " "$PKGDIR/changes" | sed 's/^/        /'
   while :; do
+    line_mode "$IN"   # before the prompt: a key typed after it appears is kept
     printf 'move the date %s -> %s? y = yes; p = print all %d; Enter = keep %s: ' "$cur" "$new" "$n" "$cur"
-    line_mode "$IN"; IFS= read -r ans <&3 || die "no answer -- aborted, nothing applied"
+    IFS= read -r ans <&3 || die "no answer -- aborted, nothing applied"
     case $ans in
       p) sed 's/^/  /' "$PKGDIR/changes" ;;
       y|Y) break ;;
@@ -942,9 +944,10 @@ rollback)
   [[ $(wc -l < "$SNAPS" 2>/dev/null || echo 0) -ge 2 ]] || die "no earlier approved snapshot to roll back to"
   read -r t ab dot sec _ < <(tail -2 "$SNAPS" | head -1)
   exec 3<"$IN" || die "no terminal ($IN)"
+  line_mode "$IN"   # before the prompt: a key typed after it appears is kept
   printf 'roll %s back to the snapshot approved %s (arch-bootstrap %s, dotfiles %s; secrets stay; packages go back to the archive of %s)? [y/N] ' \
     "$( [[ $scope == all ]] && echo "every machine" || echo "$SELF")" "$t" "${ab:0:7}" "${dot:0:7}" "$(gitr ab show "$ab:repo-date" 2>/dev/null || echo "-- (not pinned then)")"
-  line_mode "$IN"; IFS= read -r ans <&3; [[ $ans == y || $ans == Y ]] || die "not rolled back"
+  IFS= read -r ans <&3; [[ $ans == y || $ans == Y ]] || die "not rolled back"
   declare -A result secrets_bad; stages=()
   if [[ $scope == all ]]; then unlock; targets=("$SELF" "${hosts[@]}")
   else sudo_login || die "no login password (or sudo refused it although it checked out)"; pw=${_SECRET[login]}
