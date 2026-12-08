@@ -4548,10 +4548,7 @@ ssh_tailnet_peers() {
     { (( ${#sk[@]} )) || [[ -f $PEER_KEY ]]; } && want+=$'\n'"    IdentitiesOnly yes"
     # ssh offers agent-held keys before key files, and AddKeysToAgent puts a used YubiKey peer key there: every later
     # connection then waited for a touch ahead of $PEER_KEY, and the agent stalled meanwhile (micro, 2026-10-21).
-    # With the sudo agent (only the YubiKey sk keys), that agent instead of none: `IdentityAgent none` also makes ssh
-    # skip ForwardAgent, so sudo on the peer never got the key (micro's ops scripts sat at "touch the YubiKey" with no
-    # blink; Ben 2026-12-07, fleet 39). Checked: auth from micro to surfboard and beast-arch, no touch, key forwarded.
-    (( ${#sk[@]} )) && want+=$'\n'"    IdentityAgent ${fwd:-none}"
+    (( ${#sk[@]} )) && want+=$'\n'"    IdentityAgent none"
     # Multiplexed for every peer, not only YubiKey ones: a second ssh/scp/rsync to a peer reuses the open connection
     # instead of a new handshake (Ben 2026-11-08). tools/fleet keeps its own sockets.
     want+=$'\n'"    ControlMaster auto"$'\n'"    ControlPath ~/.ssh/cm-%C"$'\n'"    ControlPersist 10m"
