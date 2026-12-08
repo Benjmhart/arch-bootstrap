@@ -83,7 +83,9 @@ declare -A _SECRET=()
 # Reads $OPS_SECRET_IN (default the terminal; tools/fleet uses stdin, which its tests feed).
 # line_mode [TTY]: Enter ends the line again. 2026-12-07 23:33 fpush hung at the login prompt: the terminal had been left
 # with -icanon -icrnl (a shell line editor's mode), so Enter sent \r and `read` never returned. No-op on a non-tty.
-line_mode() { stty icanon icrnl <"${1:-/dev/tty}" 2>/dev/null || true; }
+# Why it persists: zsh gives every new command the tty mode the last one left (a TUI that died raw poisons the pane;
+# reproduced in herdr-sandbox 2026-12-08). -inlcr -igncr too: the hung pane also had inlcr.
+line_mode() { stty icanon icrnl -inlcr -igncr <"${1:-/dev/tty}" 2>/dev/null || true; }
 ask_secret() {
   local n=$1 again=${2:-} s
   [[ -n ${SECRET_NAMES[$n]:-} ]] || fail "ask_secret: unknown password name '$n' (add it to SECRET_NAMES)"
