@@ -29,14 +29,14 @@ sunshine                             28deb52da8498102b32a46e792676b27c73a1c01   
 # catt for CastIron's Chromecast backend (station-maintenance media-center 7): /usr/bin/catt, readable by its service user
 # (media-system's catt is in a venv under ~ben, mode 700). Its dependencies are all in the repos.
 catt                                 832f34616aba26531d35938d182e7c02f9654f68   # only: media-center
-localsend-bin                        c5a8b546e3325afdec83f9ec7f16765112d2842f
+localsend-bin                        f43fffaa683a92982173ef4498739e3cdd1d2b49
 otf-hasklig                          4284295c6f73dcf3ffd60e00662159eb9a1f0a11
 pacmixer                             138b40fef079b75acc8a812811e2a7fde99cab3b
 pam_rssh                             88dedd0b7b7f1ff2e3f69d357efff676826c4769
 python-elgato-streamdeck             8d104c56189aa8973453605b23a331d31e92a882   # only: beast-arch
 rambox-pro-bin                       c0aae193cd3839cafe0097faeb186b2405eecb51   # not: micro, media-center
 streamdeck-ui                        fd887de11f6eaa3265e2fdc7645712136b3fc640   # only: beast-arch
-ventoy-bin                           b185aeda22473076cc0cb7d330bc8bc0b43c8a0e
+ventoy-bin                           befd0b9349d99551845bb1890ad53043cf04f7a6
 xdg-desktop-portal-termfilechooser   7b759fbd09fd94dad25005891061a2a267d0c4f6
 yay                                  a856562dc26bb1ea060e167983cd22ca6bcac9ec
 zoom                                 b5fd0c07c9c69c95928445d69d9d616b1039a3f6   # not: micro, media-center
@@ -53,7 +53,7 @@ python-click-default-group           2b3f6b3b813a9400adc36f1664f65cecdd5c4c4b   
 python-condense-json                 3338d465eda89d918846d471bb3847b242055435   # only: beast-arch
 sqlite-utils                         8fdfb02444f754c3be499bd06b9b972c564f5d19   # only: beast-arch
 python-llm                           45ad2494efbe3fbe7ae240924260c8a9155d4ac3   # only: beast-arch
-python-ollama                        d33fd1d7089b7c21120e3ef12d3008c6f840f9e5   # only: beast-arch
+python-ollama                        22d82a0b8937f2f78a121e7091f576ac66c7b7c9   # only: beast-arch
 python-llm-ollama                    1d556ff6846a8f8df2e75f53a8910bb279b07381   # only: beast-arch
 # Piper text-to-speech: upstream's prebuilt 2023.11.14 release + sha256, no install hooks. Not piper-tts 1.8.0: its
 # own check() fails in a clean Arch (CTest MainUtilsTest.ParseArgsG2pwDir, container build 2026-11-28). Voices are
