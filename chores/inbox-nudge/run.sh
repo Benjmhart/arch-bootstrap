@@ -8,4 +8,7 @@ set -uo pipefail
 [[ $(uname -n) == micro ]] && { echo "micro: skipped (station-maintenance is data here)"; exit 0; }
 inbox=~/projects/station-maintenance/bin/inbox
 [[ -x $inbox ]] || { echo "no $inbox"; exit 0; }
+# Fast-forward first: nudge needs a current bin/inbox, and repo-hygiene's daily pull misses a day when its one fetch
+# fails (carbon, 2026-12-08: inbox had no `nudge` yet, the chore exited 2). Dirty or diverged: git refuses, harmless.
+timeout 60 git -C "${inbox%/bin/inbox}" pull -q --ff-only >/dev/null 2>&1 || :
 "$inbox" nudge
