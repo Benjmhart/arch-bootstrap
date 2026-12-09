@@ -32,6 +32,10 @@ log=$OPS/$(uname -n)-canary-$(date +%F-%H%M).log
 AB=$ab DOT=$dot AB_REPO=$repo VM_MEM=6144 VM_CPUS=6 flock -n -E 200 "$work/canary.lock" nice -n 19 ionice -c 3 "$repo/tests/rehearse-install" canary > "$log" 2>&1
 rc=$?
 (( rc == 200 )) && { rm -f "$log"; echo "canary: the guest is busy (a rehearsal by hand): next look"; exit 0; }
+# fleet-run as the dotfiles head has it, through HTCondor (fleet 74 part 4); 75 = no slot free: noted, not a failure
+fr=$(mktemp); git --git-dir="$HOME/.dot" show "$dot:.local/bin/fleet-run" > "$fr"; chmod +x "$fr"
+echo "== tests/fleet-run" >> "$log"; "$repo/tests/fleet-run" "$fr" >> "$log" 2>&1; frc=$?; rm -f "$fr"
+(( frc && frc != 75 )) && { echo "FAIL tests/fleet-run (rc $frc)" >> "$log"; rc=1; }
 res=pass; (( rc )) && res=FAIL
 printf '%s %s %s %s %s\n' "$ab" "$dot" "$(date -Iseconds)" "$res" "$log" > "$state"
 grep -E '^(FAIL|TIMEOUT|HUNG)' "$log" | head -3

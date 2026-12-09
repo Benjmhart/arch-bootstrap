@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# tests/fleet-run -- fleet-run end to end through HTCondor (station-maintenance fleet 74 part 4; its bugs were found by
+# a user, game-dev, 2026-12-09: d59d745 stdout/stderr order, 8b23dd7 exit code). Two tiny jobs on one host: the first
+# prints to both streams, plants a 3-day-idle sibling in ~/.cache/fleet-run and exits 3; the second checks the sibling
+# is gone and kills its shell (SIGKILL -> 137). Run: tests/fleet-run [FLEET_RUN] (default: the one on PATH).
+# Exit 75 when no slot takes a job within FLEET_RUN_WAIT seconds (default 900): not a fleet-run failure.
+set -uo pipefail
+fr=$(realpath "${1:-$(command -v fleet-run)}")
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+git -C "$t" init -q && touch "$t/x" && cd "$t" || exit 1
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+run() { timeout "${FLEET_RUN_WAIT:-900}" python3 "$fr" -c 1 -m 1 "$@" 2>/dev/null; }
+s=canary-stale-$$
+out=$(run -- sh -c "echo one; echo two >&2; echo three; mkdir -p ~/.cache/fleet-run/$s; touch -d '3 days ago' ~/.cache/fleet-run/$s; exit 3"); rc=$?
+(( rc == 124 )) && { echo "no slot took the job in ${FLEET_RUN_WAIT:-900}s: not tested"; exit 75; }
+host=$(sed -n 's/^\[fleet-run\] \([^:]*\): .*/\1/p' <<<"$out")
+check "exit 3 comes back"                    '(( rc == 3 ))'
+check "stdout and stderr in order"           '[[ $(grep -v "^\[fleet-run\]" <<<"$out" | tr "\n" " ") == "one two three " ]]'
+check "names the host"                       '[[ -n $host ]]'
+out=$(run --host "$host" -- sh -c "test -e ~/.cache/fleet-run/$s && echo STALE-KEPT; echo ok; kill -9 \$\$"); rc=$?
+check "idle sibling cache pruned at start"   'grep -qx ok <<<"$out" && ! grep -qx STALE-KEPT <<<"$out"'
+(( fail )) && sed 's/^/    | /' <<<"$out"
+check "SIGKILL -> 137"                       '(( rc == 137 ))'
+echo "$pass passed, $fail failed ($host)"; (( fail == 0 ))
