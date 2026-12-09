@@ -493,6 +493,16 @@ out=$(fleet preflight 2>&1); rc=$?
 check "...a dotfiles edit the push also changes: a note, not a stop" '(( rc == 0 )) && grep -q "h2: .zshrc: edited here; set aside" <<<"$out"'
 git --git-dir="$t/home-h2/.dot" --work-tree="$t/home-h2" checkout -q -- .zshrc 2>/dev/null; rm -f "$t/home-h1/projects/arch-bootstrap/tools/newtool"
 
+# ================= pre-flight: an uncommitted secrets file stops that machine before the password (2026-12-09)
+echo edit >> "$t/home-h2/secrets/bootstrap.conf"
+out=$(fleet preflight 2>&1); rc=$?
+check "pre-flight: uncommitted secrets file: h2 held, named"  'grep -q "h2: secrets: uncommitted changes: bootstrap.conf" <<<"$out"'
+git -C "$t/home-h2/secrets" checkout -q -- . 2>/dev/null; git -C "$t/home-h2/secrets" clean -qfd
+echo saved >> "$t/home-h1/secrets/Passwords.kdbx"
+out=$(fleet preflight 2>&1); rc=$?
+check "...a saved vault on the vault host: not held"  '! grep -q "h1: secrets: uncommitted" <<<"$out"'
+git -C "$t/home-h1/secrets" checkout -q -- . 2>/dev/null; git -C "$t/home-h1/secrets" clean -qfd
+
 # ================= sudo locked by pam_faillock: said so, before the password is asked (micro, 2026-10-17)
 touch "$t/locked"
 out=$(echo pw-ok | HOME=$H FLEET_HOSTS="h1 h2" FLEET_SELF_HOST=self FLEET_HOST=self FLEET_VAULT_HOST=h1 FLEET_INPUT=/dev/null "$H/projects/arch-bootstrap/tools/fleet" push 2>&1); rc=$?

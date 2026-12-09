@@ -736,7 +736,8 @@ PRE_HOST='echo "ab=$(git -C ~/projects/arch-bootstrap rev-parse HEAD 2>/dev/null
 echo "dot=$(git --git-dir=$HOME/.dot rev-parse HEAD 2>/dev/null)"
 echo "free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)"
 echo "kpx=$(pgrep -x keepassxc >/dev/null && echo 1 || echo 0)"
-echo "applied=$(tail -1 ~/.local/state/fleet/applied 2>/dev/null)"'
+echo "applied=$(tail -1 ~/.local/state/fleet/applied 2>/dev/null)"
+echo "secdirty=$(git -C ~/secrets status --porcelain 2>/dev/null | cut -c4- | tr "\n" " ")"'
 # PRE_FILES, then lines "<ab|dot> <incoming blob, - if deleted> <path>": a file here that the move would trip on.
 # fleet-apply clears a file already as incoming (tracked or untracked) and sets dotfiles edits aside; anything else stops
 # it (2026-11-21: an untracked ~/.local/bin/herdr-inandout the snapshot added by a rename, two failed fpushes).
@@ -781,6 +782,11 @@ preflight() {
     P=(); while IFS='=' read -r k v; do P[$k]=$v; done <<<"$out"
     (( ${P[free]:-0} >= 5 )) || hold "$h" "/ has ${P[free]}G free (the bootstrap stops under 5G)"
     (( vault )) && [[ ${P[kpx]} == 1 ]] && hold "$h" "KeePassXC is open and the push changes the vault: close it"
+    # fleet-apply secrets-push refuses any uncommitted secrets file but a saved vault on its host (2026-12-09 00:37:
+    # beast-arch failed on an agent's uncommitted bootstrap.conf that pre-flight never looked at).
+    v=${P[secdirty]% }
+    [[ -z $v || ( $h == "$VAULT_HOST" && $v == Passwords.kdbx ) ]] \
+      || hold "$h" "secrets: uncommitted changes: $v -- commit them (the vault only on $VAULT_HOST) or discard"
     if [[ ${P[applied]} =~ rc=([0-9]+) && ${BASH_REMATCH[1]} != 0 ]]; then
       attn "$h: its last apply ended ${BASH_REMATCH[0]}: the stages after that failure have not run there since; dry-running verify"
       while IFS= read -r v; do hold "$h" "verify would fail (dry run, arch-bootstrap ${T[ab]:0:7}): $v"; done < <(pre_verify "$h" "${T[ab]}")
