@@ -5736,6 +5736,39 @@ set_wireless_regdom() {
   return 0
 }
 
+# A LUKS partition labelled "store" for bulky rebuildable data: VM disks and build caches (fleet 39; Ben 2026-12-09:
+# "mount it and get it encrypted ... use it for VM's and build caches"). The bootstrap never formats it: a one-off
+# script does (luksFormat --label store, key in /etc/cryptsetup-keys.d/store.key on the encrypted root), and this only
+# runs where that key exists. Opened at boot, mounted at /srv/store; STORE_CACHES under ~/.cache become links to
+# /srv/store/$USER/<name>. The key is not backed up: the contents are caches, and a rebuilt root means a fresh format.
+# crypttab and fstab lines are appended, never rewritten (as for the encrypted swap).
+STORE_CACHES="${STORE_CACHES:-vm-rehearsal fleet-run sccache}"
+setup_store() {
+  sudo test -s /etc/cryptsetup-keys.d/store.key 2>/dev/null || return 0
+  local uuid ct fs c d
+  uuid=$(sudo blkid -l -t LABEL=store -o value -s UUID 2>/dev/null)
+  [[ -n $uuid && $(sudo blkid -o value -s TYPE -U "$uuid" 2>/dev/null) == crypto_LUKS ]] \
+    || { warn "store: key present but no LUKS partition labelled store -- not set up"; return 0; }
+  ct="store UUID=$uuid /etc/cryptsetup-keys.d/store.key luks,discard,nofail"
+  fs="/dev/mapper/store /srv/store ext4 nofail,noatime,x-systemd.device-timeout=10s 0 2"
+  if grep -qxF "$ct" /etc/crypttab; then ok "store: opened at boot (/etc/crypttab)"
+  elif grep -qE '^[[:space:]]*store[[:space:]]' /etc/crypttab; then warn "/etc/crypttab has a 'store' line that is not this one -- not touching it"; return 0
+  else printf '%s\n' "$ct" | run sudo tee -a /etc/crypttab >/dev/null && did "store: added to /etc/crypttab"; fi
+  if grep -qxF "$fs" /etc/fstab; then ok "store: mounted at /srv/store (/etc/fstab)"
+  elif grep -qE '[[:space:]]/srv/store[[:space:]]' /etc/fstab; then warn "/etc/fstab has a /srv/store line that is not this one -- not touching it"; return 0
+  else run sudo install -d -m 755 /srv/store && printf '%s\n' "$fs" | run sudo tee -a /etc/fstab >/dev/null \
+         && run sudo systemctl daemon-reload && did "store: added to /etc/fstab"; fi
+  mountpoint -q /srv/store || { run sudo systemctl start srv-store.mount || { warn "store: /srv/store did not mount"; return 0; }; }
+  [[ -d /srv/store/$USER ]] || { run sudo install -d -o "$USER" -g "$(id -gn)" -m 700 "/srv/store/$USER" && did "store: /srv/store/$USER made"; }
+  for c in $STORE_CACHES; do
+    d=/srv/store/$USER/$c
+    if [[ $(readlink "$HOME/.cache/$c") == "$d" ]]; then ok "store: ~/.cache/$c is on the store"
+    elif [[ -e $HOME/.cache/$c ]]; then warn "store: ~/.cache/$c is still on /home -- move it (the store setup script does)"
+    else run mkdir -p "$d" && run ln -s "$d" "$HOME/.cache/$c" && did "store: ~/.cache/$c -> $d"; fi
+  done
+  return 0
+}
+
 # Random-key encrypted swap on SWAP_PARTUUID. See the config comment for why
 # PARTUUID. Lines are appended to /etc/crypttab and /etc/fstab, never rewritten:
 # both hold this machine's other filesystems.
@@ -7208,6 +7241,7 @@ stage_services() {
   set_wireless_regdom
   setup_encrypted_swap
   setup_media_drives
+  setup_store
   setup_flaresolverr
   setup_castiron
   configure_earlyoom
