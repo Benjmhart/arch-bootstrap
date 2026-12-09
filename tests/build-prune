@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # tests/build-prune -- chores/build-prune removes a cargo target/ unwritten for BUILD_PRUNE_DAYS and keeps a fresh one,
-# a target/ without CACHEDIR.TAG, and one with no Cargo.toml beside it. Run: tests/build-prune
+# a target/ without CACHEDIR.TAG, and one with no Cargo.toml beside it; in a cache root it drops entries idle past
+# their days, then (cap 0) all but the one touched today. Run: tests/build-prune
 set -uo pipefail
 d=$(cd "$(dirname "$0")/.." && pwd)/chores
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
@@ -13,6 +14,11 @@ mk fresh tag toml; old fresh; touch "$t/fresh/target/debug/deps"
 mk untagged none toml; old untagged
 mk notcargo tag none; old notcargo
 mk ws/member tag toml; old ws/member
+mkdir -p "$t/c/idle/a/b" "$t/c/old/a" "$t/c/live/a" "$t/c2/idle/a" "$t/c2/live/a"
+touch -d '5 days ago' "$t/c/idle/a/b" "$t/c/idle/a" "$t/c/idle" "$t/c2/idle/a" "$t/c2/idle"
+touch -d '30 hours ago' "$t/c/old/a" "$t/c/old"
+export BUILD_CACHE_ROOTS="$t/c 2 0
+$t/c2 2 99"
 out=$(BUILD_PRUNE_ROOT=$t "$d/build-prune/run.sh"); rc=$?
 check "rc 0"                              '(( rc == 0 ))'
 check "stale target removed"              '[[ ! -e $t/stale/target && -e $t/stale/Cargo.toml ]]'
@@ -21,7 +27,12 @@ check "recently built target kept"        '[[ -e $t/fresh/target/debug/deps/x.rl
 check "no CACHEDIR.TAG: kept"             '[[ -e $t/untagged/target ]]'
 check "no Cargo.toml beside it: kept"     '[[ -e $t/notcargo/target ]]'
 check "summary counts 2"                  '[[ $out == *"build-prune: 2 target dir(s) removed"* ]]'
+check "cache: idle entry removed"         '[[ ! -e $t/c/idle && ! -e $t/c2/idle ]]'
+check "cache: over cap, older one removed" '[[ ! -e $t/c/old ]]'
+check "cache: one touched today kept"     '[[ -e $t/c/live && -e $t/c2/live ]]'
+mkdir -p "$t/c/idle2"; touch -d '5 days ago' "$t/c/idle2"
 out=$(BUILD_PRUNE_ROOT=$t/none "$d/build-prune/run.sh"); rc=$?
-check "no projects dir: rc 0"             '(( rc == 0 )) && [[ $out == "no "* ]]'
+check "no projects dir: rc 0"             '(( rc == 0 )) && [[ $out == *"no $t/none"* ]]'
+check "no projects dir: caches still swept" '[[ ! -e $t/c/idle2 ]]'
 check "timer parses"                      'systemd-analyze calendar "$(sed -n "s/^OnCalendar=//p" "$d/build-prune/chore-build-prune.timer")" >/dev/null'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

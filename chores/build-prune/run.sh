@@ -11,6 +11,30 @@
 # Quiet (quiet-ok): what it freed goes to the journal.
 set -euo pipefail
 root=${BUILD_PRUNE_ROOT:-$HOME/projects} days=${BUILD_PRUNE_DAYS:-14} sweep_days=${BUILD_SWEEP_DAYS:-7}
+# Cache roots (station-maintenance fleet 74 part 1, Ben 2026-12-09): fleet-run and surf-test prune their own caches,
+# but only when they run, so a host they stop using keeps everything, and no root had a total cap (fleet-run held
+# 103 G on beast-arch 2026-12-09). Here: drop each entry untouched for IDLE days, then the oldest until the root is
+# under CAP G. "Touched" = any dir down to depth 3 changed (both tools touch theirs at each start).
+# /home/ci's caches are the CI user's (ci-runner-job drops its condor-* dirs); vm-rehearsal holds VM images, not cache.
+# root idle-days cap-G
+caches=${BUILD_CACHE_ROOTS:-"$HOME/.cache/fleet-run 2 60
+$HOME/.cache/surf-test 3 80"}
+while read -r c idle cap; do
+  [[ -d $c ]] || continue
+  cd "$c" || continue
+  for d in */; do
+    d=${d%/}; [[ -d $d ]] || continue
+    [[ -z $(find "$d" -maxdepth 3 -type d -newermt "-$idle days" -print -quit) ]] || continue
+    rm -rf -- "$d"; echo "removed $c/$d (unused $idle+ days)"
+  done
+  # ponytail: oldest-first by top-level mtime; fine for a handful of entries
+  for d in $(ls -1tr); do
+    (( $(du -s -BG . | cut -f1 | tr -dc 0-9) > cap )) || break
+    [[ -d $d && -z $(find "$d" -maxdepth 3 -type d -newermt '-1 day' -print -quit) ]] || continue  # never one in use
+    rm -rf -- "$d"; echo "removed $c/$d (root over $cap G)"
+  done
+done <<<"$caches"
+cd /
 [[ -d $root ]] || { echo "no $root: nothing to prune"; exit 0; }
 n=0 freed=0
 while IFS= read -r -d '' tag; do
@@ -30,29 +54,6 @@ elif [[ $(findmnt -no OPTIONS -T "$root") == *noatime* ]]; then
 else
   cargo-sweep sweep --time "$sweep_days" -r "$root" 2>&1 | grep -E 'Cleaned [^n]' || true
 fi
-# Cache roots (station-maintenance fleet 74 part 1, Ben 2026-12-09): fleet-run and surf-test prune their own caches,
-# but only when they run, so a host they stop using keeps everything, and no root had a total cap (fleet-run held
-# 103 G on beast-arch 2026-12-09). Here: drop each entry untouched for IDLE days, then the oldest until the root is
-# under CAP G. "Touched" = any dir down to depth 3 changed (both tools touch theirs at each start).
-# /home/ci's caches are the CI user's (ci-runner-job drops its condor-* dirs); vm-rehearsal holds VM images, not cache.
-# root idle-days cap-G
-caches="$HOME/.cache/fleet-run 2 60
-$HOME/.cache/surf-test 3 80"
-while read -r c idle cap; do
-  [[ -d $c ]] || continue
-  cd "$c" || continue
-  for d in */; do
-    d=${d%/}; [[ -d $d ]] || continue
-    [[ -z $(find "$d" -maxdepth 3 -type d -newermt "-$idle days" -print -quit) ]] || continue
-    rm -rf -- "$d"; echo "removed $c/$d (unused $idle+ days)"
-  done
-  # ponytail: oldest-first by top-level mtime; fine for a handful of entries
-  for d in $(ls -1tr); do
-    (( $(du -s -BG . | cut -f1 | tr -dc 0-9) > cap )) || break
-    [[ -d $d && -z $(find "$d" -maxdepth 3 -type d -newermt '-1 day' -print -quit) ]] || continue  # never one in use
-    rm -rf -- "$d"; echo "removed $c/$d (root over $cap G)"
-  done
-done <<<"$caches"
 # Docker (fleet 66, Ben 2026-12-06 "accept your recommendation"): images no container uses, then the build cache down
 # to 20 GB, in that order (the images hold cache back: 2026-12-06 beast-arch freed 36 G + 58 G). Both come back by
 # pulling or rebuilding. Volumes are never pruned here: an orphan one may hold a database.
