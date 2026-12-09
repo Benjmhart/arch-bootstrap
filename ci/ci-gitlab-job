@@ -5,6 +5,9 @@
 set -eu
 tok=$(cat "$1"); rm -f "$1"
 u=$(id -un); export USER="$u" HOME="$(getent passwd "$u" | cut -d: -f6)" PATH=/usr/local/sbin:/usr/local/bin:/usr/bin LANG=C.UTF-8
+# The GitHub jobs' per-runner caches (~/.cache/*/condor-*, ci-runner-job): dropped here too, so a host that runs only
+# GitLab jobs for a while still loses them (beast-arch's disk report 2026-12-09: dungeon-smash-ci 620 G, fleet 74).
+find "$HOME/.cache" -mindepth 2 -maxdepth 2 -type d -name 'condor-*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
 
 # run-single is always concurrent-0, so jobs running at once shared one builds volume and fetched into the same .git
 # ("shallow file has changed", trstn-visualizer 2026-12-05). The docker builds volume is named by a hash of the builds
