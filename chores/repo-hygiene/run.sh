@@ -158,7 +158,10 @@ for a in json.loads(sys.stdin.read())["result"]["agents"]:
       [[ -x $ib ]] || continue
       "$ib" list "$r" 2>/dev/null | grep -q 'repo-hygiene' && continue   # one pending nudge at a time
       if [[ -n ${REPO_HYGIENE_DRY:-} ]]; then out "WOULD-INBOX ${d/#$HOME/\~}"; continue; fi
-      if "$ib" send --to "$r@$host" --sha "$(git -C "$d" rev-parse --short HEAD)" --subject "repo-hygiene: uncommitted or unpushed work ($(date +%F))" <<<"$msg" >/dev/null 2>&1
+      # Sent from station-maintenance, which owns this chore (beast-arch 134): from $HOME the sender was "ben", a mailbox
+      # no agent reads, so "unread" notices about a repo with no Claude agent (google-automation is agy) went nowhere
+      # and the nudges sat 8 days (Ben 2026-12-09: "messages shouldn't be allowed to go stale like this").
+      if (cd "$HOME/projects/station-maintenance" && "$ib" send --to "$r@$host" --sha "$(git -C "$d" rev-parse --short HEAD)" --subject "repo-hygiene: uncommitted or unpushed work ($(date +%F))" <<<"$msg" >/dev/null 2>&1)
       then out "INBOX ${d/#$HOME/\~}: nudge sent"; (( prompted++ )); else out "INBOX-FAILED ${d/#$HOME/\~}"; fi
       continue
     fi
