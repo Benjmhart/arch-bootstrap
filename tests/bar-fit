@@ -28,7 +28,9 @@ FIELDS = {  # long but everyday values, in each script's markup (its output on m
     "wifi": "<fc=#bd93f9,#3a3c4e:3><fn=1>\U000f0928</fn> 100%</fc>  ",
     "cputemp": "<fc=#ffb86c,#3a3c4e:3><fn=1></fn> 95°C</fc>",
     "battery": "  <fc=#50fa7b,#3a3c4e:3><fn=1>\U000f0079</fn> 100%</fc>",
-    "inbox": "<fn=1>\U000f01ee</fn> 99", "decide": "<fn=1></fn> 12 <fn=1></fn> 25",
+    "inbox": "<fn=1>\U000f01ee</fn> 99 !12",  # "99 !12": 12 older than 3 days (the live "8 (2 over 3d)" overflowed
+    # beast-arch's vertical bar while "99" passed, 2026-12-09)
+    "decide": "<fn=1></fn> 12 <fn=1></fn> 25",
     "dunstwait": "<fn=1>\U000f009b</fn> Off 12",
     "traypad": "<hspace=74/>"}   # bin/tray-pad with 4 tray icons (16 px each, + 10)
 
