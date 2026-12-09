@@ -16,6 +16,10 @@ export CARGO_BUILD_JOBS="${OMP_NUM_THREADS:-4}"
 # run.sh exited 0 ("Exiting runner...") within 3 s: every HTCondor job "succeeded" and no CI job ever ran. Not hard
 # links either: fs.protected_hardlinks refuses them on root's files, and a ci-owned /opt would let one job's code
 # change the runner the next job (another repo) uses.
+# Each runner's name is new (condor-<repo>-<ms>), so a workflow that keys a cache on $RUNNER_NAME makes a fresh one per
+# job that nothing reuses: dungeon-smash's per-runner targets held 148 G of surfboard's /home on 2026-12-09. Drop those
+# a day after their job (no job runs that long), whatever the repo.
+find "$HOME/.cache" -mindepth 2 -maxdepth 2 -type d -name 'condor-*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
 cp -R /opt/actions-runner/. ./runner
 cd runner
 exec ./run.sh --jitconfig "$jit"
