@@ -7072,6 +7072,50 @@ WantedBy=timers.target" "docker-prune timer (weekly)" && run sudo systemctl daem
   else run sudo systemctl enable --now docker-prune.timer; did "docker-prune timer on: CI's Docker leftovers removed weekly"; fi
 }
 
+# setup_disk_report (station-maintenance fleet 74, Ben 2026-12-09): agents run as ben and see 4 K for every dir they
+# cannot read (/home/ci, /root, runner homes), so finding what filled surfboard's /home on 2026-12-09 took two root
+# scripts and two YubiKey touches, and one wrong guess. Daily, as root: each local filesystem's usage and its largest
+# dirs (depth 3) to /var/lib/disk-report/du.txt, readable by all: names and sizes only. low-disk quotes it.
+setup_disk_report() {
+  put_etc_file /usr/local/lib/disk-report.sh '#!/bin/bash
+# Written by arch-bootstrap (setup_disk_report, fleet 74). Run by disk-report.service as root.
+set -u
+out=/var/lib/disk-report/du.txt; mkdir -p "${out%/*}"; tmp=$(mktemp "$out.XXXX")
+x=(-x tmpfs -x devtmpfs -x efivarfs -x squashfs -x overlay -x iso9660 -x vfat)
+{
+  echo "disk-report $(uname -n) $(date -Is)"
+  df -h --local --output=pcent,avail,size,target "${x[@]}" | { read -r h; echo "$h"; sort -u -k4; }
+  df --local --output=target "${x[@]}" | tail -n +2 | sort -u | while read -r m; do
+    case $m in /run/media/*|/srv/media/*) continue ;; esac
+    echo; echo "== $m"
+    du -xh --max-depth=3 "$m" 2>/dev/null | sort -h | tail -25
+  done
+} > "$tmp"
+chmod 644 "$tmp"; mv "$tmp" "$out"' "disk-report script" || true
+  put_etc_file /etc/systemd/system/disk-report.service "# Written by arch-bootstrap (setup_disk_report, fleet 74).
+[Unit]
+Description=Daily: each filesystem's largest dirs, as root, to /var/lib/disk-report/du.txt for agents
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/bin/bash /usr/local/lib/disk-report.sh" "disk-report unit" && run sudo systemctl daemon-reload
+  put_etc_file /etc/systemd/system/disk-report.timer "# Written by arch-bootstrap (setup_disk_report, fleet 74).
+[Unit]
+Description=Daily disk report
+
+[Timer]
+OnBootSec=20min
+OnCalendar=*-*-* 05:10
+Persistent=true
+
+[Install]
+WantedBy=timers.target" "disk-report timer (daily)" && run sudo systemctl daemon-reload
+  if systemctl is-enabled --quiet disk-report.timer 2>/dev/null; then ok "disk-report timer on (daily)"
+  else run sudo systemctl enable --now disk-report.timer; did "disk-report timer on: /var/lib/disk-report/du.txt daily"; fi
+}
+
 # setup_ci_subvols (fleet 39, Ben 2026-12-07): on a btrfs root with snapper (surfboard), Docker's and containerd's data
 # become their own subvolumes, which snapper's snapshots of / skip: on 2026-12-07 ten snapshots held CI's deleted images
 # and volumes, so a prune freed nothing and / filled. Recreated EMPTY, not copied: it is all cache (CI pulls the images
@@ -7183,6 +7227,7 @@ stage_services() {
   install_chores
   setup_log_purge
   setup_docker_prune
+  setup_disk_report
   setup_ci_subvols
   setup_gh_dash
   install_rclone_conf
