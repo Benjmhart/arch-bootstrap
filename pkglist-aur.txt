@@ -81,7 +81,7 @@ taisei                               0d962abac0d81077b00c1e4189891f8089a4439d   
 # the dotfiles' pdf-text Read hook OCRs a scanned PDF and hands the agent pdftotext's text. PyPI sdist + sha256; its
 # install hook only echoes. python-fpdf2 (its one AUR dependency): PyPI sdist + sha256, no hooks. Where agents run.
 python-fpdf2                         b9d3b8f9c50f183ed4006f12b4e8ae47c53fa0f7   # only: beast-arch,carbon,micro
-ocrmypdf                             58eb75ee1cbb7d996663309b6d854cf61af6c5de   # only: beast-arch,carbon,micro
+ocrmypdf                             e516dfdec187629aa0891edfeacbc449be542518   # only: beast-arch,carbon,micro
 # Tales of Maj'Eyal 1.7.6 (Ben 2026-11-28: a roguelike with auto-explore, after Brogue). te4.org's source tarball +
 # sha256; two build-only patches (premake defines, C23 bool); a launcher script, no install hooks. Container build OK.
 tome4                                26de10f03f01532cfa4baddbb9c42d97422e7a22   # not: media-center
