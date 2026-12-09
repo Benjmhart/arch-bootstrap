@@ -5638,6 +5638,9 @@ setup_firewall() {
   # AdGuard Home (setup_adguardhome): DNS from the home network only; the VPN interfaces stay shut, the tailnet is open.
   pacman -Qq adguardhome >/dev/null 2>&1 && extra+="
     ip saddr 192.168.0.0/16 meta l4proto { tcp, udp } th dport 53 accept"
+  # keepalived (setup_dns_vip): the DNS_VIP holders' VRRP adverts, from the home network only.
+  pacman -Qq keepalived >/dev/null 2>&1 && extra+="
+    ip saddr 192.168.0.0/16 ip protocol vrrp accept"
   pacman -Qq libvirt >/dev/null 2>&1 && extra+="
     iifname \"virbr0\" udp dport { 53, 67 } accept
     iifname \"virbr0\" tcp dport 53 accept"
@@ -6075,6 +6078,9 @@ setup_adguardhome() {
   lan=$(ip -4 -o addr show dev "$dev" 2>/dev/null | awk '{print $4; exit}'); lan=${lan%/*}
   ts=$(tailscale ip -4 2>/dev/null | head -1)
   [[ -n $lan && -n $ts ]] || { warn "adguardhome: no LAN ($dev) or tailnet address yet -- not set up"; return 0; }
+  # DNS_VIP (setup_dns_vip) is bound too, before keepalived brings it here: ip_nonlocal_bind allows that.
+  local bind="    - $lan"$'\n'"    - $ts"
+  [[ -n ${DNS_VIP_PRIORITY:-} && -n ${DNS_VIP:-} ]] && bind+=$'\n'"    - $DNS_VIP"
   put_etc_file /etc/systemd/system/adguardhome.service.d/10-arch-bootstrap.conf '# Written by arch-bootstrap (setup_adguardhome).
 # It binds the tailnet address, which exists only once tailscaled is up: wait for it, and retry a failed bind.
 [Unit]
@@ -6085,7 +6091,7 @@ Restart=on-failure
 RestartSec=10' "adguardhome: after tailscaled, restart on failure" && run sudo systemctl daemon-reload
   if ! sudo test -f "$f"; then
     tmp=$(mktemp)
-    awk -v b="    - $lan"$'\n'"    - $ts" '$0 == "@BIND@" { print b; next } { print }' "$SCRIPT_DIR/adguardhome/AdGuardHome.yaml" >"$tmp"
+    awk -v b="$bind" '$0 == "@BIND@" { print b; next } { print }' "$SCRIPT_DIR/adguardhome/AdGuardHome.yaml" >"$tmp"
     if ! /usr/bin/adguardhome --check-config --no-permcheck -c "$tmp" -w "$(dirname "$tmp")" >/dev/null 2>&1; then
       rm -f "$tmp"; warn "adguardhome: the seeded config fails --check-config -- not set up"; return 0
     fi
@@ -6095,9 +6101,61 @@ RestartSec=10' "adguardhome: after tailscaled, restart on failure" && run sudo s
   elif ! sudo grep -qx -- "    - $lan" "$f" || ! sudo grep -qx -- "    - $ts" "$f"; then
     warn "adguardhome: bind_hosts in $f are not this host's addresses now ($lan, $ts): edit them, then restart it"
   fi
+  # A config seeded before DNS_VIP (media-center, 2026-12-06): add it under the LAN address.
+  if [[ -n ${DNS_VIP_PRIORITY:-} && -n ${DNS_VIP:-} ]] && sudo grep -qx -- "    - $lan" "$f" && ! sudo grep -qx -- "    - $DNS_VIP" "$f"; then
+    run sudo sed -i "s/^    - ${lan//./\\.}\$/&\\n    - $DNS_VIP/" "$f" && did "adguardhome: also binds $DNS_VIP" \
+      && { ! systemctl is-active --quiet adguardhome || run sudo systemctl restart adguardhome; }
+  fi
   if ! systemctl is-enabled --quiet adguardhome || ! systemctl is-active --quiet adguardhome; then
     run sudo systemctl enable --now adguardhome && did "adguardhome enabled and started"
   else ok "adguardhome running"; fi
+  return 0
+}
+
+# The home network's DNS on a floating address (station-maintenance fleet 66, Ben 2026-12-08): the router can hand out
+# only one DNS server, so DNS_VIP moves between the "dns" profile hosts. keepalived (VRRP, router id 53) gives it to the
+# highest DNS_VIP_PRIORITY whose AdGuard Home is active; a gratuitous ARP moves the house over in a few seconds, and the
+# first host takes it back when it returns. AdGuard binds DNS_VIP on every holder (ip_nonlocal_bind), so it answers the
+# moment the address arrives. The firewall lets VRRP in from the home network (setup_firewall).
+# ponytail: "healthy" = the unit is active, not "answers queries"; and each holder's AdGuard config drifts on its own
+# (seeded alike; UI changes stay on one host). A DNS probe and a config sync if either bites.
+setup_dns_vip() {
+  [[ -n ${DNS_VIP_PRIORITY:-} && -n ${DNS_VIP:-} ]] || return 0
+  pacman -Qq keepalived adguardhome >/dev/null 2>&1 || { warn "dns: keepalived or adguardhome not installed (pkglist-profile-dns.txt)"; return 0; }
+  local dev changed=0
+  dev=$(ip route show default | awk '{print $5; exit}')
+  [[ -n $dev ]] || { warn "dns: no default route -- keepalived not set up"; return 0; }
+  put_etc_file /etc/sysctl.d/60-dns-vip.conf '# Written by arch-bootstrap (setup_dns_vip): AdGuard Home binds DNS_VIP before keepalived brings it here.
+net.ipv4.ip_nonlocal_bind = 1' "dns: nonlocal bind for DNS_VIP" && run sudo sysctl -q -p /etc/sysctl.d/60-dns-vip.conf
+  put_etc_file /etc/keepalived/keepalived.conf "# Written by arch-bootstrap (setup_dns_vip). Edit bootstrap.sh / bootstrap.conf, not this file.
+global_defs {
+  enable_script_security
+  script_user root
+}
+vrrp_script adguard {
+  script \"/usr/bin/systemctl is-active --quiet adguardhome\"
+  interval 5
+  fall 2
+  rise 2
+}
+vrrp_instance DNS {
+  state BACKUP
+  interface $dev
+  virtual_router_id 53
+  priority $DNS_VIP_PRIORITY
+  advert_int 1
+  virtual_ipaddress {
+    $DNS_VIP/24
+  }
+  track_script {
+    adguard
+  }
+}" "dns: keepalived holds $DNS_VIP at priority $DNS_VIP_PRIORITY on $dev" && changed=1
+  if ! systemctl is-enabled --quiet keepalived || ! systemctl is-active --quiet keepalived; then
+    run sudo systemctl enable --now keepalived && did "keepalived enabled and started"
+  elif (( changed )); then
+    run sudo systemctl reload keepalived && did "keepalived reloaded"
+  else ok "keepalived running"; fi
   return 0
 }
 
@@ -7155,6 +7213,7 @@ stage_services() {
   configure_earlyoom
   configure_ananicy
   setup_adguardhome
+  setup_dns_vip
   configure_smartd
   setup_clamav_onaccess
 

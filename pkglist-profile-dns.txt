@@ -1,0 +1,5 @@
+# The home network's DNS (station-maintenance fleet 66): AdGuard Home ad and tracker blocking (Ben 2026-12-05) on a
+# floating address, DNS_VIP, that keepalived moves to the next host when the first goes down (Ben 2026-12-08:
+# media-center first, then beast-arch, then surfboard). setup_adguardhome, setup_dns_vip.
+adguardhome
+keepalived
