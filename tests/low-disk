@@ -25,4 +25,8 @@ LOW_DISK_PCT=0 "$d/chore-run" low-disk >/dev/null; rc=$?
 check "chore-run over: rc 75, notified"       '(( rc == 75 )) && grep -q "chore low-disk: needs-you" "$t/notified"'
 check "timer is hourly"                       'grep -qx "OnCalendar=hourly" "$d/low-disk/chore-low-disk.timer" && systemd-analyze calendar hourly >/dev/null'
 
+printf '%s\n' 'disk-report x 2026-12-09T17:00' 'hdr' '' '== /' '1G /usr/lib' '3G /usr/share' '9G /usr' '12G /' > "$t/du.txt"
+out=$(DISK_REPORT=$t/du.txt LOW_DISK_PCT=0 "$d/low-disk/run.sh"); rc=$?
+check "with a report: rc 75"                  '(( rc == 75 ))'
+check "with a report: summary names leaves"   '[[ $(tail -1 <<<"$out") == *"; largest: /usr/share 3G, /usr/lib 1G" ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))
