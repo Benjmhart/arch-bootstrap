@@ -94,6 +94,7 @@ ask_secret() {
   local n=$1 again=${2:-} s
   [[ -n ${SECRET_NAMES[$n]:-} ]] || fail "ask_secret: unknown password name '$n' (add it to SECRET_NAMES)"
   [[ -n ${_SECRET[$n]:-} && -z $again ]] && return 0
+  [[ -n ${_OPS_UPFRONT:-} && -z $again ]] && attn "BUG: this script asks for the ${SECRET_NAMES[$n]%% (*} after ops_need: name it there (fleet 75)"
   line_mode "${OPS_SECRET_IN:-/dev/tty}"
   IFS= read -rsp "🔑 ${again:+(again) }${SECRET_NAMES[$n]}: " s <"${OPS_SECRET_IN:-/dev/tty}"; echo >&2
   _SECRET[$n]=$s
@@ -222,7 +223,8 @@ ssh_fwd() {
 # Exit 97 from the remote side = the touch step failed, nothing ran. Its output shows here.
 ops_root_on() {
   local h=$1 c=$2 rc; ops_key
-  if [[ -S $_KEY_SOCK ]]; then
+  if [[ -n ${_OPS_UPFRONT:-} && -n ${_SECRET[login]:-} ]]; then :   # ops_need has it: no touch mid-run
+  elif [[ -S $_KEY_SOCK ]]; then
     printf '%s👉 touch the YubiKey on %s when it blinks (sudo on %s); no touch or Ctrl-C: the login password instead%s\n' \
       "${_Y:-}" "$_KEY_HOST" "$h" "${_0:-}"
     _touch_alert "$_KEY_HOST" "$h"
@@ -239,8 +241,21 @@ ops_root_on() {
   return "${PIPESTATUS[1]}"
 }
 
+# ops_need [root@HOST|login|NAME]...: everything the script will need, asked at its start, then it runs unattended
+# (Ben 2026-12-09, fleet 75: "ask for the rights they need upfront so i don't have to wait on a single pane").
+# root@HOST: the login password, checked on HOST (that also proves ssh reaches it); NAME: that password. After it,
+# sudo_login and ops_root_on use the password, never a mid-run touch, and a later prompt is flagged as a BUG.
+ops_need() {
+  local a
+  for a; do case $a in
+    root@*) login_ok "${a#root@}" || fail "no login password checked on ${a#root@}" ;;
+    login) login_ok || fail "no login password" ;;
+    *) ask_secret "$a"; [[ -n ${_SECRET[$a]} ]] || fail "no ${SECRET_NAMES[$a]%% (*} given" ;;
+  esac; done
+  _OPS_UPFRONT=1
+}
 sudo_login() {
-  if ops_use_key; then   # started from another machine: its key, one touch for the whole run
+  if [[ -z ${_OPS_UPFRONT:-} ]] && ops_use_key; then   # started from another machine: its key, one touch for the whole run
     sudo -k
     printf '%s👉 touch the YubiKey on %s when it blinks (sudo on %s)%s\n' "${_Y:-}" "$OPS_VIA" "$(uname -n)" "${_0:-}"
     _touch_alert "$OPS_VIA" "$(uname -n)"

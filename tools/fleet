@@ -264,6 +264,8 @@ review_all() {  # review_all <base-ab> <base-dot> <base-sec>: one screen, one pr
     [[ -s ${PKGDIR:-}/advisories.txt ]] && cat "$PKGDIR/advisories.txt"; } > "$REV"
   goldfish_join
   for r in ab dot sec; do [[ -n ${HEADS[$r]:-} ]] || die "$(title "$r"): review failed (see above)"; done
+  stamp review; printf '\a'   # the review is ready: Ben may have left the pane since the touch (fleet 75)
+  [[ -n ${HERDR_PANE_ID:-} ]] && { herdr-queues revisit "$HERDR_PANE_ID" on >/dev/null 2>&1 & }
   while :; do
     line_mode "$IN"   # before the prompt: a key typed after it appears is kept
     draw
@@ -539,6 +541,8 @@ apply_all() {
   for h in "${par[@]}"; do [[ -f $STATE/result-$h ]] && result[$h]=$(< "$STATE/result-$h"); done
 }
 
+# stamp PHASE: when each fpush phase began, in $STATE/timing.log (fleet 75: where Ben waits on the pane).
+stamp() { echo "$(date +%T) $1" >> "$STATE/timing.log"; }
 unlock() {  # the fleet key (one passphrase) and the sudo password (stdin), both checked first
   SUFFIX=$(suffix); [[ -n $SUFFIX ]] || die "not on the tailnet"
   eval "$(ssh-agent -s)" >/dev/null
@@ -887,9 +891,13 @@ preflight)
 push)
   stages=("$@")
   mkdir -p "$STATE"; started=$(date -Iseconds)
+  echo "== $started" >> "$STATE/timing.log"; stamp preflight
   net_wait; preflight || exit 1   # before the password and the review: a blocker costs Ben nothing yet
   exec 3<"$IN" || die "no terminal for the review ($IN)"
-  unlock
+  stamp unlock; unlock
+  # Every question but the review comes now, with the touch and the password (Ben 2026-12-09, fleet 75): the weekly
+  # package date, if it is time (its commit then shows in the review). Nothing in between asks.
+  stamp date; goldfish_start; bump_date; stamp asked
   declare -A result=() secrets_bad=()
 
   # 0. A machine the tailnet shows offline (surfboard in Windows or off, 2026-10-23) is skipped and reported, not failed:
@@ -900,7 +908,7 @@ push)
 
   # 1. Each machine hands its own secrets commits to origin, the vault's source of truth first.
   order=(); for h in "$SELF" "${hosts[@]}"; do [[ $h == "$VAULT_HOST" ]] && order=("$h" "${order[@]}") || order+=("$h"); done
-  echo "=== secrets: each machine pushes its own commits"
+  stamp secrets; echo "=== secrets: each machine pushes its own commits"
   for h in "${order[@]}"; do
     [[ ${result[$h]:-} == "skip (offline"* || ${result[$h]:-} == held* ]] && { echo "skip  $h: ${result[$h]}"; continue; }
     out=$(on "$h" secrets-push 2>&1); rc=$?; echo "$out"
@@ -909,9 +917,8 @@ push)
   if (( ${#secrets_bad[@]} )); then for h in "${!secrets_bad[@]}"; do SUMMARY+=("secrets   $h FAILED, it will not be updated: ${secrets_bad[$h]#FAIL  secrets: }"); done
   else SUMMARY+=("secrets   every machine's own commits are pushed"); fi
 
-  # 2. The weekly package date, if it is time (its commit then shows in the review), and every hold.
-  goldfish_start   # in the background while the date, holds and advisories are worked out
-  bump_date; show_holds; canary_line; show_advisories
+  # 2. Every hold, the canary, the advisories (the goldfish reviews meanwhile, in the background).
+  stamp holds; show_holds; canary_line; show_advisories
 
   # 3. Review against the last approved snapshot (the first time: what micro has checked out).
   if [[ -s $SNAPS ]]; then read -r _ b_ab b_dot b_sec _ < <(tail -1 "$SNAPS")
@@ -921,12 +928,12 @@ push)
   [[ -t 1 ]] && clear
   # Pre-flight on the arch-bootstrap commit about to go out (station-maintenance fleet 11): its own tests/stage-steps
   # against its own bootstrap.sh. Catches a function that would end a stage on a failed `a && b` (beast-arch, 2026-11-08).
-  ab_tests "$ab" "$dot" || die "pre-flight failed (above): nothing applied"
+  stamp approved; ab_tests "$ab" "$dot" || die "pre-flight failed (above): nothing applied"
   echo "fpush: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7} -> $SELF, then ${hosts[*]}"
   changed_start "$b_ab" "$b_dot" "$ab" "$dot"
 
   # 4. micro first; it records the snapshot once it holds it.
-  apply_all "$ab" "$dot" "$sec" "$SELF" "${hosts[@]}"
+  stamp apply; apply_all "$ab" "$dot" "$sec" "$SELF" "${hosts[@]}"
   # Record the snapshot once micro holds it -- unless it is the one already recorded (a push with
   # nothing new must not make `fleet rollback` "roll back" to the same snapshot).
   if [[ ${result[$SELF]} == ok || ${result[$SELF]} == skip* ]]; then
@@ -937,7 +944,7 @@ push)
   repos_report
   attention_report
   verify || true   # each machine as it is now (fleet 35); informs, never changes the push's result
-  table "fleet push: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}"; rc=$?
+  stamp end; table "fleet push: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}"; rc=$?
   [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec"   # a partial push (stages, keys) isn't a deploy
   changed_show
   echo; "$here/dora" --days 30 --line 2>/dev/null || true

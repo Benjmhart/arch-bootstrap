@@ -8,6 +8,7 @@
 set -uo pipefail
 export FLEET_CACHE_URL=   # no cache warm-up against the real media-center
 export FLEET_GOLDFISH=0   # no real Claude reviewer; one push below uses a stub
+unset HERDR_PANE_ID       # nothing reaches Ben's herdr or desktop: herdr-queues and notify-send are stubs below
 root=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -91,6 +92,7 @@ exec /usr/bin/systemctl "\$@"
 STUB
 chmod +x "$t/bin/systemctl"
 printf '#!/bin/sh\necho "herdr: $*" >> "$HOME/herdr.calls"\n' > "$t/bin/herdr"   # stub: a running herdr server
+printf '#!/bin/sh\necho "$*" >> "%s/alerts.log"\n' "$t" | tee "$t/bin/notify-send" > "$t/bin/herdr-queues"
 chmod +x "$t/bin/"*; export PATH="$t/bin:$PATH"
 
 # micro's snapshot signing key (fleet 70 step 5): fleet push signs with it; micro-signers is put in place only below
@@ -356,6 +358,8 @@ pf() { FLEET_ARCHIVE_URL=file://$t/ala FLEET_TODAY=$1 fleet push; }
 rm -f "$t/ticket"; printf 'p\ny\n\ny\n' > "$t/answers"   # print the changes, take the date; review: keep all; confirm
 out=$(echo pw-ok | pf 2026-10-09 2>&1); rc=$?
 check "bump: offers the newest day, kernel listed to watch"  '(( rc == 0 )) && grep -q "move the date 2026-10-02 -> 2026-10-09" <<<"$out" && grep -q "^        linux 7.2.8.arch1-2 -> 7.2.9.arch1-1" <<<"$out"'
+check "...asked up front: the date question before the secrets push (fleet 75)" 'awk "/move the date/ { d = NR } /=== secrets/ { s = NR } END { exit !(d && s && d < s) }" <<<"$out"'
+check "...timing.log stamps every phase, in order"          '[[ $(awk "/^==/ { s = \"\"; next } { s = s \" \" \$2 } END { print substr(s, 2) }" "$H/.local/state/fleet/timing.log") == "preflight unlock date asked secrets holds review approved apply end" ]]'
 check "...p prints every change of OUR packages only"        'grep -q "  foo 1.0-1 -> 1.1-1$" <<<"$out" && ! grep -q "other 1-1" <<<"$out"'
 check "...the new date is a commit, in the review"           'grep -q "^  A[0-9]  .*packages: archive 2026-10-09 (3 package changes" <<<"$out" && [[ $(git -C "$t/home-h1/projects/arch-bootstrap" show HEAD:repo-date) == 2026-10-09 ]]'
 check "...the AUR pins moved IN the date commit"             'grep -q "^pkg-a 2222" "$t/home-h1/projects/arch-bootstrap/pkglist-aur.txt" && c=$(git -C "$t/home-h1/projects/arch-bootstrap" log -1 --format=%H -- repo-date) && [[ $(git -C "$t/home-h1/projects/arch-bootstrap" show --format= --name-only "$c" | sort | tr "\n" " ") == "pkglist-aur.txt repo-date " ]]'

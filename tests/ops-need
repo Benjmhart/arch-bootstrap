@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# tests/ops-need -- lib/ops.sh ops_need (fleet 75): everything asked at the start, then nothing mid-run. ssh, sudo and
+# unix_chkpwd are stubs; a live YubiKey agent socket is faked so the test proves the touch is skipped.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/bin" "$t/run"
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; sed 's/^/        /' <<<"${out:-}" | tail -10; fi; }
+printf '#!/bin/bash\nIFS= read -r -d "" p; [[ $p == pw-ok ]]  || exit 7\n' > "$t/bin/unix_chkpwd"
+# ssh HOST... CMD: logs the host, runs the last argument here
+printf '#!/bin/bash\necho "ssh $*" >> "%s/ssh.log"\nexec bash -c "${@: -1}"\n' "$t" > "$t/bin/ssh"
+# sudo -S -p '' CMD...: the password on stdin must be pw-ok
+printf '#!/bin/bash\n[[ $1 == -S ]] || exit 1; IFS= read -r p; [[ $p == pw-ok ]] || exit 1; shift 3; exec "$@"\n' > "$t/bin/sudo"
+printf '#!/bin/sh\necho "$*" >> "%s/alerts.log"\n' "$t" | tee "$t/bin/notify-send" > "$t/bin/herdr-queues"
+chmod +x "$t/bin/"*
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$t/run/ssh-sudo-agent.sock"
+run() {  # run INPUT SCRIPT: SCRIPT after sourcing ops.sh, the passwords read from INPUT
+  printf "$1" |
+  env -u HERDR_PANE_ID -u OPS_VIA PATH="$t/bin:$PATH" XDG_RUNTIME_DIR="$t/run" PEER_KEY=/nonexistent OPS_SECRET_IN=/dev/stdin \
+    bash -c ". '$root/lib/ops.sh' || exit 1; $2" 2>&1
+}
+
+out=$(run 'pw-ok\n' 'ops_need root@h1 root@h2; ops_root_on h1 "echo ran-as-root"; ops_root_on h2 "echo again"')
+check "ops_need root@h1 root@h2: checked once, both run as root"  'grep -qx ran-as-root <<<"$out" && grep -qx again <<<"$out"'
+check "...no touch asked mid-run, though a YubiKey agent is live"  '! grep -q "touch the YubiKey" <<<"$out" && [[ ! -s $t/alerts.log ]]'
+check "...the password was checked on each host before anything ran" '[[ $(head -2 "$t/ssh.log" | grep -c unix_chkpwd) == 2 ]]'
+: > "$t/ssh.log"
+out=$(run 'typo\npw-ok\n' 'ops_need root@h1 && echo through')
+check "a typo up front: asked again, then on"                     'grep -q "was not accepted: try again" <<<"$out" && grep -qx through <<<"$out"'
+out=$(run '\n' 'ops_need root@h1; echo should-not-run')
+check "no password up front: stops before anything runs"          '! grep -q should-not-run <<<"$out"'
+out=$(run 'pw-ok\nv\n' 'ops_need login; ask_secret vault')
+check "a prompt after ops_need is flagged as a BUG"               'grep -q "BUG: this script asks for the" <<<"$out"'
+out=$(run 'pw-ok\nv\n' 'ops_need login vault; ask_secret vault; echo "${_SECRET[vault]}"')
+check "...a password named in ops_need is not asked again"        '! grep -q BUG <<<"$out" && grep -qx v <<<"$out"'
+
+echo "$pass passed, $fail failed"; (( fail == 0 ))

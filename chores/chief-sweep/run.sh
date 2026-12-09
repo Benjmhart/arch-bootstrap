@@ -4,7 +4,7 @@
 # 1. Gathers the facts, read-only, into $OPS/micro-chief-sweep-<date>-<HHMM>.facts: every machine's agents (herdr),
 #    the inbox mail waiting for the chief of staff (chief-of-staff@beast-arch / @media-center), scripts waiting for Ben,
 #    and the newest fleet-health report.
-# 2. Prompts the station-maintenance agent on micro (a live Claude session: it has the Artifact tool, which a headless
+# 2. Prompts the fleet-control agent on micro (a live Claude session: it has the Artifact tool, which a headless
 #    `claude -p` does not) to read them, settle what decisions.md already answers, route the rest, and republish
 #    Ben's brief. It prompts only an idle pane Ben is not looking at, so it never types into his conversation; it
 #    retries every 10 min for 2 h, then gives up with a 🔖 and exit 75.
@@ -56,17 +56,17 @@ agents() {  # herdr agents on one machine: pane, repo, status (muse = queue head
 [[ ${CHIEF_SWEEP_NO_PROMPT:-0} == 1 ]] && { echo "facts only (CHIEF_SWEEP_NO_PROMPT): $facts"; exit 0; }
 
 msg="Chief-of-staff sweep: the facts are in $facts. Read them with decisions.md, the fleet index and machines/fleet/try-these.md (every row goes in the brief under \"Try these\", oldest first, each with its one command); each \"try:\" line of the newest fpush note not yet in try-these.md becomes a row there; settle and route what decisions.md already answers (inbox, ack each chief-of-staff message you handled); republish Ben's brief (the brief.html Artifact, edition +1; the DORA line goes under Machines, and a "waiting" over a day is a reason to fpush); if the facts list devprog JSON files, upload them to the dev-progress dashboard (https://claude.ai/artifact/Tx1dPdoPrGB2kZ333zrvi8) and point its repos and activity datasets at the new uploads (update, with updated.at) with only real decisions under Needs you; flag yourself 🔖 only if there is a new decision for Ben. Read-only otherwise: no pushes, no root, nothing new decided. Log one line in fleet 53."
-pane() {  # the station-maintenance agent here, if idle and not in front of Ben
-  herdr agent list 2>/dev/null | jq -r '[.result.agents[] | select(.agent == "claude" and (.cwd | endswith("/station-maintenance")))] | sort_by(.pane_id) | .[0] | select(. != null) | "\(.pane_id) \(.agent_status) \(.focused)"'
+pane() {  # the fleet-control agent here (micro's own repo since 2026-12-06, fleet 69), if idle and not in front of Ben
+  herdr agent list 2>/dev/null | jq -r '[.result.agents[] | select(.agent == "claude" and (.cwd | endswith("/fleet-control")))] | sort_by(.pane_id) | .[0] | select(. != null) | "\(.pane_id) \(.agent_status) \(.focused)"'
 }
 for try in $(seq 12); do
   read -r p st foc <<<"$(pane)"
-  [[ -z ${p:-} ]] && { echo "no station-maintenance agent on $self: facts left in $facts"; exit 75; }
+  [[ -z ${p:-} ]] && { echo "no fleet-control agent on $self: facts left in $facts"; exit 75; }
   if [[ $st == idle && $foc != true ]]; then
-    agent-prompt "$p" "$msg" && { echo "prompted the station-maintenance agent ($p) with $facts"; exit 0; }
+    agent-prompt "$p" "$msg" && { echo "prompted the fleet-control agent ($p) with $facts"; exit 0; }
   fi
   sleep 600
 done
 herdr-queues revisit "$p" on >/dev/null 2>&1
-echo "the station-maintenance agent ($p) stayed busy or in front of Ben for 2 h: sweep not run; facts in $facts"
+echo "the fleet-control agent ($p) stayed busy or in front of Ben for 2 h: sweep not run; facts in $facts"
 exit 75
