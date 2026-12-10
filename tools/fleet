@@ -655,6 +655,36 @@ table() {  # print results; nonzero if anything failed
   return $bad
 }
 
+# nomad_jobs: after the machines, the cluster runs what infra/nomad/jobs/*.nomad.hcl says (station-maintenance fleet 76;
+# Ben 2026-12-10: jobs deploy through fpush). Over the HTTP API with micro's token (micro hosts nothing, so no nomad
+# package here): parse, plan, and submit only a job whose plan shows a change. A job file removed is NOT stopped:
+# `nomad job stop` it by hand. Informs; never changes the push's result. Also alone: `fleet nomad`.
+nomad_jobs() {
+  local dir=${1:-$(top ab)/infra/nomad/jobs} tok=$SECRETS/nomad/micro.token ca=$SECRETS/nomad/ca.pem f s api= j id d out
+  [[ -d $dir ]] || return 0
+  [[ -s $tok && -s $ca ]] || { echo "nomad: no $tok or $ca: jobs not deployed"; return 0; }
+  for s in $(sed -n 's/^NOMAD_SERVERS="\(.*\)".*/\1/p' "$SECRETS/arch-bootstrap/bootstrap.conf"); do
+    curl -sf -m5 --cacert "$ca" "https://$s:4646/v1/agent/health" >/dev/null && { api=https://$s:4646/v1; break; }
+  done
+  [[ -n $api ]] || { echo "nomad: ❌ no server answered: jobs not deployed"; return 0; }
+  nq() { curl -sS -m30 --cacert "$ca" -H "X-Nomad-Token: $(< "$tok")" -H 'Content-Type: application/json' "$api/$1" ${2:+--data-binary @-}; }
+  echo; echo "=== nomad jobs (${api#https://})"
+  for f in "$dir"/*.nomad.hcl; do
+    [[ -e $f ]] || continue
+    if ! j=$(jq -Rs '{JobHCL: ., Canonicalize: true}' "$f" | nq jobs/parse x) || ! id=$(jq -er .ID <<<"$j" 2>/dev/null); then
+      printf '%-18s ❌ does not parse: %s\n' "$(basename "$f" .nomad.hcl)" "$(head -c 200 <<<"$j")"; continue; fi
+    d=$(jq '{Job: ., Diff: true}' <<<"$j" | nq "job/$id/plan" x | jq -r '.Diff.Type // "error"')
+    case $d in
+      None) printf '%-18s ✅ unchanged\n' "$id" ;;
+      Added|Edited|Deleted)
+        if out=$(jq '{Job: .}' <<<"$j" | nq jobs x) && jq -e .EvalID <<<"$out" >/dev/null 2>&1; then
+          printf '%-18s ✅ %s (submitted)\n' "$id" "${d,,}"
+        else printf '%-18s ❌ submit failed: %s\n' "$id" "$(head -c 200 <<<"$out")"; fi ;;
+      *) printf '%-18s ❌ plan failed\n' "$id" ;;
+    esac
+  done
+}
+
 # verify: every machine's state after a push, one line each (Ben 2026-11-14, station-maintenance fleet 35): at the
 # approved snapshot, herdr and its plugins alike everywhere, no failed units, the running kernel the installed one, the
 # desk helpers running where there is a display, / above the bootstrap's gate. Read-only, over micro's own ssh (no fleet
@@ -999,6 +1029,7 @@ push)
   repos_report
   attention_report
   verify || true   # each machine as it is now (fleet 35); informs, never changes the push's result
+  [[ ${stages[*]:-} ]] || nomad_jobs || true
   stamp end; table "fleet push: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}"; rc=$?
   [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec"   # a partial push (stages, keys) isn't a deploy
   changed_show
@@ -1064,6 +1095,7 @@ stick)
   RESCUE_USB_DISK=$disk FLEET_SNAPSHOTS=$SNAPS SECRETS_DIR=$SECRETS "$wt/chores/rescue-usb/run.sh"
   ;;
 verify) verify ;;
+nomad) nomad_jobs "$@" ;;
 dora) exec "$here/dora" "$@" ;;
-*) die "usage: fleet status | push [stage ...|keys] | verify | rollback [all] | stick | setup | dora [--days N] [--line]" ;;
+*) die "usage: fleet status | push [stage ...|keys] | verify | nomad | rollback [all] | stick | setup | dora [--days N] [--line]" ;;
 esac
