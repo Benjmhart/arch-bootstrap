@@ -359,7 +359,7 @@ rm -f "$t/ticket"; printf 'p\ny\n\ny\n' > "$t/answers"   # print the changes, ta
 out=$(echo pw-ok | pf 2026-10-09 2>&1); rc=$?
 check "bump: offers the newest day, kernel listed to watch"  '(( rc == 0 )) && grep -q "move the date 2026-10-02 -> 2026-10-09" <<<"$out" && grep -q "^        linux 7.2.8.arch1-2 -> 7.2.9.arch1-1" <<<"$out"'
 check "...asked up front: the date question before the secrets push (fleet 75)" 'awk "/move the date/ { d = NR } /=== secrets/ { s = NR } END { exit !(d && s && d < s) }" <<<"$out"'
-check "...timing.log stamps every phase, in order"          '[[ $(awk "/^==/ { s = \"\"; next } { s = s \" \" \$2 } END { print substr(s, 2) }" "$H/.local/state/fleet/timing.log") == "preflight unlock date asked secrets holds review approved apply end" ]]'
+check "...timing.log stamps every phase, in order"          '[[ $(awk "/^==/ { s = \"\"; next } { s = s \" \" \$2 } END { print substr(s, 2) }" "$H/.local/state/fleet/timing.log") == "unlock date preflight asked secrets holds review approved apply end" ]]'
 check "...p prints every change of OUR packages only"        'grep -q "  foo 1.0-1 -> 1.1-1$" <<<"$out" && ! grep -q "other 1-1" <<<"$out"'
 check "...the new date is a commit, in the review"           'grep -q "^  A[0-9]  .*packages: archive 2026-10-09 (3 package changes" <<<"$out" && [[ $(git -C "$t/home-h1/projects/arch-bootstrap" show HEAD:repo-date) == 2026-10-09 ]]'
 check "...the AUR pins moved IN the date commit"             'grep -q "^pkg-a 2222" "$t/home-h1/projects/arch-bootstrap/pkglist-aur.txt" && c=$(git -C "$t/home-h1/projects/arch-bootstrap" log -1 --format=%H -- repo-date) && [[ $(git -C "$t/home-h1/projects/arch-bootstrap" show --format= --name-only "$c" | sort | tr "\n" " ") == "pkglist-aur.txt repo-date " ]]'

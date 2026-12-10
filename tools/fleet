@@ -891,13 +891,15 @@ preflight)
 push)
   stages=("$@")
   mkdir -p "$STATE"; started=$(date -Iseconds)
-  echo "== $started" >> "$STATE/timing.log"; stamp preflight
-  net_wait; preflight || exit 1   # before the password and the review: a blocker costs Ben nothing yet
+  # Every question but the review comes first, the moment Ben starts it (Ben 2026-12-09, fleet 75: "it should be asking
+  # for my sudo rights immediately after i launch the script"): the touch, the password, the weekly package date (its
+  # commit then shows in the review, and the pre-flight checks it too). Then nothing asks until the review.
+  echo "== $started" >> "$STATE/timing.log"
   exec 3<"$IN" || die "no terminal for the review ($IN)"
-  stamp unlock; unlock
-  # Every question but the review comes now, with the touch and the password (Ben 2026-12-09, fleet 75): the weekly
-  # package date, if it is time (its commit then shows in the review). Nothing in between asks.
-  stamp date; goldfish_start; bump_date; stamp asked
+  net_wait; stamp unlock; unlock
+  stamp date; bump_date; stamp preflight
+  preflight || exit 1   # a blocker stops it here: nothing sent anywhere yet
+  goldfish_start; stamp asked
   declare -A result=() secrets_bad=()
 
   # 0. A machine the tailnet shows offline (surfboard in Windows or off, 2026-10-23) is skipped and reported, not failed:
