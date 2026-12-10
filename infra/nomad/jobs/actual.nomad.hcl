@@ -1,7 +1,7 @@
 # actual (fleet 77, Ben 2026-12-10): tailnet-only at https://budget.tail3f0ec6.ts.net. No published port: a tailscale sidecar
 # shares the app's network namespace and serves its port over HTTPS as node "budget" (tag:svc, reaches nothing).
 # Needs: tailnet HTTPS certificates on; the Nomad variable nomad/jobs ts_svc_key (reusable, pre-approved (not ephemeral: Tailnet Lock signs each node once),
-# tag:svc auth key; Ben makes it). Data: docker volume actual on media-center (pinned there).
+# tag:svc auth key; Ben makes it). Data: docker named volume actual on media-center (pinned there).
 job "actual" {
   datacenters = ["home"]
   constraint {
@@ -18,6 +18,7 @@ job "actual" {
       config {
         image        = "actualbudget/actual-server:26.12.0-alpine"
         volumes      = ["actual:/data"]
+        volume_driver = "local" # a docker named volume; without it Nomad mounts <alloc>/<task>/<name>, lost with the alloc
         security_opt = ["no-new-privileges"]
         pids_limit   = 512
       }
@@ -38,6 +39,7 @@ job "actual" {
         # Tailnet Lock: a node must be signed once (micro: tailscale lock sign); its key lives on this volume so
         # a restart or reschedule on media-center keeps the signed node (not ephemeral).
         volumes      = ["ts-actual:/var/lib/tailscale"]
+        volume_driver = "local" # a docker named volume; without it Nomad mounts <alloc>/<task>/<name>, lost with the alloc
         network_mode = "container:actual-${NOMAD_ALLOC_ID}"
         security_opt = ["no-new-privileges"]
       }

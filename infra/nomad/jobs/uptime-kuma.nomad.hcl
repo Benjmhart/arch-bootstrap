@@ -1,7 +1,7 @@
 # uptime-kuma (fleet 77, Ben 2026-12-10: "uptime kuma is a yes"): tailnet-only at https://status.tail3f0ec6.ts.net. No published port: a tailscale sidecar
 # shares the app's network namespace and serves its port over HTTPS as node "status" (tag:monitor: reaches only the services' 443 and Nomad 4646).
 # Needs: tailnet HTTPS certificates on; the Nomad variable nomad/jobs ts_monitor_key (a
-# tag:monitor OAuth client secret; Ben makes it). Data: docker volume uptime-kuma on media-center (pinned there).
+# tag:monitor OAuth client secret; Ben makes it). Data: docker named volume uptime-kuma on media-center (pinned there).
 job "uptime-kuma" {
   datacenters = ["home"]
   constraint {
@@ -18,6 +18,7 @@ job "uptime-kuma" {
       config {
         image        = "louislam/uptime-kuma:2.5.13"
         volumes      = ["uptime-kuma:/app/data"]
+        volume_driver = "local" # a docker named volume; without it Nomad mounts <alloc>/<task>/<name>, lost with the alloc
         security_opt = ["no-new-privileges"]
         pids_limit   = 512
       }
@@ -38,6 +39,7 @@ job "uptime-kuma" {
         # Tailnet Lock: a node must be signed once (micro: tailscale lock sign); its key lives on this volume so
         # a restart or reschedule on media-center keeps the signed node (not ephemeral).
         volumes      = ["ts-uptime-kuma:/var/lib/tailscale"]
+        volume_driver = "local" # a docker named volume; without it Nomad mounts <alloc>/<task>/<name>, lost with the alloc
         network_mode = "container:uptime-kuma-${NOMAD_ALLOC_ID}"
         security_opt = ["no-new-privileges"]
       }

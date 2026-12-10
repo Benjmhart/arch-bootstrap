@@ -1,0 +1,109 @@
+# service-backup (fleet 77, Ben 2026-12-10 "1, 2, 4, go"): nightly copies of the hosted services' data volumes into
+# media-center's ~/service-backups, which micro's restic backup of media-center's $HOME (chores/backup) carries to Drive.
+# One <volume>-<YYYYmmdd-HHMM, UTC>.tar.gz per volume, mode 600, owned by ben; KEEP_DAYS days kept here (restic keeps history).
+# SQLite files are copied with SQLite's online backup API (consistent while the app runs); everything else as files.
+# Not the ts-* volumes: tailscale node keys are credentials (chores/backup/excludes: reissued, never restored).
+# Restore one: tar -xzf ~/service-backups/<vol>-<stamp>.tar.gz -C /tmp/x (contents under <vol>/), stop the job, copy
+# into the docker volume (docker run --rm -v <vol>:/dst -v /tmp/x/<vol>:/src:ro alpine cp -a /src/. /dst/), start it.
+job "service-backup" {
+  datacenters = ["home"]
+  type        = "batch"
+  constraint {
+    attribute = "${node.unique.name}"
+    value     = "media-center"
+  }
+  periodic {
+    crons            = ["15 23 * * *"] # before micro's backup (chore-backup.timer: daily, up to 1 h after midnight)
+    time_zone        = "America/Toronto"
+    prohibit_overlap = true
+  }
+  group "backup" {
+    restart {
+      attempts = 0
+    }
+    reschedule {
+      attempts  = 0
+      unlimited = false
+    }
+    task "backup" {
+      driver = "docker"
+      config {
+        image   = "python:3.13-alpine"
+        command = "python3"
+        args    = ["-I", "/local/backup.py"]
+        mount {
+          type   = "volume"
+          source = "changedetection"
+          target = "/src/changedetection"
+        }
+        mount {
+          type   = "volume"
+          source = "actual"
+          target = "/src/actual"
+        }
+        mount {
+          type   = "volume"
+          source = "uptime-kuma"
+          target = "/src/uptime-kuma"
+        }
+        volumes      = ["/home/ben/service-backups:/out"] # docker creates it if missing
+        security_opt = ["no-new-privileges"]
+      }
+      env {
+        KEEP_DAYS = "7"
+        OWNER     = "1000:1000"
+      }
+      template {
+        destination = "local/backup.py"
+        data        = <<-PY
+          import os, shutil, sqlite3, sys, tarfile, tempfile, time
+          src, out, keep = os.environ.get("SRC", "/src"), os.environ.get("OUT", "/out"), int(os.environ.get("KEEP_DAYS", "7"))
+          uid, gid = (int(x) for x in os.environ.get("OWNER", "1000:1000").split(":"))
+          stamp, failed = time.strftime("%Y%m%d-%H%M"), 0
+          os.umask(0o077)
+          for vol in sorted(os.listdir(src)):
+              try:
+                  with tempfile.TemporaryDirectory() as tmp:  # not in out: a killed run leaves nothing there
+                      dst = os.path.join(tmp, vol)
+                      shutil.copytree(os.path.join(src, vol), dst, symlinks=True,
+                                      ignore=shutil.ignore_patterns("*-wal", "*-shm", "*-journal"))
+                      dbs = 0
+                      for root, _, files in os.walk(dst):
+                          for f in files:
+                              p = os.path.join(root, f)
+                              with open(p, "rb") as fh:
+                                  if fh.read(16) != b"SQLite format 3\0":
+                                      continue
+                              os.remove(p)  # the plain copy may be torn: replace it with an online backup
+                              live = sqlite3.connect(os.path.join(src, vol, os.path.relpath(p, dst)))
+                              copy = sqlite3.connect(p)
+                              live.backup(copy)
+                              ok = copy.execute("pragma integrity_check").fetchone()[0]
+                              copy.close(); live.close()
+                              if ok != "ok":
+                                  raise RuntimeError(f"{p}: integrity_check {ok}")
+                              dbs += 1
+                      name = os.path.join(out, f"{vol}-{stamp}.tar.gz")
+                      with open(name + ".part", "wb") as fh:
+                          os.fchown(fh.fileno(), uid, gid)  # first, so even a torn .part is ben's (restic reads as ben)
+                          with tarfile.open(fileobj=fh, mode="w:gz") as t:
+                              t.add(dst, arcname=vol)
+                      os.rename(name + ".part", name)
+                      print(f"ok    {vol}: {os.path.basename(name)} ({os.path.getsize(name)} B, {dbs} sqlite)")
+              except Exception as e:
+                  print(f"FAIL  {vol}: {e}"); failed = 1
+          cut = time.time() - keep * 86400
+          for f in os.listdir(out):
+              p = os.path.join(out, f)
+              if f.endswith((".tar.gz", ".part")) and os.path.getmtime(p) < cut:
+                  os.remove(p); print(f"old   {f} removed")
+          sys.exit(failed)
+        PY
+      }
+      resources {
+        cpu    = 200
+        memory = 256
+      }
+    }
+  }
+}
