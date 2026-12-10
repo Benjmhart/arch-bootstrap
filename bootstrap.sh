@@ -5420,8 +5420,13 @@ setup_condor() {
 # it listens on the tailnet address only; the tailnet policy grants tcp 4646-4648 + udp 4648 between the nomad hosts.
 # ACLs are on: nothing runs without a token (the management token is made once by `nomad acl bootstrap`).
 # NOMAD_LAN (a CIDR) names the home network as host_network "lan", for jobs that must serve the LAN (DNS on :53).
-# ponytail: no gossip key or mTLS: WireGuard (tailnet) already encrypts and the policy limits who reaches the ports;
-# add both if a nomad port is ever opened off the tailnet.
+# mTLS and gossip encryption (Ben 2026-12-10, before any public job runs on it): $SECRETS_DIR/nomad holds ca.pem,
+# <host>.pem + <host>-key.pem (server.global.nomad on servers, client.global.nomad on clients, SANs: host + tailnet IP)
+# and gossip.key (servers). The CA key is in Ben's vault, never in a repo. A new host's cert, from the vault's CA key:
+#   nomad tls cert create -server|-client -days 1825 -ca ca.pem -key ca-key.pem -additional-ipaddress IP -additional-dnsname HOST
+# Missing files: nothing is written (a plaintext node cannot join a TLS cluster). Certs end 2031-12-09.
+# The HTTP API is TLS too, without client certs (tokens guard it): `nomad` here needs NOMAD_ADDR=https://<ts>:4646
+# and NOMAD_CACERT=/etc/nomad.d/tls/ca.pem.
 NOMAD_SERVERS="${NOMAD_SERVERS:-}" NOMAD_LAN="${NOMAD_LAN:-}"
 setup_nomad() {
   have nomad || return 0
@@ -5430,6 +5435,23 @@ setup_nomad() {
   ts=$(tailscale ip -4 2>/dev/null | head -1)
   [[ -n $ts ]] || { warn "nomad: no tailnet address yet -- not set up"; return 0; }
   for s in $NOMAD_SERVERS; do list+="\"$s\", "; n=$((n + 1)); [[ $s == "$ts" ]] && server=true; done
+  local nd=$SECRETS_DIR/nomad h f; h=$(uname -n)
+  for f in ca.pem "$h.pem" "$h-key.pem" $([[ $server == true ]] && echo gossip.key); do
+    [[ -s $nd/$f ]] || { warn "nomad: $nd/$f missing -- not configured (mint it: see setup_nomad's comment)"; return 0; }
+  done
+  # keys: root only (the CA cert: anyone); written when different (sudo cmp: the destination is unreadable to us)
+  for f in ca.pem:ca.pem "$h.pem":agent.pem "$h-key.pem":agent-key.pem; do
+    sudo cmp -s "$nd/${f%%:*}" "/etc/nomad.d/tls/${f##*:}" 2>/dev/null ||
+      { run sudo install -D -m "$([[ $f == ca.pem:* ]] && echo 644 || echo 600)" "$nd/${f%%:*}" "/etc/nomad.d/tls/${f##*:}" &&
+        did "nomad: tls/${f##*:}" && changed=1; }
+  done
+  put_etc_file /etc/profile.d/nomad.sh "# Written by arch-bootstrap (setup_nomad): the nomad CLI talks to this agent over TLS.
+export NOMAD_ADDR=https://$ts:4646 NOMAD_CACERT=/etc/nomad.d/tls/ca.pem" "nomad: CLI address (next login)" || true
+  if [[ $server == true ]]; then
+    local g; g=$(printf 'server {\n  encrypt = "%s"\n}' "$(tr -d '[:space:]' < "$nd/gossip.key")")
+    [[ "$(sudo cat /etc/nomad.d/gossip.hcl 2>/dev/null)" == "$g" ]] ||
+      { printf '%s\n' "$g" | run sudo install -D -m 600 /dev/stdin /etc/nomad.d/gossip.hcl && did "nomad: gossip key" && changed=1; }
+  fi
   list="[${list%, }]"
   [[ -n $NOMAD_LAN ]] && lan=$'\n  host_network "lan" {\n    cidr = "'"$NOMAD_LAN"$'"\n  }'
   put_etc_file /etc/nomad.d/nomad.hcl "# Written by arch-bootstrap (setup_nomad; station-maintenance fleet 76). Edit bootstrap.sh / bootstrap.conf, not this.
@@ -5452,6 +5474,16 @@ client {
 
 acl {
   enabled = true
+}
+
+tls {
+  http                   = true
+  rpc                    = true
+  ca_file                = \"/etc/nomad.d/tls/ca.pem\"
+  cert_file              = \"/etc/nomad.d/tls/agent.pem\"
+  key_file               = \"/etc/nomad.d/tls/agent-key.pem\"
+  verify_server_hostname = true
+  verify_https_client    = false
 }
 
 plugin \"docker\" {
