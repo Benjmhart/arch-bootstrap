@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# tests/chore-run -- the missed-run pings to Uptime Kuma (fleet 77): ok runs ping this host's monitor and the chore's
+# own; a failed run pings nothing; a failing curl never changes the outcome. Stub curl and notify-send; temp HOME.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+mkdir -p "$t/bin" "$t/chores/okc" "$t/chores/needs" "$t/chores/badc" "$t/home"
+cp "$root/chores/chore-run" "$t/chores/"
+printf '#!/bin/sh\necho done\n' > "$t/chores/okc/run.sh"
+printf '#!/bin/sh\necho plug it in\nexit 75\n' > "$t/chores/needs/run.sh"
+printf '#!/bin/sh\necho broke\nexit 1\n' > "$t/chores/badc/run.sh"
+printf '#!/bin/sh\nfor a; do u=$a; done; echo "$u" >> "%s/pings"; exit ${CURL_RC:-0}\n' "$t" > "$t/bin/curl"
+printf '#!/bin/sh\nexit 0\n' > "$t/bin/notify-send"
+chmod +x "$t/bin/"* "$t/chores/"*/run.sh
+h=$(uname -n)
+printf '%s https://k/api/push/HOST\n%s/okc https://k/api/push/OKC\nother https://k/api/push/OTHER\nother/okc https://k/api/push/X\n' "$h" "$h" > "$t/push"
+run() { HOME=$t/home PATH="$t/bin:$PATH" KUMA_PUSH_FILE=$t/push "$t/chores/chore-run" "$1" >/dev/null 2>&1; }
+run okc; rc=$?
+check "ok: host and chore monitors pinged, no other host's"  '(( rc == 0 )) && [[ $(sort "$t/pings" | tr "\n" " ") == "https://k/api/push/HOST?status=up&msg=okc https://k/api/push/OKC?status=up&msg=okc " ]]'
+: > "$t/pings"; run needs; rc=$?
+check "75 (needs you): ran, so the host monitor is pinged"  '(( rc == 75 )) && [[ $(cat "$t/pings") == "https://k/api/push/HOST?status=up&msg=needs" ]]'
+: > "$t/pings"; run badc; rc=$?
+check "failed: no ping"  '(( rc == 1 )) && [[ ! -s $t/pings ]]'
+CURL_RC=28 run okc; rc=$?
+check "curl fails: the chore still ok"  '(( rc == 0 ))'
+rm -f "$t/push"; run okc; rc=$?
+check "no push file: ok, silent"  '(( rc == 0 ))'
+echo; echo "$pass passed, $fail failed"; (( fail == 0 ))

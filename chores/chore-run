@@ -51,6 +51,14 @@ jq -n --arg n "$name" --arg s "$started" --arg f "$finished" --argjson rc "$rc" 
   '{name:$n, started:$s, finished:$f, rc:$rc, status:$st, summary:$m,
     last_ok: (if $rc == 0 or $rc == 75 then $f else ($p.last_ok // null) end),
     fails: (if $rc == 0 or $rc == 75 then 0 else (($p.fails // 0) + 1) end)}' > "$state/$name.json"
+# Missed-run alarm (fleet 77, Ben 2026-12-10): a run that ends ok (0 or 75) pings Uptime Kuma's push monitor for this
+# host, and the chore's own monitor if it has one; Kuma alarms when the pings stop. The file (secrets, fleet-wide) has
+# "<host> <push URL>" and "<host>/<chore> <push URL>" lines. Never changes the outcome: 10 s at most, errors dropped.
+if [[ $rc -eq 0 || $rc -eq 75 ]]; then
+  h=$(uname -n)
+  awk -v h="$h" -v c="$h/$name" '$1 == h || $1 == c { print $2 }' "${KUMA_PUSH_FILE:-$HOME/secrets/kuma/chore-push}" 2>/dev/null |
+    while read -r url; do curl -fsS -m 10 -o /dev/null "$url?status=up&msg=$name" 2>/dev/null || true; done
+fi
 # A chore with a quiet-ok file (low-disk, hourly) notifies only when it is not ok.
 if [[ $rc -eq 0 && -e $here/$name/quiet-ok ]]; then rm -f "$state/unsent/$name"
 elif notify-send -u "$urgency" -a chores "chore $name: $status" "$summary" 2>/dev/null; then rm -f "$state/unsent/$name"
