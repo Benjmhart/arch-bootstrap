@@ -30,7 +30,9 @@ ops_log() { OPS_LOG=$OPS/$1.log; OPS_COLOR=1; _ops_colors; exec > >(tee -a "$OPS
 _ops_upfront() {
   local f=$0 need=() k
   [[ ${OPS_UPFRONT:-1} == 1 && -r $f ]] || return 0
-  if grep -qE '(^|[;&|({[:space:]])(sudo|sudo_login)([[:space:]]|$)' "$f"; then
+  # A script that names `ops_need ... login` itself gets sudo from that password: no touch first, then the password too.
+  if grep -qE '(^|[;&|({[:space:]])(sudo|sudo_login)([[:space:]]|$)' "$f" \
+     && ! grep -qE '^[[:space:]]*ops_need(.*[[:space:]])?login([[:space:]]|$)' "$f"; then
     step "🔑 asking now, so the rest runs unattended"
     sudo_login || fail "no sudo here: nothing done"
     ( while kill -0 $$ 2>/dev/null; do sudo -n -v 2>/dev/null; sleep 60; done ) >/dev/null 2>&1 &
@@ -272,6 +274,7 @@ ops_root_on() {
 # sudo_login and ops_root_on use the password, never a mid-run touch, and a later prompt is flagged as a BUG.
 ops_need() {
   local a
+  _OPS_UPFRONT=   # its own prompts are the up-front ones, not a BUG
   for a; do case $a in
     root@*) login_ok "${a#root@}" || fail "no login password checked on ${a#root@}" ;;
     login) login_ok || fail "no login password" ;;

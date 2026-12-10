@@ -42,6 +42,8 @@ out=$(run 'pw-ok\nv\n' 'ops_need login; ask_secret vault')
 check "a prompt after ops_need is flagged as a BUG"               'grep -q "BUG: this script asks for the" <<<"$out"'
 out=$(run 'pw-ok\nv\n' 'ops_need login vault; ask_secret vault; echo "${_SECRET[vault]}"')
 check "...a password named in ops_need is not asked again"        '! grep -q BUG <<<"$out" && grep -qx v <<<"$out"'
+out=$(run 'v\n' '_OPS_UPFRONT=1; ops_need vault; echo "${_SECRET[vault]}"')
+check "ops_need after ops_log's own asks: its prompt is no BUG"    '! grep -q BUG <<<"$out" && grep -qx v <<<"$out"'
 
 out=$(run '' 'touch_wait_on "sudo on h1"; cat "$XDG_RUNTIME_DIR/yubikey-touch/$$"; exit 0'; ls "$t/run/yubikey-touch")
 check "touch_wait_on lights the xmobar flag; the script's exit clears it" 'grep -qx "sudo on h1" <<<"$out" && [[ -z $(ls -A "$t/run/yubikey-touch") ]]'
@@ -59,5 +61,18 @@ EOF
 out=$(printf 'pw-ok\n' | env -u HERDR_PANE_ID -u OPS_VIA PATH="$t/bin:$PATH" XDG_RUNTIME_DIR="$t/run" PEER_KEY=/nonexistent \
   OPS="$t" OPS_SECRET_IN=/dev/stdin bash "$t/s.sh" 2>&1)
 check "ops_log alone: everything asked at the start, then local and remote root" 'grep -qx local-root <<<"$out" && grep -qx remote-root <<<"$out" && ! grep -q "touch the YubiKey\|BUG" <<<"$out"'
+# 2026-12-09 22:04 (surfboard-retire-sdb): ops_log took a touch for sudo, then the script's own `ops_need login` asked
+# the password too and flagged itself as a BUG. Now the script's ops_need is the one ask, and sudo uses that password.
+cat > "$t/s2.sh" <<EOF
+. '$root/lib/ops.sh' || exit 1
+ops_log s2-test
+ops_need login
+sudo_login || exit 9
+sudo -n echo local-root
+EOF
+rm -f "$t/ticket"
+out=$(printf 'pw-ok\n' | env -u HERDR_PANE_ID -u OPS_VIA PATH="$t/bin:$PATH" XDG_RUNTIME_DIR="$t/run" PEER_KEY=/nonexistent \
+  OPS="$t" OPS_SECRET_IN=/dev/stdin bash "$t/s2.sh" 2>&1)
+check "a script with its own ops_need login: one ask, then root, no BUG" 'grep -qx local-root <<<"$out" && ! grep -q "asking now\|touch the YubiKey\|BUG" <<<"$out"'
 check "...the password checked before the script's own work began" '[[ $(head -1 "$t/ssh.log") == *unix_chkpwd* ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))
