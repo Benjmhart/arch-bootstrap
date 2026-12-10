@@ -88,9 +88,10 @@ def submit(repo, labels):
         f"transfer_input_files = {path}", f"arguments = {os.path.basename(path)}", "should_transfer_files = YES", "when_to_transfer_output = ON_EXIT",
         "+IsCI = true", f'+CiRepo = "{repo}"', f'+CiRunner = "{name}"', "requirements = (HasCI =?= True)",
         "request_cpus = 4", "request_CiSlots = 1",   # CiSlots: CI jobs per host (beast-arch 3, laptops 1)
-        # 12 GB: castiron's build reached 9.5 GB and 8 GB held it (jobs 142, 233; 2026-12-05). One job per host, and
-        # carbon (15.7 GB, the smallest) still fits one.
-        "request_memory = 12GB",
+        # Learned per repo (station-maintenance fleet 64, Ben 2026-12-09): CI reserved 12 GB and used 0.26 avg / 1.2 max,
+        # so memory, not CPU, kept jobs waiting. 12 GB stays for a repo with no history (castiron's build reached 9.5 GB
+        # and 8 GB held it: jobs 142, 233; 2026-12-05). No retry: the job's JIT runner is single-use.
+        f"request_memory = {ci_mem(repo)}",
         # 10 GB: the runner copy (0.7) + checkout + build; beast-arch's / has ~15 free (20 GB matched nowhere but surfboard)
         "request_disk = 10GB",
         f"log = {SPOOL}/condor.log", f"output = {SPOOL}/{name}.out", f"error = {SPOOL}/{name}.out",
@@ -103,6 +104,20 @@ def submit(repo, labels):
         "queue", ""])
     r = subprocess.run(["condor_submit", "-terse"], input=sub, capture_output=True, text=True)
     print(f"{repo}: submitted {name}: {r.stdout.strip() or r.stderr.strip()}", flush=True)
+
+
+def ci_mem(repo):
+    """MB to request: 1.5x the peak MemoryUsage of this repo's CI jobs in condor_history (up to 200, failed ones too: a
+    rare cold build is the one that needs it; castiron's last 20 peaked at 1.7 GB, its 12-06/07 builds 9.5), between
+    2048 and 12288 (never more than before); 12288 with no history."""
+    try:
+        r = subprocess.run(["condor_history", "-limit", "200", "-af", "MemoryUsage", "-constraint",
+                            f'CiRepo =?= "{repo}" && MemoryUsage > 0'],
+                           capture_output=True, text=True, timeout=30)
+        peaks = [int(x) for x in r.stdout.split() if x.isdigit()]
+    except (OSError, subprocess.TimeoutExpired):
+        peaks = []
+    return min(12288, max(2048, int(max(peaks) * 1.5))) if peaks else 12288
 
 
 def remove(repo, job, runner):
