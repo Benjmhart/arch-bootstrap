@@ -655,25 +655,33 @@ table() {  # print results; nonzero if anything failed
   return $bad
 }
 
-# nomad_jobs: after the machines, the cluster runs what infra/nomad/jobs/*.nomad.hcl says (station-maintenance fleet 76;
-# Ben 2026-12-10: jobs deploy through fpush). Over the HTTP API with micro's token (micro hosts nothing, so no nomad
-# package here): parse, plan, and submit only a job whose plan shows a change. A job file removed is NOT stopped:
-# `nomad job stop` it by hand. Informs; never changes the push's result. Also alone: `fleet nomad`.
+# nomad_jobs [DIR] [check]: after the machines, the cluster runs what infra/nomad/jobs/*.nomad.hcl says (station-maintenance
+# fleet 76; Ben 2026-12-10: jobs deploy through fpush). Over the HTTP API with micro's token (micro hosts nothing, so no
+# nomad package here): parse, plan, and submit only a job whose plan shows a change. A job file removed is NOT stopped:
+# `nomad job stop` it by hand. Informs; never changes the push's result. Also alone: `fleet nomad`. "check" (pre-flight,
+# fleet 77): only parse each file, warn on any that does not. The token goes in a header file, never in argv (ps).
 nomad_jobs() {
-  local dir=${1:-$(top ab)/infra/nomad/jobs} tok=$SECRETS/nomad/micro.token ca=$SECRETS/nomad/ca.pem f s api= j id d out
+  local dir=${1:-$(top ab)/infra/nomad/jobs} mode=${2:-deploy} tok=$SECRETS/nomad/micro.token ca=$SECRETS/nomad/ca.pem
+  local f s api= j id d out n=0 msg
   [[ -d $dir ]] || return 0
-  [[ -s $tok && -s $ca ]] || { echo "nomad: no $tok or $ca: jobs not deployed"; return 0; }
+  [[ -s $tok && -s $ca ]] || { echo "nomad: no $tok or $ca: job files not ${mode}ed"; return 0; }
   for s in $(sed -n 's/^NOMAD_SERVERS="\(.*\)".*/\1/p' "$SECRETS/arch-bootstrap/bootstrap.conf"); do
     curl -sf -m5 --cacert "$ca" "https://$s:4646/v1/agent/health" >/dev/null && { api=https://$s:4646/v1; break; }
   done
-  [[ -n $api ]] || { echo "nomad: ❌ no server answered: jobs not deployed"; return 0; }
-  nq() { curl -sS -m30 --cacert "$ca" -H "X-Nomad-Token: $(< "$tok")" -H 'Content-Type: application/json' "$api/$1" ${2:+--data-binary @-}; }
-  echo; echo "=== nomad jobs (${api#https://})"
+  [[ -n $api ]] || { echo "nomad: ❌ no server answered: job files not ${mode}ed"; return 0; }
+  nq() { curl -sS -m30 --cacert "$ca" -H @<(printf 'X-Nomad-Token: %s\n' "$(< "$tok")") -H 'Content-Type: application/json' \
+    "$api/$1" ${2:+--data-binary @-}; }
+  [[ $mode == check ]] || { echo; echo "=== nomad jobs (${api#https://})"; }
   for f in "$dir"/*.nomad.hcl; do
     [[ -e $f ]] || continue
     if ! j=$(jq -Rs '{JobHCL: ., Canonicalize: true}' "$f" | nq jobs/parse x) || ! id=$(jq -er .ID <<<"$j" 2>/dev/null); then
-      printf '%-18s ❌ does not parse: %s\n' "$(basename "$f" .nomad.hcl)" "$(head -c 200 <<<"$j")"; continue; fi
-    d=$(jq '{Job: ., Diff: true}' <<<"$j" | nq "job/$id/plan" x | jq -r '.Diff.Type // "error"')
+      msg="$(basename "$f" .nomad.hcl) does not parse: $(head -c 200 <<<"$j")"
+      if [[ $mode == check ]]; then OPS_WARN+=("nomad: $msg -- fpush will not submit it"); attn "${OPS_WARN[-1]}"
+      else printf '%-18s ❌ %s\n' "$(basename "$f" .nomad.hcl)" "${msg#* }"; fi
+      continue
+    fi
+    [[ $mode == check ]] && { n=$((n+1)); continue; }
+    d=$(jq '{Job: ., Diff: true}' <<<"$j" | nq "job/$id/plan" x | jq -r '.Diff.Type // "error"' 2>/dev/null)
     case $d in
       None) printf '%-18s ✅ unchanged\n' "$id" ;;
       Added|Edited|Deleted)
@@ -683,6 +691,8 @@ nomad_jobs() {
       *) printf '%-18s ❌ plan failed\n' "$id" ;;
     esac
   done
+  [[ $mode == check ]] && (( n )) && ok "nomad: $n job file(s) parse"
+  return 0
 }
 
 # verify: every machine's state after a push, one line each (Ben 2026-11-14, station-maintenance fleet 35): at the
@@ -843,6 +853,10 @@ preflight() {
   fi
   [[ -n ${last[3]:-} ]] && gitr sec diff --name-only "${last[3]}" origin/master | grep -qxF Passwords.kdbx && vault=1
   ab_tests "${T[ab]}" "${T[dot]}" || { nogo "arch-bootstrap ${T[ab]:0:7}: its own tests fail (above)"; n=$((n+1)); }
+  # The incoming Nomad job files parse (fleet 77): a warning, not a hold (the machines do not depend on them).
+  local nd; nd=$(mktemp -d)
+  gitr ab archive "${T[ab]}" infra/nomad/jobs 2>/dev/null | tar -x -C "$nd" 2>/dev/null && nomad_jobs "$nd/infra/nomad/jobs" check
+  rm -rf "$nd"
   off=$(tailscale status --json 2>/dev/null | jq -r '.Peer[] | select(.Online == false) | .DNSName | split(".")[0]' 2>/dev/null || true)
   for h in "$SELF" "${hosts[@]}"; do
     grep -qxF "$h" <<<"$off" && { note "$h: offline on the tailnet, skipped (next fpush)"; continue; }

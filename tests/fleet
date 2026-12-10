@@ -557,4 +557,36 @@ check "FLEET_APPLY_UNSIGNED over ssh: refused"   '! echo pw-ok | FLEET_APPLY_UNS
 check "FLEET_APPLY_UNSIGNED, local run: applied" 'echo pw-ok | FLEET_APPLY_UNSIGNED=1 fa self apply "$ab2" "$dot2" "$sec2" keys >/dev/null 2>&1'
 rm -f "$H/projects/arch-bootstrap/micro-signers"
 
+# ================= Nomad jobs: parse, plan, submit on change only; pre-flight parses (fleet 77). A stub API (curl).
+N=$t/nomad; mkdir -p "$N/bin" "$N/sec/nomad" "$N/sec/arch-bootstrap" "$N/jobs"
+echo tok-SECRET > "$N/sec/nomad/micro.token"; echo ca > "$N/sec/nomad/ca.pem"
+echo 'NOMAD_SERVERS="srv"' > "$N/sec/arch-bootstrap/bootstrap.conf"
+cat > "$N/bin/curl" <<EOF
+#!/bin/bash
+# the stub API: a job named same plans None, planfail breaks the plan, subfail the submit; a file without "job" fails to parse
+printf '%s\n' "\$*" >> "$N/argv"
+for a; do [[ \$a == @* && -r \${a#@} ]] && grep -q tok-SECRET "\${a#@}" && touch "$N/hdr"; [[ \$a == https://* ]] && url=\$a; done
+case \$url in
+  */agent/health) exit 0 ;;
+  */jobs/parse) id=\$(jq -r .JobHCL | sed -n 's/^job "\([a-z]*\)".*/\1/p'); [[ -n \$id ]] && echo "{\"ID\":\"\$id\"}" || echo "Failed to parse job: input.hcl:1,9" ;;
+  */job/same/plan) echo '{"Diff":{"Type":"None"}}' ;;
+  */job/planfail/plan) echo 'Permission denied' ;;
+  */plan) echo '{"Diff":{"Type":"Edited"}}' ;;
+  */jobs) id=\$(jq -r .Job.ID); echo "\$id" >> "$N/submitted"; [[ \$id == subfail ]] && echo 'Permission denied' || echo '{"EvalID":"e1"}' ;;
+esac
+EOF
+chmod +x "$N/bin/curl"
+for j in same changed planfail subfail; do printf 'job "%s" {\n}\n' "$j" > "$N/jobs/$j.nomad.hcl"; done
+echo 'oops {' > "$N/jobs/broken.nomad.hcl"
+nf() { PATH="$N/bin:$PATH" FLEET_SECRETS=$N/sec fleet nomad "$N/jobs" "$@"; }
+out=$(nf 2>&1); rc=$?
+check "nomad: unchanged job not submitted, changed one submitted"  '(( rc == 0 )) && grep -q "same .*unchanged" <<<"$out" && grep -q "changed .*edited (submitted)" <<<"$out" && [[ $(sort "$N/submitted" | tr "\n" " ") == "changed subfail " ]]'
+check "...plan, submit and parse failures each reported, run still ok"  'grep -q "planfail .*plan failed" <<<"$out" && grep -q "subfail .*submit failed: Permission denied" <<<"$out" && grep -q "broken .*does not parse" <<<"$out"'
+check "...the token goes in a header file, never in argv"  '[[ -e $N/hdr ]] && ! grep -q tok-SECRET "$N/argv"'
+rm -f "$N/submitted"
+out=$(nf check 2>&1); rc=$?
+check "nomad check: parse errors warned, nothing planned or submitted"  '(( rc == 0 )) && grep -q "ATTENTION: nomad: broken does not parse" <<<"$out" && grep -q "4 job file(s) parse" <<<"$out" && [[ ! -e $N/submitted ]] && [[ $(grep -c /plan "$N/argv") == 4 ]]'
+out=$(PATH="$N/bin:$PATH" FLEET_SECRETS=$t/none fleet nomad "$N/jobs" 2>&1); rc=$?
+check "nomad: no token: said, not failed"  '(( rc == 0 )) && grep -q "job files not deployed" <<<"$out"'
+
 echo; echo "$pass passed, $fail failed"; (( fail == 0 ))
