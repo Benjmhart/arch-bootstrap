@@ -5803,7 +5803,7 @@ ExecStartPost=/usr/bin/iptables -I DOCKER-USER -o virbr0 -m conntrack --ctstate 
   # Redis on the LAN past this firewall. Wider needs an explicit `-p 0.0.0.0:...`. Read at docker's next start (boot):
   # no restart here, it would kill running CI containers.
   if pacman -Qq docker >/dev/null 2>&1; then
-    put_etc_file /etc/docker/daemon.json '{ "ip": "127.0.0.1" }' "docker: published ports on 127.0.0.1 unless named (next docker start)"
+    put_etc_file /etc/docker/daemon.json '{ "ip": "127.0.0.1" }' "docker: published ports on 127.0.0.1 unless named (next docker start)" || true   # 1 = already in place
   fi
   return 0   # put_etc_file returns 1 for "already in place": without this, every run after the first ended stage 60 (beast-arch, 2026-10-24)
 }
