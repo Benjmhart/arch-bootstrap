@@ -35,13 +35,16 @@ job "uptime-kuma" {
       }
       config {
         image        = "tailscale/tailscale:v1.106.4"
+        # Tailnet Lock: a node must be signed once (micro: tailscale lock sign); its key lives on this volume so
+        # a restart or reschedule on media-center keeps the signed node (not ephemeral).
+        volumes      = ["ts-uptime-kuma:/var/lib/tailscale"]
         network_mode = "container:uptime-kuma-${NOMAD_ALLOC_ID}"
         security_opt = ["no-new-privileges"]
       }
       env {
         TS_HOSTNAME      = "status"
         TS_EXTRA_ARGS    = "--advertise-tags=tag:monitor"
-        TS_STATE_DIR     = "/alloc/data/tailscale"
+        TS_STATE_DIR     = "/var/lib/tailscale"
         TS_USERSPACE     = "true"
         TS_SERVE_CONFIG  = "/local/serve.json"
         TS_SOCKS5_SERVER = "localhost:1055" # monitors reach the tailnet through it: proxy socks5h://localhost:1055
