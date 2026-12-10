@@ -19,7 +19,7 @@ handy-bin                            f7d6f29052701da5aeb52c9586463b2117fabecd
 # on it). Pinned at 580.178.04 (2026-10-05/08-08); 580.196.07 landed 2026-10-23, inside the 3-day cooldown.
 nvidia-580xx-utils                   0b45a07013d6cc1d19dbf61c110f9b97d6fc429b   # only: surfboard
 nvidia-580xx-dkms                    0b45a07013d6cc1d19dbf61c110f9b97d6fc429b nvidia-580xx-utils   # only: surfboard
-lib32-nvidia-580xx-utils             489271acfd01c91bc07201300e6b63f3d2a8e2ba   # only: surfboard
+lib32-nvidia-580xx-utils             ba5d41b7a2b123ba2ad516b8c82f75028c640d8c   # only: surfboard
 # Sunshine, the game-stream host (station-maintenance fleet 57, Ben 2026-11-27: play surfboard's games from carbon/micro).
 # The upstream-maintained AUR package (LizardByte-bot), built from source: sunshine-bin's Sept binary predates the
 # openssl 4 move (surfboard has 4.1; this pkgrel carries upstream's openssl-4.1 patch). PKGBUILD read: git source at a
