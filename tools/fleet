@@ -556,12 +556,20 @@ unlock() {  # the fleet key (one passphrase) and the sudo password (stdin), both
   # still unusable without the key plugged in, and forced to fleet-apply). Without an nt key: touch per
   # machine. Without a YubiKey: the passphrase key, as before.
   local s k sk=()
-  for s in $(ykman list --serials 2>/dev/null); do [[ -f $HOME/.ssh/id_ed25519_sk_$s ]] && sk+=("$s"); done
+  local try
+  for try in 1 2 3 4 5 6; do   # a YubiKey on a flaky port drops off for seconds (micro 2026-12-09, error -71): look again
+    for s in $(ykman list --serials 2>/dev/null); do [[ -f $HOME/.ssh/id_ed25519_sk_$s ]] && sk+=("$s"); done
+    (( ${#sk[@]} )) || ! compgen -G "$HOME/.ssh/id_ed25519_sk_nt_*" >/dev/null && break
+    (( try == 1 )) && attn "no YubiKey seen here: plug it in (or another port); looking again for 10 s"
+    sleep 2
+  done
   if (( ${#sk[@]} )); then
     s=${sk[0]}; k=$HOME/.ssh/id_ed25519_sk_$s
     if [[ -f $HOME/.ssh/id_ed25519_sk_nt_$s ]]; then
       echo "🔑 fleet key: YubiKey $s -- touch it once now"
-      ssh-keygen -Y sign -q -f "$k" -n fleet-presence </dev/null >/dev/null || die "YubiKey not touched -- nothing sent anywhere"
+      touch_wait_on fpush
+      ssh-keygen -Y sign -q -f "$k" -n fleet-presence </dev/null >/dev/null || { touch_wait_off; die "YubiKey not touched -- nothing sent anywhere"; }
+      touch_wait_off
       k=$HOME/.ssh/id_ed25519_sk_nt_$s
     else
       echo "🔑 fleet key: YubiKey $s -- touch it once per machine when it blinks"
@@ -570,6 +578,7 @@ unlock() {  # the fleet key (one passphrase) and the sudo password (stdin), both
     IDS=(-i "$k")
   else
     [[ -f $KEY ]] || die "no $KEY -- run: fleet setup"
+    compgen -G "$HOME/.ssh/id_ed25519_sk_nt_*" >/dev/null && attn "still no YubiKey: falling back to the passphrase key (Ctrl-C and replug to use the YubiKey)"
     echo "🔑 next, ssh-add asks for the ${SECRET_NAMES[fleetkey]} (a typo: it asks again)"
     ssh-add -t 3600 "$KEY" || die "fleet key not loaded"
   fi

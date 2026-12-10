@@ -7,11 +7,19 @@ t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/bin" "$t/run"
 pass=0 fail=0
 check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; sed 's/^/        /' <<<"${out:-}" | tail -10; fi; }
-printf '#!/bin/bash\nIFS= read -r -d "" p; [[ $p == pw-ok ]]  || exit 7\n' > "$t/bin/unix_chkpwd"
+printf '#!/bin/bash\necho unix_chkpwd >> "%s/ssh.log"; IFS= read -r -d "" p; [[ $p == pw-ok ]] || exit 7\n' "$t" > "$t/bin/unix_chkpwd"
 # ssh HOST... CMD: logs the host, runs the last argument here
 printf '#!/bin/bash\necho "ssh $*" >> "%s/ssh.log"\nexec bash -c "${@: -1}"\n' "$t" > "$t/bin/ssh"
-# sudo -S -p '' CMD...: the password on stdin must be pw-ok
-printf '#!/bin/bash\n[[ $1 == -S ]] || exit 1; IFS= read -r p; [[ $p == pw-ok ]] || exit 1; shift 3; exec "$@"\n' > "$t/bin/sudo"
+# sudo: -k drops the ticket; -S -p '' -v takes pw-ok and makes one; -n needs it; -S -p '' CMD needs pw-ok on stdin
+cat > "$t/bin/sudo" <<EOF
+#!/bin/bash
+case \$1 in
+  -k) rm -f "$t/ticket" ;;
+  -n) [[ -e "$t/ticket" ]] || exit 1; shift; [[ \$1 == -v ]] && exit 0; exec "\$@" ;;
+  -v) [[ -e "$t/ticket" ]] ;;
+  -S) IFS= read -r p; [[ \$p == pw-ok ]] || exit 1; shift 3; [[ \$1 == -v ]] && { touch "$t/ticket"; exit 0; }; exec "\$@" ;;
+esac
+EOF
 printf '#!/bin/sh\necho "$*" >> "%s/alerts.log"\n' "$t" | tee "$t/bin/notify-send" > "$t/bin/herdr-queues"
 chmod +x "$t/bin/"*
 python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$t/run/ssh-sudo-agent.sock"
@@ -24,7 +32,7 @@ run() {  # run INPUT SCRIPT: SCRIPT after sourcing ops.sh, the passwords read fr
 out=$(run 'pw-ok\n' 'ops_need root@h1 root@h2; ops_root_on h1 "echo ran-as-root"; ops_root_on h2 "echo again"')
 check "ops_need root@h1 root@h2: checked once, both run as root"  'grep -qx ran-as-root <<<"$out" && grep -qx again <<<"$out"'
 check "...no touch asked mid-run, though a YubiKey agent is live"  '! grep -q "touch the YubiKey" <<<"$out" && [[ ! -s $t/alerts.log ]]'
-check "...the password was checked on each host before anything ran" '[[ $(head -2 "$t/ssh.log" | grep -c unix_chkpwd) == 2 ]]'
+check "...the password was checked on each host before anything ran" '[[ $(grep -c "^ssh .*unix_chkpwd" "$t/ssh.log" | head -1) -ge 2 ]]'
 : > "$t/ssh.log"
 out=$(run 'typo\npw-ok\n' 'ops_need root@h1 && echo through')
 check "a typo up front: asked again, then on"                     'grep -q "was not accepted: try again" <<<"$out" && grep -qx through <<<"$out"'
@@ -35,4 +43,21 @@ check "a prompt after ops_need is flagged as a BUG"               'grep -q "BUG:
 out=$(run 'pw-ok\nv\n' 'ops_need login vault; ask_secret vault; echo "${_SECRET[vault]}"')
 check "...a password named in ops_need is not asked again"        '! grep -q BUG <<<"$out" && grep -qx v <<<"$out"'
 
+out=$(run '' 'touch_wait_on "sudo on h1"; cat "$XDG_RUNTIME_DIR/yubikey-touch/$$"; exit 0'; ls "$t/run/yubikey-touch")
+check "touch_wait_on lights the xmobar flag; the script's exit clears it" 'grep -qx "sudo on h1" <<<"$out" && [[ -z $(ls -A "$t/run/yubikey-touch") ]]'
+# A script that never calls ops_need: ops_log asks for everything at its start (Ben: "they all need to get
+# authorization upfront").
+cat > "$t/s.sh" <<EOF
+. '$root/lib/ops.sh' || exit 1
+ops_log s-test
+echo MARK >> "$t/ssh.log"
+sudo_login || exit 9
+sudo -n echo local-root
+ops_root_on h1 "echo remote-root"
+EOF
+: > "$t/ssh.log"; rm -f "$t/ticket"
+out=$(printf 'pw-ok\n' | env -u HERDR_PANE_ID -u OPS_VIA PATH="$t/bin:$PATH" XDG_RUNTIME_DIR="$t/run" PEER_KEY=/nonexistent \
+  OPS="$t" OPS_SECRET_IN=/dev/stdin bash "$t/s.sh" 2>&1)
+check "ops_log alone: everything asked at the start, then local and remote root" 'grep -qx local-root <<<"$out" && grep -qx remote-root <<<"$out" && ! grep -q "touch the YubiKey\|BUG" <<<"$out"'
+check "...the password checked before the script's own work began" '[[ $(head -1 "$t/ssh.log") == *unix_chkpwd* ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

@@ -21,7 +21,27 @@ fail()   { _OPS_FAIL=$*; printf '%s!!!  ❌ FAILED: %s%s\n' "$_R" "$*" "$_0"; ex
 nogo()   { printf '%s!!!  ❌ NO-GO: %s%s\n' "$_R" "$*" "$_0"; }   # a blocker found by a check that goes on to the next (fail stops)
 finish() { printf '\n%s🎉 %s%s\n' "$_G" "$*" "$_0"; }
 # ops_log NAME: everything from here also goes to $OPS/NAME.log, colours kept (read it with `less -R`).
-ops_log() { OPS_LOG=$OPS/$1.log; OPS_COLOR=1; _ops_colors; exec > >(tee -a "$OPS_LOG") 2>&1; step "🦄 start (log: $OPS_LOG)"; }
+ops_log() { OPS_LOG=$OPS/$1.log; OPS_COLOR=1; _ops_colors; exec > >(tee -a "$OPS_LOG") 2>&1; step "🦄 start (log: $OPS_LOG)"; _ops_upfront; }
+# _ops_upfront: every script asks for its rights at its start, then runs unattended (Ben 2026-12-09, fleet 75: "another
+# ops script was waiting to ask for credentials. they all need to get authorization upfront"). It reads the script
+# itself: root here (sudo, sudo_login) = the sudo ticket now, kept fresh in the background; ops_root_on = the login
+# password, checked now and used on every host later; ask_secret/with_secret NAME = that password now. OPS_UPFRONT=0
+# turns it off (a script that calls ops_need itself is fine either way).
+_ops_upfront() {
+  local f=$0 need=() k
+  [[ ${OPS_UPFRONT:-1} == 1 && -r $f ]] || return 0
+  if grep -qE '(^|[;&|({[:space:]])(sudo|sudo_login)([[:space:]]|$)' "$f"; then
+    step "🔑 asking now, so the rest runs unattended"
+    sudo_login || fail "no sudo here: nothing done"
+    ( while kill -0 $$ 2>/dev/null; do sudo -n -v 2>/dev/null; sleep 60; done ) >/dev/null 2>&1 &
+  fi
+  grep -qE '(^|[^_[:alnum:]])ops_root_on[[:space:]]' "$f" && need+=(login)
+  for k in $(grep -oE '(ask_secret|with_secret)[[:space:]]+[a-z]+' "$f" | awk '{print $2}' | sort -u); do
+    [[ -n ${SECRET_NAMES[$k]:-} ]] && need+=("$k")
+  done
+  (( ${#need[@]} )) && { step "🔑 asking now, so the rest runs unattended"; ops_need "${need[@]}"; }
+  _OPS_UPFRONT=1
+}
 
 # bar CUR TOTAL [LABEL]: a progress bar redrawn in place on the terminal; the finished bar is printed as a normal line
 # (so the log keeps it). Without a terminal (tests, cron) only the finished line appears.
@@ -128,7 +148,7 @@ ops_report() {
   ~/.local/bin/agent-prompt "$OPS_FROM" "[ops] Ben ran \$OPS/$(basename "$OPS_LOG" .log).sh: $how. Log: $OPS_LOG" >/dev/null 2>&1 \
     && printf '     ↩ told the agent that wrote this script (%s)\n' "$OPS_FROM"
 }
-trap 'rc=$?; forget_secrets; ops_report $rc' EXIT
+trap 'rc=$?; forget_secrets; touch_wait_off; ops_report $rc' EXIT
 
 # --- 3. retry -------------------------------------------------------------------------------------------------------
 # with_secret NAME TRIES CMD...: runs CMD with the secret on stdin. CMD exits 3 for "wrong password" (asked again, up to
@@ -197,7 +217,12 @@ ops_use_key() { [[ -n $OPS_VIA ]] && sh -c "$_USE_KEY" sh "$OPS_VIA"; }
 # to ask for yubikeys ... i'm not necessarily paying attention"; carbon's sudo timed out). The bell, an urgent desktop
 # notification when the key is on this machine, and 🔖 on the pane running the script (clears when he focuses it).
 # ponytail: no notification when the key is on another machine (OPS_VIA); micro takes no ssh in, so none is sent there.
+# touch_wait_on WHAT / touch_wait_off: the lime %yubikey% block in xmobar (dotfiles yubikey-xmobar; Ben 2026-12-09:
+# "can xmobar turn lime green when yubikey needs pressing?") while this script waits for a touch on this machine.
+touch_wait_on()  { local d=${XDG_RUNTIME_DIR:-/run/user/$UID}/yubikey-touch; mkdir -p "$d" 2>/dev/null && printf '%s\n' "$1" > "$d/$$"; }
+touch_wait_off() { rm -f "${XDG_RUNTIME_DIR:-/run/user/$UID}/yubikey-touch/$$" 2>/dev/null; return 0; }
 _touch_alert() {
+  [[ $1 == "$(uname -n)" ]] && touch_wait_on "sudo on $2"
   printf '\a'
   [[ $1 == "$(uname -n)" ]] && DISPLAY=${DISPLAY:-:0} notify-send -u critical -t 60000 "🔑 touch the YubiKey" \
     "sudo on $2 (${OPS_LOG:+$(basename "$OPS_LOG" .log)})" >/dev/null 2>&1 &
@@ -229,7 +254,7 @@ ops_root_on() {
       "${_Y:-}" "$_KEY_HOST" "$h" "${_0:-}"
     _touch_alert "$_KEY_HOST" "$h"
     ssh_fwd "$h" "$_KEY_SOCK" "sh -c $(printf '%q' "$_USE_KEY") sh $(printf '%q' "$_KEY_HOST") || exit 97
-      sudo -v || exit 97; sudo -n sh -c $(printf '%q' "$c")"; rc=$?
+      sudo -v || exit 97; sudo -n sh -c $(printf '%q' "$c")"; rc=$?; touch_wait_off
     (( rc == 97 )) || return $rc
     attn "no YubiKey touch at $_KEY_HOST: sudo on $h with the login password"
   else
@@ -255,11 +280,12 @@ ops_need() {
   _OPS_UPFRONT=1
 }
 sudo_login() {
+  [[ -n ${_OPS_UPFRONT:-} ]] && sudo -n true 2>/dev/null && return 0   # the ticket from the start (fleet 75)
   if [[ -z ${_OPS_UPFRONT:-} ]] && ops_use_key; then   # started from another machine: its key, one touch for the whole run
     sudo -k
     printf '%s👉 touch the YubiKey on %s when it blinks (sudo on %s)%s\n' "${_Y:-}" "$OPS_VIA" "$(uname -n)" "${_0:-}"
     _touch_alert "$OPS_VIA" "$(uname -n)"
-    sudo -v && sudo -n true 2>/dev/null; return
+    sudo -v && sudo -n true 2>/dev/null; local r=$?; touch_wait_off; return $r
   fi
   login_ok || return 3
   sudo -k
