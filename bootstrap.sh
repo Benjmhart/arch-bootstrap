@@ -6243,11 +6243,13 @@ EARLYOOM_ARGS=\"$EARLYOOM_ARGS\"" "earlyoom thresholds"; then
 # smartd (station-maintenance fleet 17): every disk it can read, with -n standby so a spun-down disk (media-center's USB
 # drives) is skipped rather than woken every 30 minutes. It logs to the journal; chores/fleet-health on micro reports
 # any warning from the last day. No mail: the fleet has no mailer. A retired disk (failing, kept unmounted, data left
-# on it) is skipped: one /dev/disk/by-id name per line in /etc/smartd.retired, a host-local file (fleet 39).
+# on it) is skipped by its /dev/disk/by-id name (fleet 39).
 configure_smartd() {
   pacman -Qq smartmontools >/dev/null 2>&1 || return 0
   local ign=""
-  [[ -r /etc/smartd.retired ]] && ign=$(awk 'NF && !/^#/ { printf "/dev/disk/by-id/%s -d ignore\n", $1 }' /etc/smartd.retired)$'\n'
+  case $HOSTNAME_SHORT in   # surfboard's games HDD: 1448 pending sectors, unmounted 2026-12-09 (surfboard 11)
+    surfboard) ign=$'/dev/disk/by-id/ata-ST1000LM035-1RK172_WKP9C14P -d ignore\n' ;;
+  esac
   if put_etc_file /etc/smartd.conf "# Written by arch-bootstrap (configure_smartd). Not edited by hand.
 ${ign}DEVICESCAN -a -n standby,q" "smartd: all disks but retired ones, spun-down ones left asleep"; then
     systemctl is-active --quiet smartd && run sudo systemctl reload smartd
