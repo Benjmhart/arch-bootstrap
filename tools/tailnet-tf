@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# tailnet-tf -- terraform for the tailnet (infra/tailnet, fleet 68), with state and plugins outside the repo.
+# tailnet-tf plan | apply | import ADDR ID | state list ...   (any terraform subcommand; init happens on first use)
+set -euo pipefail
+umask 077
+st=$HOME/.local/state/tailnet-tf
+mkdir -p "$st" && chmod 700 "$st"
+export TF_DATA_DIR=$st/data
+tf=(terraform -chdir="$(dirname "$(readlink -f "$0")")/../infra/tailnet")
+[[ -d $TF_DATA_DIR/providers ]] || "${tf[@]}" init -input=false -backend-config="path=$st/terraform.tfstate" >&2
+exec "${tf[@]}" "$@"
