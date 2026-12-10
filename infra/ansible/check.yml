@@ -30,7 +30,7 @@
         quiet: true
 
     - name: Commands present
-      shell: "for c in {{ cmds | join(' ') }}; do command -v $c >/dev/null || echo $c; done"
+      shell: "PATH=$HOME/.cargo/bin:$PATH; for c in {{ cmds | join(' ') }}; do command -v $c >/dev/null || echo $c; done"   # cargo games: not on a non-login PATH
       args: { executable: /bin/bash }
       register: missing
       changed_when: false
