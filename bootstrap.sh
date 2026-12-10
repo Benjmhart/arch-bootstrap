@@ -5760,6 +5760,12 @@ ExecStartPost=/usr/bin/iptables -I DOCKER-USER -i virbr0 -j ACCEPT
 ExecStartPost=/usr/bin/iptables -I DOCKER-USER -o virbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT" \
       "docker: libvirt guests past FORWARD DROP (next docker start)" && run sudo systemctl daemon-reload
   fi
+  # Published ports default to loopback (Ben 2026-12-10, fleet 77): `-p 5432:5432` had put multiclip's Postgres and
+  # Redis on the LAN past this firewall. Wider needs an explicit `-p 0.0.0.0:...`. Read at docker's next start (boot):
+  # no restart here, it would kill running CI containers.
+  if pacman -Qq docker >/dev/null 2>&1; then
+    put_etc_file /etc/docker/daemon.json '{ "ip": "127.0.0.1" }' "docker: published ports on 127.0.0.1 unless named (next docker start)"
+  fi
   return 0   # put_etc_file returns 1 for "already in place": without this, every run after the first ended stage 60 (beast-arch, 2026-10-24)
 }
 
