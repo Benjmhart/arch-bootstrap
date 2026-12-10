@@ -5745,9 +5745,11 @@ set_wireless_regdom() {
 STORE_CACHES="${STORE_CACHES:-vm-rehearsal fleet-run sccache}"
 setup_store() {
   sudo test -s /etc/cryptsetup-keys.d/store.key 2>/dev/null || return 0
-  local uuid ct fs c d
-  uuid=$(sudo blkid -l -t LABEL=store -o value -s UUID 2>/dev/null)
-  [[ -n $uuid && $(sudo blkid -o value -s TYPE -U "$uuid" 2>/dev/null) == crypto_LUKS ]] \
+  local uuid t ct fs c d
+  # udev's by-label link. Not `blkid -s TYPE -U`: -U prints the device, never the type (beast-arch 2026-12-09: the store
+  # was encrypted, then "no LUKS partition labelled store" on every run).
+  read -r t uuid < <(lsblk -dno FSTYPE,UUID /dev/disk/by-label/store 2>/dev/null)
+  [[ -n ${uuid:-} && ${t:-} == crypto_LUKS ]] \
     || { warn "store: key present but no LUKS partition labelled store -- not set up"; return 0; }
   ct="store UUID=$uuid /etc/cryptsetup-keys.d/store.key luks,discard,nofail"
   fs="/dev/mapper/store /srv/store ext4 nofail,noatime,x-systemd.device-timeout=10s 0 2"
