@@ -1,0 +1,66 @@
+# actual (fleet 77, Ben 2026-12-10): tailnet-only at https://budget.tail3f0ec6.ts.net. No published port: a tailscale sidecar
+# shares the app's network namespace and serves its port over HTTPS as node "budget" (tag:svc, reaches nothing).
+# Needs: tailnet HTTPS certificates on; the Nomad variable nomad/jobs ts_svc_key (reusable, ephemeral, pre-approved,
+# tag:svc auth key; Ben makes it). Data: docker volume actual on media-center (pinned there).
+job "actual" {
+  datacenters = ["home"]
+  constraint {
+    attribute = "${node.unique.name}"
+    value     = "media-center"
+  }
+  group "actual" {
+    restart {
+      attempts = 3
+      delay    = "30s"
+    }
+    task "actual" {
+      driver = "docker"
+      config {
+        image        = "actualbudget/actual-server:26.12.0-alpine"
+        volumes      = ["actual:/data"]
+        security_opt = ["no-new-privileges"]
+        pids_limit   = 512
+      }
+
+      resources {
+        cpu    = 500
+        memory = 512
+      }
+    }
+    task "tailscale" {
+      driver = "docker"
+      lifecycle {
+        hook    = "poststart"
+        sidecar = true
+      }
+      config {
+        image        = "tailscale/tailscale:v1.106.4"
+        network_mode = "container:actual-${NOMAD_ALLOC_ID}"
+        security_opt = ["no-new-privileges"]
+      }
+      env {
+        TS_HOSTNAME     = "budget"
+        TS_EXTRA_ARGS   = "--advertise-tags=tag:svc"
+        TS_STATE_DIR    = "/alloc/data/tailscale"
+        TS_USERSPACE    = "true"
+        TS_SERVE_CONFIG = "/local/serve.json"
+      }
+      template {
+        data        = "{{ with nomadVar \"nomad/jobs\" }}TS_AUTHKEY={{ .ts_svc_key }}{{ end }}"
+        destination = "secrets/ts.env"
+        env         = true
+      }
+      template {
+        data        = <<-JSON
+          {"TCP": {"443": {"HTTPS": true}},
+           "Web": {"$${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:5006"}}}}}
+        JSON
+        destination = "local/serve.json"
+      }
+      resources {
+        cpu    = 100
+        memory = 128
+      }
+    }
+  }
+}
