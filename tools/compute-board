@@ -59,7 +59,9 @@ def main():
         st = STATUS.get(j.get("JobStatus"), "?")
         cls = "r" if st == "held" else "g" if st == "running" else "y"
         rss = j.get("ResidentSetSize")
-        mem = f'{rss / 1048576:.1f} / {j.get("RequestMemory", 0) / 1024:.0f} GB' if rss else f'{j.get("RequestMemory", 0) / 1024:.0f} GB asked'
+        req = j.get("RequestMemory")   # an unevaluated expression comes back as a string (2026-12-09 crash)
+        req = f'{req / 1024:.0f}' if isinstance(req, (int, float)) else "?"
+        mem = f'{rss / 1048576:.1f} / {req} GB' if isinstance(rss, (int, float)) and rss else f'{req} GB asked'
         since = dur(now - j.get("EnteredCurrentStatus", now))
         why = f'<div class="warn">{E(j.get("HoldReason", "")[:220])}</div>' if st == "held" else ""
         rows.append(f'<tr><td>#{j["ClusterId"]}</td><td>{E(name(j))}{why}</td><td><span class="b {cls}">{st}</span></td>'
