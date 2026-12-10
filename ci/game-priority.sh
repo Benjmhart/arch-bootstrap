@@ -25,7 +25,10 @@ why() {
 # 2026-12-01 (/srv/games/ci), and a surf-test Rust build there held I/O pressure at 66-70 % "full" under the game. The
 # disk is dm-crypt on BFQ, so ci.slice's IOWeight=10 does not reach it (kcryptd writes it on CI's behalf); io.max on the
 # dm device does, at submission. CI_IO per direction while held; nothing on a machine without $CI_DISK.
-CI_DISK=${CI_DISK:-/dev/mapper/games} CI_IO=${CI_IO:-10M}
+# CI_DISK is whatever holds the runners' work dir (/var/lib/gha-runner, and surf-test's ~/.cache/surf-test beside it in
+# /home): a fixed /dev/mapper/games went stale when that drive was retired (surfboard 11, 2026-12-09), and a surf-test
+# build on /home stalled Sentient Gun 210-512 ms the next day with no I/O limit at all (2026-12-10).
+CI_DISK=${CI_DISK:-$(df --output=source /var/lib/gha-runner 2>/dev/null | tail -n +2)} CI_IO=${CI_IO:-10M}
 hold() {
   if [ -b "$CI_DISK" ]; then
     if [ "$1" ]; then set -- "$1" "$2" IOReadBandwidthMax="$CI_DISK $CI_IO" IOWriteBandwidthMax="$CI_DISK $CI_IO"
