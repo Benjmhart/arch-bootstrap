@@ -202,6 +202,7 @@ xmonad
 xmonad-contrib
 xorg-server
 xorg-server-xvfb     # off-screen X: agents open and screenshot GUI changes without taking the screen (Ben 2026-11-08)
+vulkan-swrast        # not: micro, media-center # lavapipe: Godot forward_plus (Vulkan) under xvfb for agent captures; a real display still picks the GPU (game-dev, 2026-12-10)
 xorg-xev
 xorg-xinit
 xorg-xrandr
