@@ -22,6 +22,7 @@ git init -q --bare -b main "$t/ab.git"; git clone -q "$t/ab.git" "$t/ab-seed" 2>
 cat > "$t/ab-seed/bootstrap.sh" <<'EOF'
 #!/bin/sh
 # stub: record how it was run, and use sudo the way run() does; fail on demand
+setup_nomad() { :; }   # what pre-flight reads as managed: setup_nomad, /etc/nomad.d/nomad.hcl, /etc/nomad.d/tls/
 { echo "args: $*"; echo "ignore: ${PACMAN_IGNORE:-}"; [ -t 0 ] && echo "tty: yes" || echo "tty: no"; sudo -n true && echo "sudo: cached" || echo "sudo: NOT cached"; } >> "$HOME/bootstrap.calls"
 [ -e "$HOME/bootstrap.sleep" ] && { date +%s.%N > "$HOME/bootstrap.start"; sleep 4; date +%s.%N > "$HOME/bootstrap.end"; }
 [ -e "$HOME/bootstrap.attn" ] && echo "!!   ATTENTION: $(cat "$HOME/bootstrap.attn")" >&2
@@ -489,6 +490,10 @@ mkdir -p "$t/home-h1/projects/arch-bootstrap/tools"; echo hand-made > "$t/home-h
 rm -f "$t/ticket"; printf "y\n" > "$t/answers"; : > "$t/ssh.log"; out=$(echo pw-ok | pf 2026-10-09 2>&1); rc=$?
 check "pre-flight: a different untracked file the push adds: NO-GO, named"  '(( rc != 0 )) && grep -q "NO-GO: h1: tools/newtool: an untracked file here" <<<"$out"'
 check "...h1 held, the others go ahead (fleet 39): h1 untouched"  'grep -q "held this push, the others go ahead: h1" <<<"$out" && ! grep -v " peer$" "$t/ssh.log" | grep -qE "^h1 (secrets-push|apply)"'
+abq=$(commit "$t/ab-seed" tools/newtool2 v1 "ab: add newtool2"); echo hand-made > "$H/projects/arch-bootstrap/tools/newtool2"
+rm -f "$t/ticket"; printf "y\n" > "$t/answers"; out=$(echo pw-ok | pf 2026-10-09 2>&1); rc=$?
+check "...on self: the whole push stops and records itself failed (decisions 2026-12-08)" '(( rc != 0 )) && [[ $(tail -1 "$H/.local/state/fleet/deploys.jsonl" | jq -r ".ok, .why, .kind") == $'"'"'false\npre-flight NO-GO\nfpush'"'"' ]]'
+rm -f "$H/projects/arch-bootstrap/tools/newtool2"
 echo v1 > "$t/home-h1/projects/arch-bootstrap/tools/newtool"
 out=$(fleet preflight 2>&1); rc=$?
 check "...the same file as incoming: pre-flight passes"        '(( rc == 0 )) && grep -q "ok .*pre-flight: every reachable machine" <<<"$out"'
@@ -506,6 +511,19 @@ echo saved >> "$t/home-h1/secrets/Passwords.kdbx"
 out=$(fleet preflight 2>&1); rc=$?
 check "...a saved vault on the vault host: not held"  '! grep -q "h1: secrets: uncommitted" <<<"$out"'
 git -C "$t/home-h1/secrets" checkout -q -- . 2>/dev/null; git -C "$t/home-h1/secrets" clean -qfd
+
+# ================= pre-flight: a root script in $OPS this push may undo (2026-12-10: the nomad TLS script, undone by the fpush)
+O=$t/home-h1/.local/state/ops; mkdir -p "$O" "$t/home-h1/.local/state/fleet"; touch -d "-1 hour" "$t/home-h1/.local/state/fleet/applied"
+printf 'echo x | sudo tee /etc/nomad.d/nomad.hcl\n' > "$O/h1-nomad-tls-20261210.sh"                 # waiting: no log
+printf 'install ca.pem /etc/nomad.d/tls/ca.pem\n' > "$O/h1-tls-ran-20261210.sh"; echo done > "$O/h1-tls-ran-20261210.log"   # ran after the apply
+printf 'did wrote /etc/nomad.d/nomad.hcl\n' > "$O/h1-old-20261201.log"; touch -d "-2 hours" "$O/h1-old-20261201.log"      # ran before it
+printf 'sudo tee /etc/other.conf\n' > "$O/h1-unrelated-20261210.sh"                                   # nothing bootstrap writes
+printf 'did wrote /etc/nomad.d/nomad.hcl\n' > "$O/h1-tls-ran-20261210.rehearse.log"                    # an agent's rehearsal
+out=$(fleet preflight 2>&1); rc=$?
+check "pre-flight: a waiting \$OPS script writing a managed /etc path: warned, named"  '(( rc == 0 )) && grep -q "ATTENTION: h1: \$OPS/h1-nomad-tls-20261210.sh (waiting for Ben) touches what bootstrap.sh writes: /etc/nomad.d/nomad.hcl" <<<"$out"'
+check "...one run since the last apply, under a managed dir: warned"  'grep -q "h1-tls-ran-20261210.sh (ran .*, after this machine.s last apply) .*: /etc/nomad.d/tls/ca.pem" <<<"$out"'
+check "...run before the last apply, unrelated, rehearsal: silent"  '! grep -qE "h1-old|h1-unrelated|rehearse" <<<"$out" && [[ $(grep -c "touches what bootstrap.sh writes" <<<"$out") == 2 ]]'
+rm -rf "$O"
 
 # ================= sudo locked by pam_faillock: said so, before the password is asked (micro, 2026-10-17)
 touch "$t/locked"

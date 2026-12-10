@@ -30,6 +30,8 @@
 #   fleet preflight               what `fleet push` checks first, before the password and the review: the archive (if
 #                                 the date moves), arch-bootstrap's own tests, and on every machine: answers over ssh, /
 #                                 has 5G, KeePassXC closed if the vault changes, no file the move would trip on
+#                                 (a warning: a root script in $OPS waiting or run since the last apply that
+#                                 writes what bootstrap.sh writes; the push would put origin's version back)
 #   fleet verify                  every machine now, one line each: at the approved snapshot, herdr + plugins
 #                                 alike, kernel, desk helpers, / free, failed units (also the end of a push)
 #   fleet rollback [all]          re-apply the previous approved snapshot: micro only, or every
@@ -633,6 +635,7 @@ repos_report() {
 attention_report() {
   local h lines any=0
   echo; echo "=== needs you (ATTENTION lines from each machine's run)"
+  for lines in "${OPS_WARN[@]}"; do any=1; attn "pre-flight: $lines"; done
   for h in "$SELF" "${hosts[@]}"; do
     [[ -f $STATE/apply-$h.log ]] || continue
     lines=$(sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' "$STATE/apply-$h.log" | grep -o 'ATTENTION: .*' | sort -u)
@@ -771,15 +774,35 @@ while read -r r blob p; do
     else echo "stop arch-bootstrap $p: edited here, and the push changes it"; fi
   else echo "stop $p: an untracked file here, and the push adds a different one"; fi
 done'
+# PRE_OPS: Ben's root scripts in $OPS that this push may undo, one line each "<name> <state> <tokens>": waiting (a .sh, no
+# .log yet) or run since this machine's last apply (.log newer than fleet/applied); tokens = the /etc paths and setup_*
+# names in the script and its log (a script deleted once read leaves only its log). 2026-12-10: Ben ran
+# beast-arch-nomad-tls-20261210.sh (TLS into /etc/nomad.d/nomad.hcl on 4 machines) at 09:21; the 09:22 fpush wrote
+# origin's setup_nomad (no TLS) back on 3. Rehearsal and dry-run logs are skipped.
+PRE_OPS='cd ~/.local/state/ops 2>/dev/null || exit 0; a=~/.local/state/fleet/applied
+for b in $(ls -- *.sh *.log 2>/dev/null | sed -E "s/\.(sh|log)$//" | sort -u); do
+  case $b in *.rehearse|*-dry) continue ;; esac
+  if [[ -f $b.sh && ! -f $b.log ]]; then s=waiting
+  elif [[ -f $b.log && -f $a && $b.log -nt $a ]]; then s=ran-$(date -r "$b.log" +%m-%d_%H:%M)
+  else continue; fi
+  echo "$b $s $(cat -- "$b.sh" "$b.log" 2>/dev/null | grep -aoE "/etc/[A-Za-z0-9._@/+-]+|setup_[a-z0-9_]+" | sed "s/\.$//" | sort -u | tr "\n" " ")"
+done'
+# ops_overlap <managed> <tokens...>: the tokens bootstrap.sh also writes (an exact path or function, or a path under a
+# directory it names). ponytail: text match, so a script that only READS a managed path warns too; warn, never hold.
+ops_overlap() { local m=$1 x y hits=""; shift
+  for x; do while IFS= read -r y; do [[ $x == "$y" || ( $y == */ && $x == "$y"* ) ]] && { hits+="$x "; break; }; done <<<"$m"; done
+  echo "${hits% }"; }
+OPS_WARN=()
 # A blocker on one machine holds only that machine (Ben 2026-12-07, fleet 39: surfboard's full / stopped the whole fpush);
 # held[] goes to push, which reports it as "held" (not ok). A blocker on $SELF, or one for the whole fleet, stops all.
 declare -A held=()
 hold() { nogo "$1: $2"; held[$1]+="${held[$1]:+; }$2"; }
 preflight() {
-  local h r k v out base list off vault=0 n=0; local -A T=() P=()
+  local h r k s v out base list off managed vault=0 n=0; local -A T=() P=()
   local -a last=()
   for r in ab dot sec; do gitr $r fetch -q origin || { nogo "$(title $r): fetch failed"; n=$((n+1)); }; done
   T[ab]=$(gitr ab rev-parse origin/main); T[dot]=$(gitr dot rev-parse origin/master)
+  managed=$(gitr ab show "${T[ab]}:bootstrap.sh" 2>/dev/null | grep -oE '/etc/[A-Za-z0-9._@/+-]+|^setup_[a-z0-9_]+\(\)' | sed 's/\.$//; s/()$//' | sort -u)
   [[ -s $SNAPS ]] && read -r -a last < <(tail -1 "$SNAPS")
   # The packages stage syncs from the dated archive (pacoloco on media-center only proxies it). With the archive down
   # (2026-11-21, 9+ hours) a machine keeps the date it already synced, but a NEW date cannot reach anyone.
@@ -827,6 +850,13 @@ PRE_LIST")
         note) note "$h: $v" ;;
       esac; done <<<"$out"
     fi
+    # Root scripts this push may undo: a warning, not a hold (Ben may mean it; fleet 39, 2026-12-10).
+    while read -r k s v; do
+      [[ -n $k ]] && v=$(ops_overlap "$managed" $v) && [[ -n $v ]] || continue
+      [[ $s == waiting ]] && s="waiting for Ben" || s="ran ${s#ran-}, after this machine's last apply"
+      OPS_WARN+=("$h: \$OPS/$k.sh (${s/_/ }) touches what bootstrap.sh writes: $v -- this push writes arch-bootstrap ${T[ab]:0:7}'s version; check it carries the script's change, or run the script again after the push")
+      attn "${OPS_WARN[-1]}"
+    done < <(pre_run "$h" "$PRE_OPS")
     [[ -z ${held[$h]:-} ]] && ok "$h: checked"
   done
   [[ -n ${held[$SELF]:-} ]] && n=$((n+1))   # micro applies first and records the snapshot: nothing goes without it
@@ -856,15 +886,19 @@ net_wait() { local i; for i in {1..30}; do getent hosts github.com >/dev/null &&
 # One line per fpush / rollback in $STATE/deploys.jsonl, for tools/dora's change failure rate and time to restore
 # (station-maintenance fleet 63; Ben 2026-12-01: "implement and optimize for dora metrics"). ok = every machine ok
 # or skipped as offline / already there.
-record_deploy() {  # record_deploy <kind> <started> <ab> <dot> <sec>
+# A push that stops before any apply (pre-flight NO-GO, its tests) records itself too, with why: decisions.md 2026-12-08,
+# "every time ... the script doesn't finish successfully it's a failure" (before 2026-12-10 those lines were added by hand).
+record_deploy() {  # record_deploy <kind> <started> <ab> <dot> <sec> [why: stopped before any apply]
   local h hosts_json='{}' ok=true
+  [[ -n ${6:-} ]] && ok=false
   for h in "${!result[@]}"; do
     hosts_json=$(jq -c --arg h "$h" --arg r "${result[$h]}" '. + {($h): $r}' <<<"$hosts_json")
     [[ ${result[$h]} == ok || ${result[$h]} == skip* ]] || ok=false
   done
   jq -nc --arg k "$1" --arg s "$2" --arg f "$(date -Iseconds)" --arg ab "$3" --arg dot "$4" --arg sec "$5" \
      --argjson ok "$ok" --argjson hosts "$hosts_json" \
-     '{kind:$k, started:$s, finished:$f, ab:$ab, dot:$dot, sec:$sec, ok:$ok, hosts:$hosts}' >> "$STATE/deploys.jsonl" || true
+     --arg why "${6:-}" '{kind:$k, started:$s, finished:$f, ab:$ab, dot:$dot, sec:$sec, ok:$ok, hosts:$hosts}
+     + (if $why == "" then {} else {why:$why} end)' >> "$STATE/deploys.jsonl" || true
 }
 
 cmd=${1:-status}; shift || true
@@ -922,7 +956,8 @@ push)
   [[ -t 1 ]] && clear
   stamp approved; n_sum=${#SUMMARY[@]}
   echo "approved: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}. The rest runs unattended."
-  stamp preflight; preflight || exit 1   # nothing sent anywhere yet
+  declare -A result=()
+  stamp preflight; preflight || { [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec" "pre-flight NO-GO"; exit 1; }   # nothing sent anywhere yet
   declare -A result=() secrets_bad=()
 
   # 0. A machine the tailnet shows offline (surfboard in Windows or off, 2026-10-23) is skipped and reported, not failed:
@@ -948,7 +983,7 @@ push)
   [[ -t 1 ]] && clear
   # Pre-flight on the arch-bootstrap commit about to go out (station-maintenance fleet 11): its own tests/stage-steps
   # against its own bootstrap.sh. Catches a function that would end a stage on a failed `a && b` (beast-arch, 2026-11-08).
-  stamp tests; ab_tests "$ab" "$dot" || die "pre-flight failed (above): nothing applied"
+  stamp tests; ab_tests "$ab" "$dot" || { [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec" "arch-bootstrap's own tests failed"; die "pre-flight failed (above): nothing applied"; }
   echo "fpush: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7} -> $SELF, then ${hosts[*]}"
   changed_start "$b_ab" "$b_dot" "$ab" "$dot"
 
