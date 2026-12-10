@@ -1002,6 +1002,12 @@ push)
   for h in "${order[@]}"; do
     [[ ${result[$h]:-} == "skip (offline"* || ${result[$h]:-} == held* ]] && { echo "skip  $h: ${result[$h]}"; continue; }
     out=$(on "$h" secrets-push 2>&1); rc=$?; echo "$out"
+    if (( rc )) && [[ $out =~ VAULT-DIVERGED\ (same|differs) ]]; then   # Ben 2026-12-10: ask, then commit + push from there
+      if [[ ${BASH_REMATCH[1]} == same ]]; then q="the vault there is byte-identical to origin's: drop $h's duplicate commit"
+      else q="the vault there DIFFERS from origin's: put $h's vault on top (origin's stays in git history)"; fi
+      line_mode "$IN"; printf '%s: %s? [y/N] ' "$h" "$q"; IFS= read -r ans <&3 || ans=
+      if [[ $ans == y || $ans == Y ]]; then out=$(on "$h" secrets-push keep-local 2>&1); rc=$?; echo "$out"; fi
+    fi
     (( rc == 0 )) || secrets_bad[$h]=$(tail -1 <<<"$out")
   done
   if (( ${#secrets_bad[@]} )); then for h in "${!secrets_bad[@]}"; do SUMMARY+=("secrets   $h FAILED, it will not be updated: ${secrets_bad[$h]#FAIL  secrets: }"); done

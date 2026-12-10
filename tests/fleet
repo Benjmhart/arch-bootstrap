@@ -211,6 +211,20 @@ git -C "$S2" pull -q; echo k-local > "$S2/ssh/keys"; git -C "$S2" commit -qam lo
 check "diverged on the same file: error, rebase aborted" '! sp h2 >/dev/null; grep -q "the rebase conflicts" <<<"$(sp h2)" && [[ $(cat "$S2/ssh/keys") == k-local && ! -d $S2/.git/rebase-merge ]]'
 git -C "$S2" reset -q --hard '@{u}'; echo k-x > "$S2/ssh/keys"; git -C "$S2" commit -qam x; commit "$t/sec-seed" Passwords.kdbx v4 x >/dev/null
 check "diverged and origin changed the vault: error"   '! sp h2 >/dev/null; grep -q "the vault is never merged" <<<"$(sp h2)"'
+# the vault host diverged over the vault (2026-12-10: the same save committed twice): fpush asks Ben, then keep-local
+git -C "$S1" pull -q; cur=$(cat "$S1/Passwords.kdbx"); commit "$t/sec-seed" Passwords.kdbx "$cur-twice" x >/dev/null
+echo "$cur-twice" > "$S1/Passwords.kdbx"; git -C "$S1" commit -qam "h1 save"
+check "vault host, same vault both sides: VAULT-DIVERGED same, refused" 'o=$(sp h1); ! sp h1 >/dev/null; grep -q "VAULT-DIVERGED same" <<<"$o"'
+check "...keep-local drops the duplicate, nothing pushed"     'o=$(fa h1 secrets-push keep-local 2>&1); grep -q "dropped the duplicate" <<<"$o" && [[ $(git -C "$S1" rev-parse HEAD) == $(git -C "$S1" rev-parse "@{u}") ]]'
+commit "$t/sec-seed" Passwords.kdbx v-origin x >/dev/null; echo v-mine > "$S1/Passwords.kdbx"; git -C "$S1" commit -qam "h1 save 2"
+check "vault host, different vaults: VAULT-DIVERGED differs"  'grep -q "VAULT-DIVERGED differs" <<<"$(sp h1)"'
+o=$(fa h1 secrets-push keep-local 2>&1); [[ -n ${DEBUG:-} ]] && echo "KL: $o"
+check "...keep-local: pushed"            'grep -q "committed and pushed h1" <<<"$o"'
+git -C "$t/sec-seed" pull -q 2>&1 | head -3
+check "...origin now has h1's vault"   '[[ $(cat "$t/sec-seed/Passwords.kdbx") == v-mine ]]'
+check "...origin's vault kept in history" '[[ $(git -C "$t/sec-seed" show HEAD~1:Passwords.kdbx) == v-origin ]]'
+check "keep-local off the vault host: still refused"          '! fa h2 secrets-push keep-local >/dev/null 2>&1 || [[ -z $(git -C "$S2" log "@{u}..HEAD") ]]'
+git -C "$S2" pull -q
 git -C "$S2" reset -q --hard '@{u}'; echo dirty >> "$S2/Passwords.kdbx"
 check "uncommitted vault off the vault host: error"     '! sp h2 >/dev/null; grep -q "uncommitted changes on h2: Passwords.kdbx" <<<"$(sp h2)"'
 git -C "$S2" checkout -q -- Passwords.kdbx

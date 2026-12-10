@@ -21,6 +21,8 @@
 #                                    diverged -> rebased + pushed only if origin left the vault
 #                                      alone and nothing conflicts (a conflict aborts); else error
 #                                    any other uncommitted change -> error
+#                                  On the vault host a diverged vault prints VAULT-DIVERGED same|differs:
+#                                  tools/fleet asks Ben, and on yes sends `secrets-push keep-local`.
 #                                  Exit 1 = out of sync: the push skips this machine.
 #   apply <ab> <dot> <sec> [stage ...|keys]
 #                                  move arch-bootstrap, the dotfiles and secrets to exactly those
@@ -74,7 +76,12 @@ secrets_push() {
     die "secrets: $HOST has unpushed $VAULT commits -- the vault's source of truth is $VAULT_HOST; redo the change there"
   fi
   if (( ahead && behind )); then
-    touches "$incoming" && die "secrets: diverged on $HOST ($ahead ahead, $behind behind) and origin changed $VAULT -- the vault is never merged; sort it out by hand"
+    if touches "$incoming"; then
+      [[ $HOST == "$VAULT_HOST" && ${1:-} == keep-local ]] && { keep_local; return; }
+      local same=differs; [[ $("${g[@]}" rev-parse "HEAD:$VAULT") == $("${g[@]}" rev-parse "@{u}:$VAULT") ]] && same=same
+      [[ $HOST == "$VAULT_HOST" ]] && echo "VAULT-DIVERGED $same"   # tools/fleet asks Ben, then sends keep-local
+      die "secrets: diverged on $HOST ($ahead ahead, $behind behind) and origin changed $VAULT ($HOST's vault $same from origin's) -- the vault is never merged; sort it out by hand"
+    fi
     "${g[@]}" rebase -q '@{u}' >/dev/null 2>&1 || { "${g[@]}" rebase --abort 2>/dev/null
       die "secrets: diverged on $HOST ($ahead ahead, $behind behind) and the rebase conflicts -- nothing changed; sort it out by hand"; }
     echo "did   secrets: rebased $ahead local commit(s) onto origin on $HOST"
@@ -85,6 +92,22 @@ secrets_push() {
   else
     echo "ok    secrets: nothing to push from $HOST"
   fi
+}
+
+# keep_local: Ben approved it in fpush (2026-12-10: "it should prompt me to approve a commit and push from that machine").
+# Only on the vault host, only when its own unpushed commits touch nothing but the vault: origin's history is kept and
+# this machine's vault goes on top as one new commit (none when the two are byte-identical). Origin's vault stays in
+# git history, so nothing is lost.
+keep_local() {
+  local g=(git -C "$SECRETS") v; v=$(mktemp)
+  [[ $("${g[@]}" diff --name-only '@{u}...HEAD') == "$VAULT" ]] || die "secrets: $HOST's own commits change more than $VAULT -- sort it out by hand"
+  cp -p "$SECRETS/$VAULT" "$v"
+  "${g[@]}" reset -q --hard '@{u}' && cp -p "$v" "$SECRETS/$VAULT"; rm -f "$v"
+  if "${g[@]}" diff --quiet -- "$VAULT"; then echo "did   secrets: $HOST's vault was the same as origin's: dropped the duplicate commit(s)"; return; fi
+  "${g[@]}" commit -q -m "$VAULT: saved $(date -r "$SECRETS/$VAULT" '+%F %H:%M') on $HOST, kept over origin's (Ben approved in fpush)" -- "$VAULT" \
+    || die "secrets: could not commit $HOST's vault"
+  "${g[@]}" push -q origin HEAD || die "secrets: push failed on $HOST"
+  echo "did   secrets: committed and pushed $HOST's vault on top of origin's"
 }
 
 # json_ok <file...>: every .json among them parses and repeats no key in any object (two edits that each add the same
@@ -225,7 +248,7 @@ case ${req[0]:-} in
                 for p in $(awk -v h="$HOST" '$1 == h { print $2 }' "$REPO/holds" 2>/dev/null); do
                   echo "hold $p $(pacman -Q "$p" 2>/dev/null | cut -d' ' -f2) repo"; done
                 cat "$STATE/applied" 2>/dev/null || echo "none"; exit 0 ;;
-  secrets-push) secrets_push; exit 0 ;;
+  secrets-push) secrets_push "${req[1]:-}"; exit 0 ;;   # keep-local: see keep_local
   canary)       cat "$STATE/canary" 2>/dev/null || echo none; exit 0 ;;   # the KVM host's last VM canary (fleet 11)
   repos)        repo_report; exit 0 ;;
   pkgs)         pacman -Q; exit 0 ;;   # for the fleet's cache warm-up before the parallel apply (fleet 63)
