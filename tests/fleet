@@ -359,7 +359,7 @@ rm -f "$t/ticket"; printf 'p\ny\n\ny\n' > "$t/answers"   # print the changes, ta
 out=$(echo pw-ok | pf 2026-10-09 2>&1); rc=$?
 check "bump: offers the newest day, kernel listed to watch"  '(( rc == 0 )) && grep -q "move the date 2026-10-02 -> 2026-10-09" <<<"$out" && grep -q "^        linux 7.2.8.arch1-2 -> 7.2.9.arch1-1" <<<"$out"'
 check "...asked up front: the date question before the secrets push (fleet 75)" 'awk "/move the date/ { d = NR } /=== secrets/ { s = NR } END { exit !(d && s && d < s) }" <<<"$out"'
-check "...timing.log stamps every phase, in order"          '[[ $(awk "/^==/ { s = \"\"; next } { s = s \" \" \$2 } END { print substr(s, 2) }" "$H/.local/state/fleet/timing.log") == "unlock date preflight asked secrets holds review approved apply end" ]]'
+check "...timing.log stamps every phase, in order"          '[[ $(awk "/^==/ { s = \"\"; next } { s = s \" \" \$2 } END { print substr(s, 2) }" "$H/.local/state/fleet/timing.log") == "unlock date review approved preflight secrets holds tests apply end" ]]'
 check "...p prints every change of OUR packages only"        'grep -q "  foo 1.0-1 -> 1.1-1$" <<<"$out" && ! grep -q "other 1-1" <<<"$out"'
 check "...the new date is a commit, in the review"           'grep -q "^  A[0-9]  .*packages: archive 2026-10-09 (3 package changes" <<<"$out" && [[ $(git -C "$t/home-h1/projects/arch-bootstrap" show HEAD:repo-date) == 2026-10-09 ]]'
 check "...the AUR pins moved IN the date commit"             'grep -q "^pkg-a 2222" "$t/home-h1/projects/arch-bootstrap/pkglist-aur.txt" && c=$(git -C "$t/home-h1/projects/arch-bootstrap" log -1 --format=%H -- repo-date) && [[ $(git -C "$t/home-h1/projects/arch-bootstrap" show --format= --name-only "$c" | sort | tr "\n" " ") == "pkglist-aur.txt repo-date " ]]'
@@ -483,10 +483,10 @@ check "a DIFFERENT untracked file still stops it, file kept"   '(( rc != 0 )) &&
 rm -f "$H/.local/bin/other"
 
 
-# ================= pre-flight (fleet 43): a file the move would trip on stops the push before the password
+# ================= pre-flight (fleet 43): a file the move would trip on stops that machine (after the review since fleet 75)
 git -C "$t/ab-seed" pull -q; abp=$(commit "$t/ab-seed" tools/newtool v1 "ab: add newtool")
 mkdir -p "$t/home-h1/projects/arch-bootstrap/tools"; echo hand-made > "$t/home-h1/projects/arch-bootstrap/tools/newtool"
-: > "$t/ssh.log"; out=$(echo pw-ok | fleet push 2>&1); rc=$?
+rm -f "$t/ticket"; printf "y\n" > "$t/answers"; : > "$t/ssh.log"; out=$(echo pw-ok | pf 2026-10-09 2>&1); rc=$?
 check "pre-flight: a different untracked file the push adds: NO-GO, named"  '(( rc != 0 )) && grep -q "NO-GO: h1: tools/newtool: an untracked file here" <<<"$out"'
 check "...h1 held, the others go ahead (fleet 39): h1 untouched"  'grep -q "held this push, the others go ahead: h1" <<<"$out" && ! grep -v " peer$" "$t/ssh.log" | grep -qE "^h1 (secrets-push|apply)"'
 echo v1 > "$t/home-h1/projects/arch-bootstrap/tools/newtool"
