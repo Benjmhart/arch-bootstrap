@@ -13,19 +13,19 @@ mkdir -p "$t/sec/nomad" && (cd "$t/sec/nomad" && nomad tls ca create >/dev/null 
   nomad tls cert create -server -ca nomad-agent-ca.pem -key nomad-agent-ca-key.pem >/dev/null 2>&1 &&
   mv nomad-agent-ca.pem ca.pem && mv global-server-nomad.pem "$(uname -n).pem" && mv global-server-nomad-key.pem "$(uname -n)-key.pem" &&
   nomad operator gossip keyring generate > gossip.key) || { echo "FAIL  making a test CA"; exit 1; }
-for case in "100.64.0.1|192.168.1.0/24|true" "100.64.0.9||false"; do
-  IFS='|' read -r ts lan want <<<"$case"
+for case in "100.64.0.1|192.168.1.0/24|true|small|memory_total_mb   = 2048" "100.64.0.9||false|nohost|node_pool = \"nohost\""; do
+  IFS='|' read -r ts lan want kind expect <<<"$case"
   rm -rf "$t/cfg"; mkdir "$t/cfg"
-  out=$(T=$t TS=$ts LAN=$lan bash -c '
+  out=$(T=$t TS=$ts LAN=$lan KIND=$kind bash -c '
     DRY_RUN=1; have() { true; }; warn() { echo "WARN $*"; }; ok() { :; }; did() { :; }; run() { :; }
     sudo() { "$@"; }; tailscale() { echo "$TS"; }; SECRETS_DIR=$T/sec
     put_etc_file() { [[ $1 == */nomad.hcl ]] && printf "%s\n" "$2" > "$T/cfg/nomad.hcl"; return 0; }
-    source "$T/fn.sh"; NOMAD_SERVERS="100.64.0.1 100.64.0.2 100.64.0.3" NOMAD_LAN=$LAN setup_nomad
+    source "$T/fn.sh"; NOMAD_SERVERS="100.64.0.1 100.64.0.2 100.64.0.3" NOMAD_LAN=$LAN NOMAD_NOHOST=$([[ $KIND == nohost ]] && uname -n) NOMAD_SMALL=$([[ $KIND == small ]] && uname -n) setup_nomad
     sed -i "s|/etc/nomad.d/tls/ca.pem|$T/sec/nomad/ca.pem|; s|/etc/nomad.d/tls/agent.pem|$T/sec/nomad/$(uname -n).pem|; s|/etc/nomad.d/tls/agent-key.pem|$T/sec/nomad/$(uname -n)-key.pem|" "$T/cfg/nomad.hcl"
     printf "data_dir = \"%s\"\nserver {\n  encrypt = \"%s\"\n}\n" "$T/data" "$(cat "$T/sec/nomad/gossip.key")" > "$T/cfg/data.hcl"
     nomad config validate "$T/cfg" 2>&1' )
-  if [[ $out == *"Configuration is valid"* && $out != *mTLS* ]] && grep -q "enabled          = $want" "$t/cfg/nomad.hcl"; then
-    echo "pass  $ts server=$want lan=${lan:-none}"
+  if [[ $out == *"Configuration is valid"* && $out != *mTLS* ]] && grep -q "enabled          = $want" "$t/cfg/nomad.hcl" && grep -qF "$expect" "$t/cfg/nomad.hcl"; then
+    echo "pass  $ts server=$want lan=${lan:-none} $kind"
   else fail=1; echo "FAIL  $ts server=$want lan=${lan:-none}"; sed 's/^/        /' <<<"$out" | tail -8; fi
 done
 # no cert for this host: nothing written
