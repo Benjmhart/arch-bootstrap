@@ -1,6 +1,7 @@
 #!/bin/bash
 # condor/setup.sh ROLE CM TARBALL [RUNNER_TGZ] -- as root, from arch-bootstrap's setup_condor (station-maintenance fleet 64).
-# ROLE cm (central manager + submit + execute: beast-arch) or execute. CM = the central manager's tailnet address.
+# ROLE cm (central manager + submit + execute: beast-arch), execute, or submit (submit only: media-center, fleet 64).
+# CM = the central manager's tailnet address.
 # TARBALL = the HTCondor tarball, already signature- and checksum-checked by the caller. RUNNER_TGZ = the GitHub Actions
 # runner (checked too): execute hosts run CI as the `ci` user from /opt/actions-runner.
 # Changes only what differs, and never restarts a running condor (that would evict its jobs): config changes go in by
@@ -84,11 +85,19 @@ sed 's#^RELEASE_DIR *=.*#RELEASE_DIR = /opt/condor/usr#; s#^LOCAL_CONFIG_DIR *=.
 {
   echo "# Written by arch-bootstrap (condor/setup.sh, station-maintenance fleet 64). Edit there, not here."
   echo "CONDOR_HOST = $cm"; echo "NETWORK_INTERFACE = $me"; echo "USE_SHARED_PORT = True"
-  echo "UID_DOMAIN = fleet"; echo "TRUST_UID_DOMAIN = True"; echo "SOFT_UID_DOMAIN = True"
+  if [ "$role" = submit ]; then
+    # Isolated (Ben 2026-12-10): media-center's jobs run as nobody on the execute hosts (another UID_DOMAIN than
+    # theirs), so its torrent client, which runs as ben there, cannot reach ben's account elsewhere. Its daemons check
+    # tokens against its own key (MEDIA): the pool's key never leaves beast-arch. Its pool token is scoped to a schedd
+    # (ADVERTISE_SCHEDD/MASTER, READ): it cannot pose as an execute host and receive CI jobs.
+    # ponytail: holds against a user-level compromise; root on media-center could still forge a job's UID domain.
+    echo "UID_DOMAIN = media"; echo "SEC_TOKEN_ISSUER_KEY = MEDIA"
+  else echo "UID_DOMAIN = fleet"; echo "TRUST_UID_DOMAIN = True"; echo "SOFT_UID_DOMAIN = True"; fi
   echo "FILESYSTEM_DOMAIN = \$(FULL_HOSTNAME)"; echo "EXECUTE = $ex"
   if [ "$role" = cm ]; then echo "use role:get_htcondor_central_manager"; echo "use role:submit"; echo "use role:execute"
+  elif [ "$role" = submit ]; then echo "use role:get_htcondor_submit"
   else echo "use role:get_htcondor_execute"; fi
-  echo "use FEATURE : PartitionableSlot"
+  [ "$role" = submit ] || echo "use FEATURE : PartitionableSlot"
   echo "FleetHost = \"$h\""; echo "HasKVM = $([ -e /dev/kvm ] && echo True || echo False)"
   echo "HasTestVMs = $([ "$h" = surfboard ] && echo True || echo False)"; echo "HasCI = $([ $ci = yes ] && echo True || echo False)"
   # CI jobs at once (each asks 4 CPUs, 8 GB): beast-arch (16 CPUs) ran three repo runners side by side before HTCondor;
@@ -165,6 +174,8 @@ systemctl is-enabled -q condor-desk || systemctl enable -q --now condor-desk
 if ! systemctl is-active -q condor; then
   [ -s /etc/condor/tokens.d/fleet-pool ] || [ "$role" = cm ] || said "no pool token yet (/etc/condor/tokens.d/fleet-pool): this host joins once it has one"
   systemctl enable -q --now condor; said "started"
+elif [ -n "${changed:-}" ] && [ "$role" = submit ]; then
+  /opt/condor/usr/sbin/condor_reconfig >/dev/null && said "reconfigured"
 elif [ -n "${changed:-}" ]; then
   /opt/condor/usr/sbin/condor_reconfig >/dev/null && said "reconfigured (jobs keep running)"
   # A new or changed machine resource (CiSlots) needs the startd restarted: only while it runs no job, else at the next idle fpush.

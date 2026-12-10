@@ -5369,7 +5369,7 @@ start_dotfile_user_units() {
 
 # HTCondor: the tailnet's job scheduler, the person at each machine first (station-maintenance fleet 64; Ben 2026-12-03
 # "lets try HTCondor", 2026-12-04 "let's migrate ci to use condor jobs"). CONDOR_ROLE (bootstrap.conf): cm on the
-# central manager, execute on the others, empty = none. CONDOR_CM = the central manager's tailnet address. The 26.0 LTS
+# central manager, execute on the others, submit = submit only (media-center: its jobs run as nobody), empty = none. CONDOR_CM = the central manager's tailnet address. The 26.0 LTS
 # tarball is checked against the OSG 26 signing key's signature and its checksum before root sees it. CONDOR_CI=yes
 # also installs the `ci` user and the Actions runner; on the cm, CI_CONDOR_REPOS turns on ci-condor (queued GitHub
 # jobs as HTCondor jobs), with the token Ben stored in ~/.config/ci-condor/github-token.
