@@ -323,3 +323,29 @@ keyring_unlock() {
 keyring_locked() {  # true / false / ?
   ssh -o BatchMode=yes "$1" 'busctl --user get-property org.freedesktop.secrets /org/freedesktop/secrets/collection/login org.freedesktop.Secret.Collection Locked 2>/dev/null | cut -d" " -f2' 2>/dev/null || echo "?"
 }
+
+# --- 6. rehearsal ---------------------------------------------------------------------------------------------------
+# OPS_REHEARSE=1 bash $OPS/x.sh: the agent's own dry run, before the script reaches Ben (Ben 2026-12-10: "agents should
+# be allowed to run the rehearsals"; two scripts stopped on bugs on 2026-12-09). No root, no password, no touch, no
+# report: sudo, sudo_login, ops_root_on, ops_need, the password asks and ops_do print what they would do and succeed.
+# Everything else runs for real as the agent's user. So a script keeps every change inside sudo / ops_root_on / ops_do,
+# and its read-only guards outside them; a guard that needs root goes in ops_check (as the user in a rehearsal).
+# The log is NAME.rehearse.log; `ops` marks a script ✓ when that log ends in 🎉.
+ops_do()    { "$@"; }                                                         # a change as the user (moves, links, rm)
+ops_check() { if [[ ${OPS_REHEARSE:-} == 1 ]]; then "$@"; else sudo "$@"; fi; }  # a read-only check that wants root
+if [[ ${OPS_REHEARSE:-} == 1 ]]; then
+  _rh() { printf '%s     [rehearsal] would %s%s\n' "${_Y:-}" "$*" "${_0:-}"; }
+  sudo() { case "$*" in -k|-v|"-n true"|"-n -v"|"-n true "*) return 0 ;; esac; _rh "run as root: $*"; }
+  export -f sudo _rh   # child shells (bash -c "sudo ...") get it too
+  sudo_login()     { _rh "ask for sudo here"; }
+  ops_root_on()    { _rh "run as root on $1: $2"; }
+  ops_need()       { _rh "ask up front: $*"; _OPS_UPFRONT=1; }
+  ask_secret()     { _SECRET[$1]=rehearsal; }
+  login_ok()       { return 0; }
+  keyring_unlock() { _rh "unlock the keyring on $1"; }
+  ops_do()         { _rh "$*"; }
+  ops_report()     { :; }
+  _ops_upfront()   { :; }
+  ops_log() { OPS_LOG=$OPS/$1.rehearse.log; : > "$OPS_LOG"; OPS_COLOR=1; _ops_colors; exec > >(tee -a "$OPS_LOG") 2>&1
+              step "🎭 rehearsal: no root, no passwords (log: $OPS_LOG)"; }
+fi

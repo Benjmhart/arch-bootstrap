@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# tests/ops-rehearse -- lib/ops.sh OPS_REHEARSE=1 (fleet 75): root, passwords and ops_do are printed, not done; the
+# script's own checks run for real, so a broken guard fails the rehearsal.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; sed 's/^/        /' <<<"${out:-}" | tail -10; fi; }
+touch "$t/keep"
+cat > "$t/r.sh" <<EOF
+. '$root/lib/ops.sh' || exit 1
+ops_log r-test
+ops_need login vault
+sudo_login || exit 9
+sudo bash -c 'rm -f $t/keep'
+bash -c "sudo rm -f $t/keep"
+ops_root_on h1 "rm -f $t/keep"
+ops_do rm -f "$t/keep"
+ask_secret vault; [[ -n \${_SECRET[vault]} ]] || exit 8
+ops_check test -d "$t" || fail "guard"
+\${GUARD:-true} || fail "the script's own guard"
+finish "done"
+EOF
+out=$(OPS="$t" OPS_REHEARSE=1 bash "$t/r.sh" </dev/null 2>&1); rc=$?
+check "a rehearsal runs to the end without root or a password"  '(( rc == 0 )) && grep -q "🎉 done" <<<"$out"'
+check "...nothing was changed (sudo, child-shell sudo, ops_root_on, ops_do)" '[[ -e $t/keep ]]'
+check "...each change printed"                                   '[[ $(grep -c "\[rehearsal\] would" <<<"$out") -ge 6 ]]'
+check "...log is NAME.rehearse.log, not NAME.log"                '[[ -s $t/r-test.rehearse.log && ! -e $t/r-test.log ]]'
+out=$(OPS="$t" OPS_REHEARSE=1 GUARD=false bash "$t/r.sh" </dev/null 2>&1); rc=$?
+check "a failing guard fails the rehearsal"                      '(( rc != 0 )) && grep -q "FAILED: the script.s own guard" <<<"$out"'
+echo "$pass passed, $fail failed"; (( fail == 0 ))
