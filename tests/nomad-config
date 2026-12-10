@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# tests/nomad-config -- setup_nomad (fleet 76) renders a config `nomad config validate` accepts, as server and as client,
+# with and without NOMAD_LAN. Skips (exit 0) where nomad is not installed.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+command -v nomad >/dev/null || { echo "skip  nomad not installed"; exit 0; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+python3 -c 'import sys; s=open(sys.argv[1]).read(); a=s.index("NOMAD_SERVERS=\"${NOMAD_SERVERS"); print(s[a:s.index("\nsetup_games_at_login() {")])' \
+  "$root/bootstrap.sh" > "$t/fn.sh"
+fail=0
+for case in "100.64.0.1|192.168.1.0/24|true" "100.64.0.9||false"; do
+  IFS='|' read -r ts lan want <<<"$case"
+  rm -rf "$t/cfg"; mkdir "$t/cfg"
+  out=$(T=$t TS=$ts LAN=$lan bash -c '
+    DRY_RUN=1; have() { true; }; warn() { echo "WARN $*"; }; ok() { :; }; did() { :; }; run() { :; }
+    tailscale() { echo "$TS"; }
+    put_etc_file() { [[ $1 == */nomad.hcl ]] && printf "%s\n" "$2" > "$T/cfg/nomad.hcl"; return 0; }
+    source "$T/fn.sh"; NOMAD_SERVERS="100.64.0.1 100.64.0.2 100.64.0.3" NOMAD_LAN=$LAN setup_nomad
+    printf "data_dir = \"%s\"\n" "$T/data" > "$T/cfg/data.hcl"; nomad config validate "$T/cfg" 2>&1' )
+  if [[ $out == *"Configuration is valid"* ]] && grep -q "enabled          = $want" "$t/cfg/nomad.hcl"; then
+    echo "pass  $ts server=$want lan=${lan:-none}"
+  else fail=1; echo "FAIL  $ts server=$want lan=${lan:-none}"; sed 's/^/        /' <<<"$out" | tail -8; fi
+done
+exit $fail

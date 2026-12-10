@@ -5414,6 +5414,70 @@ setup_condor() {
   return 0
 }
 
+# Nomad (station-maintenance fleet 76, Ben 2026-12-09 "yes lets get nomad set up"): hosted services as jobs that the
+# cluster places and moves across the fleet, as HTCondor does for compute. Profile "nomad" installs it; every such host
+# is a client, and a host whose tailnet address is in NOMAD_SERVERS is a server too (three, so one may be down). All of
+# it listens on the tailnet address only; the tailnet policy grants tcp 4646-4648 + udp 4648 between the nomad hosts.
+# ACLs are on: nothing runs without a token (the management token is made once by `nomad acl bootstrap`).
+# NOMAD_LAN (a CIDR) names the home network as host_network "lan", for jobs that must serve the LAN (DNS on :53).
+# ponytail: no gossip key or mTLS: WireGuard (tailnet) already encrypts and the policy limits who reaches the ports;
+# add both if a nomad port is ever opened off the tailnet.
+NOMAD_SERVERS="${NOMAD_SERVERS:-}" NOMAD_LAN="${NOMAD_LAN:-}"
+setup_nomad() {
+  have nomad || return 0
+  [[ -n $NOMAD_SERVERS ]] || { warn "nomad is installed but NOMAD_SERVERS is empty: not configured"; return 0; }
+  local ts s list= server=false n=0 lan= changed=0
+  ts=$(tailscale ip -4 2>/dev/null | head -1)
+  [[ -n $ts ]] || { warn "nomad: no tailnet address yet -- not set up"; return 0; }
+  for s in $NOMAD_SERVERS; do list+="\"$s\", "; n=$((n + 1)); [[ $s == "$ts" ]] && server=true; done
+  list="[${list%, }]"
+  [[ -n $NOMAD_LAN ]] && lan=$'\n  host_network "lan" {\n    cidr = "'"$NOMAD_LAN"$'"\n  }'
+  put_etc_file /etc/nomad.d/nomad.hcl "# Written by arch-bootstrap (setup_nomad; station-maintenance fleet 76). Edit bootstrap.sh / bootstrap.conf, not this.
+datacenter = \"home\"
+name       = \"$(uname -n)\"
+bind_addr  = \"$ts\"
+
+server {
+  enabled          = $server
+  bootstrap_expect = $n
+  server_join {
+    retry_join = $list
+  }
+}
+
+client {
+  enabled = true
+  servers = $list$lan
+}
+
+acl {
+  enabled = true
+}
+
+plugin \"docker\" {
+  config {
+    volumes {
+      enabled = true
+    }
+  }
+}" "nomad: $( [[ $server == true ]] && echo server + client || echo client )" && changed=1
+  put_etc_file /etc/systemd/system/nomad.service.d/10-arch-bootstrap.conf "# Written by arch-bootstrap (setup_nomad).
+# Nomad binds the tailnet address, which exists only once tailscaled is up; docker jobs need docker.
+[Unit]
+Wants=tailscaled.service docker.service
+After=tailscaled.service docker.service
+[Service]
+ExecStartPre=/usr/bin/timeout 60 /bin/sh -c 'until ip -o addr show | grep -qF \" $ts/\"; do sleep 1; done'
+RestartSec=10" "nomad: waits for the tailnet address" && { changed=1; run sudo systemctl daemon-reload; }
+  (( DRY_RUN )) && return 0
+  if ! systemctl is-enabled --quiet nomad || ! systemctl is-active --quiet nomad; then
+    run sudo systemctl enable --now nomad && did "nomad enabled and started"
+  elif (( changed )); then   # a client restart leaves its jobs running and reattaches to them
+    run sudo systemctl restart nomad && did "nomad restarted (config changed)"
+  else ok "nomad running"; fi
+  return 0
+}
+
 setup_games_at_login() {
   local f=/etc/systemd/system/getty@tty1.service.d/games-autologin.conf
   if [[ $GAMES_AT_LOGIN != yes ]]; then
@@ -7274,6 +7338,7 @@ stage_services() {
   harden_kernel
   start_dotfile_user_units
   setup_condor
+  setup_nomad
   setup_ci_desk_yield
   apply_lean_profile
   set_console_font

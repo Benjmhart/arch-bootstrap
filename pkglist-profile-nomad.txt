@@ -1,0 +1,3 @@
+# Nomad (station-maintenance fleet 76, Ben 2026-12-09): hosted services as jobs that the cluster places and moves
+# across the fleet, the way HTCondor moves compute jobs. setup_nomad; NOMAD_SERVERS in bootstrap.conf.
+nomad
