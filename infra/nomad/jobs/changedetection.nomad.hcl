@@ -22,11 +22,33 @@ job "changedetection" {
         pids_limit   = 512
       }
       env {
-        BASE_URL = "https://changes.tail3f0ec6.ts.net"
+        BASE_URL              = "https://changes.tail3f0ec6.ts.net"
+        PLAYWRIGHT_DRIVER_URL = "ws://127.0.0.1:3000" # the browser task below, same network namespace
       }
       resources {
         cpu    = 500
         memory = 768
+      }
+    }
+    # Chrome for pages that refuse plain fetchers (the RAM shops: 403/503). Ben 2026-12-10 (decide, fleet 77): "Yes,
+    # add it". No SYS_ADMIN (upstream: "might be needed"; Nomad does not allow it by default): add only if Chrome fails.
+    task "browser" {
+      driver = "docker"
+      lifecycle {
+        hook    = "poststart"
+        sidecar = true
+      }
+      config {
+        image        = "dgtlmoon/sockpuppetbrowser:0.0.5"
+        network_mode = "container:changedetection-${NOMAD_ALLOC_ID}"
+        security_opt = ["no-new-privileges"]
+      }
+      env {
+        MAX_CONCURRENT_CHROME_PROCESSES = "2"
+      }
+      resources {
+        cpu    = 1000
+        memory = 1024
       }
     }
     task "tailscale" {
