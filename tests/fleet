@@ -75,6 +75,7 @@ printf '#!/bin/bash\n[[ -e "%s/locked" ]] && printf "When Type Source Valid\\n%%
 cat > "$t/bin/pgrep" <<STUB
 #!/bin/bash
 [[ "\$*" == "-x keepassxc" && -e "$t/kpx.\${FLEET_HOST:-x}" ]] && exit 0
+[[ "\$*" == "-x keepassxc" && -e "$t/kpx-once.\${FLEET_HOST:-x}" ]] && { rm "$t/kpx-once.\${FLEET_HOST:-x}"; exit 0; }   # closed after the first look
 [[ "\$*" == "-x herdr" && -e "$t/herdr.on" ]] && exit 0
 [[ "\$*" == "-u "*" -x dunst" && -e "$t/dunst.on" ]] && exit 0
 [[ "\$*" == "-u "*" -x fcitx5" && -e "$t/fcitx.on" ]] && exit 0
@@ -523,8 +524,32 @@ check "pre-flight: uncommitted secrets file: h2 held, named"  'grep -q "h2: secr
 git -C "$t/home-h2/secrets" checkout -q -- . 2>/dev/null; git -C "$t/home-h2/secrets" clean -qfd
 echo saved >> "$t/home-h1/secrets/Passwords.kdbx"
 out=$(fleet preflight 2>&1); rc=$?
-check "...a saved vault on the vault host: not held"  '! grep -q "h1: secrets: uncommitted" <<<"$out"'
+check "...a saved vault on the vault host: not held"  '! grep -q "h1: secrets: uncommitted" <<<"$out" && ! grep -q "h1: secrets" <<<"$out"'
 git -C "$t/home-h1/secrets" checkout -q -- . 2>/dev/null; git -C "$t/home-h1/secrets" clean -qfd
+
+# ================= pre-flight: the vault saved on one machine that is not the vault host (fleet 39, 2026-12-10: two NO-GOs)
+for h in self h1 h2; do git -C "$t/home-$h/secrets" pull -q; done; SS=$H/secrets
+echo saved-on-self >> "$SS/Passwords.kdbx"
+out=$(fleet preflight 2>&1); rc=$?
+check "vault saved on self only, the rest unchanged: NO-GO with the exact command"  '(( rc != 0 )) && grep -q "self: secrets: the vault is saved here (.*), uncommitted; the rest of the fleet has it unchanged: commit and push it there (git -C ~/secrets commit -m .Passwords.kdbx: saved .* on self. -- Passwords.kdbx && git -C ~/secrets push -q origin HEAD)" <<<"$out"'
+echo saved-on-h2 >> "$t/home-h2/secrets/Passwords.kdbx"
+out=$(fleet preflight 2>&1); rc=$?
+check "...saved on two machines: both held, a merge by hand"  '(( rc != 0 )) && grep -q "self: secrets: the vault is saved, uncommitted, on .*merge them by hand" <<<"$out" && grep -q "h2: secrets: the vault is saved, uncommitted, on .*merge them by hand" <<<"$out"'
+git -C "$t/home-h2/secrets" checkout -q -- .
+echo k-local > "$t/home-h2/secrets/ssh/keys"; git -C "$t/home-h2/secrets" commit -qam "h2 local"
+out=$(fleet preflight 2>&1); rc=$?
+check "...another machine ahead of origin: no offer, by hand"  '(( rc != 0 )) && grep -q "self: secrets: the vault is saved here .*h2.s secrets have commits origin lacks" <<<"$out"'
+git -C "$t/home-h2/secrets" reset -q --hard "@{u}"
+touch "$t/kpx.self"; rm -f "$t/ticket"; printf "y\nn" > "$t/answers"; out=$(echo pw-ok | pf 2026-10-09 2>&1); rc=$?
+check "fpush: KeePassXC open there, n: held, says close it, nothing committed"  '(( rc != 0 )) && grep -q "self: KeePassXC is open: save and close it" <<<"$out" && grep -q "and KeePassXC is open: close it, then git -C" <<<"$out" && [[ -n $(git -C "$SS" status --porcelain) ]]'
+rm -f "$t/kpx.self"; touch "$t/kpx-once.self"; s0=$(git -C "$t/sec.git" rev-parse master)
+rm -f "$t/ticket"; printf "y\n y" > "$t/answers"; out=$(echo pw-ok | pf 2026-10-09 2>&1); rc=$?
+check "fpush: KeePassXC closed after the ask, y: committed + pushed there, the push goes on"  '(( rc == 0 )) && grep -q "self: KeePassXC closed" <<<"$out" && grep -q "committed and pushed the vault saved on self" <<<"$out" && [[ -z $(git -C "$SS" status --porcelain) ]]'
+check "...origin has it, one commit, Ben's yes in the message"  '[[ $(git -C "$t/sec.git" rev-parse master~1) == "$s0" && $(git -C "$t/sec.git" show master:Passwords.kdbx | tail -1) == saved-on-self ]] && git -C "$t/sec.git" log -1 --format=%s master | grep -q "^Passwords.kdbx: saved .* on self (committed by fpush, Ben.s yes)$"'
+for h in h1 h2; do git -C "$t/home-$h/secrets" pull -q; done
+echo again >> "$SS/Passwords.kdbx"; git -C "$SS" stash -q; echo other > "$SS/ssh/keys"; git -C "$SS" stash pop -q 2>/dev/null
+check "commit-vault refuses more than the vault uncommitted"  '! fa self secrets-push commit-vault >/dev/null && [[ $(git -C "$t/sec.git" log -1 --format=%s master) == *"(committed by fpush"* ]] && [[ -n $(git -C "$SS" status --porcelain) ]]'
+git -C "$SS" checkout -q -- .
 
 # ================= pre-flight: a root script in $OPS this push may undo (2026-12-10: the nomad TLS script, undone by the fpush)
 O=$t/home-h1/.local/state/ops; mkdir -p "$O" "$t/home-h1/.local/state/fleet"; touch -d "-1 hour" "$t/home-h1/.local/state/fleet/applied"

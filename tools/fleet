@@ -32,6 +32,8 @@
 #                                 has 5G, KeePassXC closed if the vault changes, no file the move would trip on
 #                                 (a warning: a root script in $OPS waiting or run since the last apply that
 #                                 writes what bootstrap.sh writes; the push would put origin's version back)
+#                                 A vault saved (not committed) on one machine, the rest unchanged: fpush offers to
+#                                 commit + push it there (y/N); KeePassXC open: it asks Ben to close it and looks again.
 #   fleet verify                  every machine now, one line each: at the approved snapshot, herdr + plugins
 #                                 alike, kernel, desk helpers, / free, failed units (also the end of a push)
 #   fleet rollback [all]          re-apply the previous approved snapshot: micro only, or every
@@ -796,7 +798,9 @@ echo "dot=$(git --git-dir=$HOME/.dot rev-parse HEAD 2>/dev/null)"
 echo "free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)"
 echo "kpx=$(pgrep -x keepassxc >/dev/null && echo 1 || echo 0)"
 echo "applied=$(tail -1 ~/.local/state/fleet/applied 2>/dev/null)"
-echo "secdirty=$(git -C ~/secrets status --porcelain 2>/dev/null | cut -c4- | tr "\n" " ")"'
+echo "secdirty=$(git -C ~/secrets status --porcelain 2>/dev/null | cut -c4- | tr "\n" " ")"
+echo "sechead=$(git -C ~/secrets rev-parse HEAD 2>/dev/null)"
+echo "vsaved=$(date -r ~/secrets/Passwords.kdbx "+%F %H:%M" 2>/dev/null)"'
 # PRE_FILES, then lines "<ab|dot> <incoming blob, - if deleted> <path>": a file here that the move would trip on.
 # fleet-apply clears a file already as incoming (tracked or untracked) and sets dotfiles edits aside; anything else stops
 # it (2026-11-21: an untracked ~/.local/bin/herdr-inandout the snapshot added by a rename, two failed fpushes).
@@ -837,11 +841,49 @@ OPS_WARN=()
 # held[] goes to push, which reports it as "held" (not ok). A blocker on $SELF, or one for the whole fleet, stops all.
 declare -A held=()
 hold() { nogo "$1: $2"; held[$1]+="${held[$1]:+; }$2"; }
+# PRE_ASK=1 in fpush: a KeePassXC to close or a vault to commit is asked (one key, fd 3), not a bare NO-GO (fleet 39).
+PRE_ASK=${PRE_ASK:-}
+key() { local a; line_mode "$IN"; printf '%s ' "$1" >&2; IFS= read -r -n1 a <&3 || a=; echo >&2; printf %s "$a"; }
+# kpx_closed HOST: KeePassXC is open there; in fpush ask Ben to close it and look once more.
+kpx_closed() {
+  [[ -n $PRE_ASK ]] || return 1
+  [[ $(key "$1: KeePassXC is open: save and close it, then press any key (n = hold $1)") != [nN] ]] || return 1
+  [[ $(pre_run "$1" 'pgrep -x keepassxc >/dev/null && echo 1 || echo 0') == 0 ]] && KP[$1]=0 && ok "$1: KeePassXC closed"
+}
+# vault_saved: the vault saved but not committed (2026-12-10: twice NO-GO, saved on micro, beast-arch's unchanged).
+# Saved on the vault host alone: its secrets-push commits it. Saved on one other machine that is at origin's tip, every
+# other machine clean and not ahead: fpush offers to commit + push it there (Ben's yes, default no); else NO-GO with the
+# command. Saved on two: NO-GO, a merge by hand. VS[host]=saved time, SH[host]=secrets HEAD, KP[host]=KeePassXC open.
+vault_saved() {
+  local h o why="" c; local -a vs=("${!VS[@]}")
+  (( ${#vs[@]} )) || return 0
+  if (( ${#vs[@]} > 1 )); then
+    for h in "${vs[@]}"; do hold "$h" "secrets: the vault is saved, uncommitted, on ${vs[*]}: merge them by hand (KeePassXC Database > Merge), commit on one, discard the others"; done
+    return 0
+  fi
+  h=${vs[0]}
+  [[ $h == "$VAULT_HOST" ]] && return 0
+  [[ ${SH[$h]} == "${T[sec]}" ]] || why="its secrets are at ${SH[$h]:0:7}, not origin's ${T[sec]:0:7}"
+  for o in "${!SH[@]}"; do [[ $o == "$h" || -n $why ]] && continue
+    gitr sec merge-base --is-ancestor "${SH[$o]}" "${T[sec]}" 2>/dev/null || why="$o's secrets have commits origin lacks (${SH[$o]:0:7})"
+  done
+  [[ -n $why ]] && { hold "$h" "secrets: the vault is saved here (${VS[$h]}), uncommitted, and $why: sort it out by hand"; return 0; }
+  c="git -C ~/secrets commit -m 'Passwords.kdbx: saved ${VS[$h]} on $h' -- Passwords.kdbx && git -C ~/secrets push -q origin HEAD"
+  [[ $h == "$SELF" ]] || c="ssh $h \"$c\""
+  if [[ ${KP[$h]} == 1 ]] && ! kpx_closed "$h"; then
+    hold "$h" "secrets: the vault is saved here (${VS[$h]}), uncommitted, and KeePassXC is open: close it, then $c"; return 0
+  fi
+  if [[ -n $PRE_ASK && $(key "$h: Passwords.kdbx saved ${VS[$h]} on $h; the rest of the fleet has it unchanged: commit and push it there? [y/N]") == [yY] ]]; then
+    local out; out=$(on "$h" secrets-push commit-vault 2>&1) && { echo "$out"; return 0; }
+    hold "$h" "secrets: ${out##*FAIL  }"; return 0
+  fi
+  hold "$h" "secrets: the vault is saved here (${VS[$h]}), uncommitted; the rest of the fleet has it unchanged: commit and push it there ($c), then run again"
+}
 preflight() {
-  local h r k s v out base list off managed vault=0 n=0; local -A T=() P=()
+  local h r k s v out base list off managed vault=0 n=0; local -A T=() P=() VS=() SH=() KP=()
   local -a last=()
   for r in ab dot sec; do gitr $r fetch -q origin || { nogo "$(title $r): fetch failed"; n=$((n+1)); }; done
-  T[ab]=$(gitr ab rev-parse origin/main); T[dot]=$(gitr dot rev-parse origin/master)
+  T[ab]=$(gitr ab rev-parse origin/main); T[dot]=$(gitr dot rev-parse origin/master); T[sec]=$(gitr sec rev-parse origin/master)
   managed=$(gitr ab show "${T[ab]}:bootstrap.sh" 2>/dev/null | grep -oE '/etc/[A-Za-z0-9._@/+-]+|^setup_[a-z0-9_]+\(\)' | sed 's/\.$//; s/()$//' | sort -u)
   [[ -s $SNAPS ]] && read -r -a last < <(tail -1 "$SNAPS")
   # The packages stage syncs from the dated archive (pacoloco on media-center only proxies it). With the archive down
@@ -864,12 +906,14 @@ preflight() {
     [[ $out == *free=* ]] || { hold "$h" "online on the tailnet but does not answer over ssh"; continue; }
     P=(); while IFS='=' read -r k v; do P[$k]=$v; done <<<"$out"
     (( ${P[free]:-0} >= 5 )) || hold "$h" "/ has ${P[free]}G free (the bootstrap stops under 5G)"
-    (( vault )) && [[ ${P[kpx]} == 1 ]] && hold "$h" "KeePassXC is open and the push changes the vault: close it"
+    SH[$h]=${P[sechead]}; KP[$h]=${P[kpx]}
+    (( vault )) && [[ ${KP[$h]} == 1 ]] && ! kpx_closed "$h" && hold "$h" "KeePassXC is open and the push changes the vault: close it"
     # fleet-apply secrets-push refuses any uncommitted secrets file but a saved vault on its host (2026-12-09 00:37:
-    # beast-arch failed on an agent's uncommitted bootstrap.conf that pre-flight never looked at).
+    # beast-arch failed on an agent's uncommitted bootstrap.conf that pre-flight never looked at). A saved vault alone:
+    # vault_saved, after every machine was looked at.
     v=${P[secdirty]% }
-    [[ -z $v || ( $h == "$VAULT_HOST" && $v == Passwords.kdbx ) ]] \
-      || hold "$h" "secrets: uncommitted changes: $v -- commit them (the vault only on $VAULT_HOST) or discard"
+    if [[ $v == Passwords.kdbx ]]; then VS[$h]=${P[vsaved]}
+    elif [[ -n $v ]]; then hold "$h" "secrets: uncommitted changes: $v -- commit them (the vault only on $VAULT_HOST) or discard"; fi
     if [[ ${P[applied]} =~ rc=([0-9]+) && ${BASH_REMATCH[1]} != 0 ]]; then
       attn "$h: its last apply ended ${BASH_REMATCH[0]}: the stages after that failure have not run there since; dry-running verify"
       while IFS= read -r v; do hold "$h" "verify would fail (dry run, arch-bootstrap ${T[ab]:0:7}): $v"; done < <(pre_verify "$h" "${T[ab]}")
@@ -903,6 +947,7 @@ PRE_LIST")
     done < <(pre_run "$h" "$PRE_OPS")
     [[ -z ${held[$h]:-} ]] && ok "$h: checked"
   done
+  vault_saved
   [[ -n ${held[$SELF]:-} ]] && n=$((n+1))   # micro applies first and records the snapshot: nothing goes without it
   (( n == 0 )) || { nogo "pre-flight: $n blocker(s) above: nothing applied"; return 1; }
   if (( ${#held[@]} )); then attn "held this push, the others go ahead: ${!held[*]}"
@@ -1001,7 +1046,7 @@ push)
   stamp approved; n_sum=${#SUMMARY[@]}
   echo "approved: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}. The rest runs unattended."
   declare -A result=()
-  stamp preflight; preflight || { [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec" "pre-flight NO-GO"; exit 1; }   # nothing sent anywhere yet
+  stamp preflight; PRE_ASK=1 preflight || { [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec" "pre-flight NO-GO"; exit 1; }   # nothing sent anywhere yet
   declare -A result=() secrets_bad=()
 
   # 0. A machine the tailnet shows offline (surfboard in Windows or off, 2026-10-23) is skipped and reported, not failed:

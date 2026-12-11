@@ -23,6 +23,9 @@
 #                                    any other uncommitted change -> error
 #                                  On the vault host a diverged vault prints VAULT-DIVERGED same|differs:
 #                                  tools/fleet asks Ben, and on yes sends `secrets-push keep-local`.
+#   secrets-push commit-vault      on ANY machine: commit the vault saved here and push it, only when it is the one
+#                                  uncommitted file and this checkout is at origin's tip. tools/fleet's pre-flight
+#                                  sends it after Ben's yes, once it saw the rest of the fleet has the vault unchanged.
 #                                  Exit 1 = out of sync: the push skips this machine.
 #   apply <ab> <dot> <sec> [stage ...|keys]
 #                                  move arch-bootstrap, the dotfiles and secrets to exactly those
@@ -62,6 +65,7 @@ secrets_push() {
   local g=(git -C "$SECRETS") ahead behind dirty incoming outgoing
   [[ -d $SECRETS/.git ]] || die "secrets: no checkout at $SECRETS"
   "${g[@]}" fetch -q origin || die "secrets: fetch failed"
+  [[ ${1:-} == commit-vault ]] && { commit_vault; return; }
   dirty=$("${g[@]}" status --porcelain | awk '{print $2}')
   if [[ -n $dirty && $HOST == "$VAULT_HOST" && $dirty == "$VAULT" ]]; then
     "${g[@]}" commit -q -m "$VAULT: saved $(date -r "$SECRETS/$VAULT" '+%F %H:%M') on $HOST" -- "$VAULT" \
@@ -108,6 +112,18 @@ keep_local() {
     || die "secrets: could not commit $HOST's vault"
   "${g[@]}" push -q origin HEAD || die "secrets: push failed on $HOST"
   echo "did   secrets: committed and pushed $HOST's vault on top of origin's"
+}
+
+# commit_vault: Ben said yes in fpush (2026-12-10, fleet 39: two NO-GOs that day were a vault saved on micro, beast-arch's
+# unchanged). The pre-flight checked the rest of the fleet; this re-checks this machine before it commits.
+commit_vault() {
+  local g=(git -C "$SECRETS")
+  [[ $("${g[@]}" status --porcelain | awk '{print $2}') == "$VAULT" ]] || die "secrets: $VAULT is not the one uncommitted file on $HOST: not committed"
+  [[ $("${g[@]}" rev-parse HEAD) == $("${g[@]}" rev-parse '@{u}') ]] || die "secrets: $HOST is not at origin's tip: not committed"
+  "${g[@]}" commit -q -m "$VAULT: saved $(date -r "$SECRETS/$VAULT" '+%F %H:%M') on $HOST (committed by fpush, Ben's yes)" -- "$VAULT" \
+    || die "secrets: could not commit the vault on $HOST"
+  "${g[@]}" push -q origin HEAD || die "secrets: push failed on $HOST (committed, not pushed)"
+  echo "did   secrets: committed and pushed the vault saved on $HOST"
 }
 
 # json_ok <file...>: every .json among them parses and repeats no key in any object (two edits that each add the same
@@ -248,7 +264,7 @@ case ${req[0]:-} in
                 for p in $(awk -v h="$HOST" '$1 == h { print $2 }' "$REPO/holds" 2>/dev/null); do
                   echo "hold $p $(pacman -Q "$p" 2>/dev/null | cut -d' ' -f2) repo"; done
                 cat "$STATE/applied" 2>/dev/null || echo "none"; exit 0 ;;
-  secrets-push) secrets_push "${req[1]:-}"; exit 0 ;;   # keep-local: see keep_local
+  secrets-push) secrets_push "${req[1]:-}"; exit 0 ;;   # keep-local: see keep_local; commit-vault: commit_vault
   canary)       cat "$STATE/canary" 2>/dev/null || echo none; exit 0 ;;   # the KVM host's last VM canary (fleet 11)
   repos)        repo_report; exit 0 ;;
   pkgs)         pacman -Q; exit 0 ;;   # for the fleet's cache warm-up before the parallel apply (fleet 63)
