@@ -4495,6 +4495,7 @@ install_chores() {
   fi
   [[ " ${HOME_ONLY_HOSTS:-carbon} " == *" $(uname -n) "* ]] && extra+=" home-only"   # heavy work only at home, on AC (fleet 45)
   [[ $(uname -n) == "${BROWSER_HOST:-beast-arch}" ]] && extra+=" tabs-sweep"   # stale agent tabs (agent-decide tabs; fleet 64)
+  [[ $(uname -n) == "${VERIFY_HOST:-beast-arch}" ]] && extra+=" verify-due"   # each fix re-checked by its symptom (2026-12-11)
   castiron_here && [[ -s $HOME/.config/castiron-pull/github-token ]] && extra+=" castiron-pull"   # CI-built castiron deploys (fleet 64)
   for c in low-disk virus-scan repo-hygiene clipboard-wipe vivaldi-theme boot-time reminders tailnet-paths cpu-temp build-prune $extra $CHORES; do
     [[ -f $d/$c/chore-$c.timer ]] || { warn "CHORES names '$c', but there is no chores/$c/chore-$c.timer"; continue; }

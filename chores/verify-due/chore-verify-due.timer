@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily 08:30: re-check every due fix by its symptom, from station-maintenance verify.txt (arch-bootstrap chores/verify-due)
+
+[Timer]
+OnCalendar=*-*-* 08:30
+Persistent=true
+Unit=chore@verify-due.service
+
+[Install]
+WantedBy=timers.target
