@@ -1107,6 +1107,14 @@ push)
   stamp end; table "fleet push: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}"; rc=$?
   [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec"   # a partial push (stages, keys) isn't a deploy
   changed_show
+  # Commits pushed while this fpush ran are not in it (2026-12-10: the cal job landed 5 min after the 22:17 fpush
+  # started; it looked shipped). ponytail: informs only, untested in tests/fleet (needs a push mid-run).
+  if [[ -z ${stages[*]:-} ]]; then late=""
+    for r in ab dot; do gitr "$r" fetch -q origin 2>/dev/null || continue
+      n=$(gitr "$r" rev-list --count "${!r}..origin/$(branch "$r")" 2>/dev/null) && (( n > 0 )) && late+=" $(title "$r") $n,"
+    done
+    [[ -n $late ]] && attn "pushed while this fpush ran, so not in it:${late%,} commit(s): fpush again to ship them"
+  fi
   echo; "$here/dora" --days 30 --line 2>/dev/null || true
   if (( rc == 0 )); then finish "FPUSH OK -- every machine is at this snapshot"
   else printf '%s!!!  ❌ FPUSH FAILED -- see the lines above; full logs: %s/apply-<machine>.log%s\n' "$_R" "$STATE" "$_0"; fi
