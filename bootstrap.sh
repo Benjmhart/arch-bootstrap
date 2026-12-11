@@ -3483,6 +3483,15 @@ stage_session() {
       did "NetworkManager enabled"
     fi
   fi
+  # tailscale0 is tailscaled's, not NetworkManager's. Managed ("connected (externally)"), NM ran its 5-min
+  # connectivity probe (ping.archlinux.org:80) out of tailscale0 too, where it can never leave: 48 tailscaled
+  # "open-conn-track: timeout" lines an hour on surfboard, 15 on beast-arch (station-maintenance 2026-12-11).
+  # tailscaled's DNS goes through resolved or resolv.conf here, never NM (its "dns: [...]" log line), so nothing
+  # else changes. Read by NM at its next start; `nmcli general reload conf` applies it live.
+  if have nmcli && put_etc_file /etc/NetworkManager/conf.d/tailscale-unmanaged.conf \
+      $'[keyfile]\nunmanaged-devices=interface-name:tailscale0' "NetworkManager leaves tailscale0 alone"; then
+    (( DRY_RUN )) || run sudo nmcli general reload conf || warn "nmcli general reload conf failed: applies at the next boot"
+  fi
 
   # Font cache. Newly installed fonts are invisible to running apps until this
   # runs, which looks exactly like the font failing to install.
