@@ -20,6 +20,14 @@ export CARGO_BUILD_JOBS="${OMP_NUM_THREADS:-4}"
 # job that nothing reuses: dungeon-smash's per-runner targets held 148 G of surfboard's /home on 2026-12-09. Drop those
 # a day after their job (no job runs that long), whatever the repo.
 find "$HOME/.cache" -mindepth 2 -maxdepth 2 -type d -name 'condor-*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
+# FLEET_CI_CACHE: a folder that outlives the job, one per HTCondor slot (fleet 79, Ben 2026-12-11). Every job runs in
+# fresh scratch, so a workflow's `target/` or `$GITHUB_WORKSPACE/../.cache` starts empty each time: since fleet 64
+# (2026-12-04) every Rust CI build was cold. A workflow opts in with CARGO_TARGET_DIR=$FLEET_CI_CACHE/target (cargo
+# shares one target dir across repos: their common dependencies build once). Per slot, so two jobs never wait on one
+# cargo lock. Past 40 GB it starts over (stale artifacts pile up). Hosted runners have no FLEET_CI_CACHE: fall back.
+export FLEET_CI_CACHE="$HOME/.cache/ci-slot/${_CONDOR_SLOT:-slot1}"
+mkdir -p "$FLEET_CI_CACHE"
+if [ "$(du -sk "$FLEET_CI_CACHE" | cut -f1)" -gt 41943040 ]; then rm -rf "$FLEET_CI_CACHE"; mkdir -p "$FLEET_CI_CACHE"; fi
 cp -R /opt/actions-runner/. ./runner
 cd runner
 # In the environment, not argv: /proc/PID/cmdline is world-readable, environ is owner-only (fleet 78, 2026-12-11: the
