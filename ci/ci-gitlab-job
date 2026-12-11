@@ -13,7 +13,10 @@ find "$HOME/.cache" -mindepth 2 -maxdepth 2 -type d -name 'condor-*' -mmin +1440
 # ("shallow file has changed", trstn-visualizer 2026-12-05). The docker builds volume is named by a hash of the builds
 # dir, so a dir per HTCondor slot gives each concurrent job its own volume, few in all, each reused (git stays warm).
 # Containers go in ci.slice like the rest of CI (dockerd would put them in system.slice, at full weight while Ben works).
-exec gitlab-runner run-single --url https://gitlab.com --token "$tok" --executor docker \
+# The token in the environment, not argv: /proc/PID/cmdline is world-readable, environ owner-only (fleet 78, 2026-12-11).
+# run-single reads --token from $CI_SERVER_TOKEN; the docker executor does not pass the host's environment into a job.
+export CI_SERVER_TOKEN="$tok"
+exec gitlab-runner run-single --url https://gitlab.com --executor docker \
   --docker-image "${CI_GITLAB_IMAGE:-alpine:3}" --builds-dir "/builds/${_CONDOR_SLOT:-slot1}" \
   --docker-cgroup-parent ci.slice --docker-service-cgroup-parent ci.slice \
   --env "CARGO_BUILD_JOBS=${OMP_NUM_THREADS:-4}" --max-builds 1 --wait-timeout 600   # cargo to the job's CPUs (ci-runner-job)

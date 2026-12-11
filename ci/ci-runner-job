@@ -22,4 +22,7 @@ export CARGO_BUILD_JOBS="${OMP_NUM_THREADS:-4}"
 find "$HOME/.cache" -mindepth 2 -maxdepth 2 -type d -name 'condor-*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
 cp -R /opt/actions-runner/. ./runner
 cd runner
-exec ./run.sh --jitconfig "$jit"
+# In the environment, not argv: /proc/PID/cmdline is world-readable, environ is owner-only (fleet 78, 2026-12-11: the
+# config showed in `pgrep -a` for every user on surfboard). The runner reads ACTIONS_RUNNER_INPUT_<ARG> as that --arg.
+export ACTIONS_RUNNER_INPUT_JITCONFIG="$jit"
+exec ./run.sh
