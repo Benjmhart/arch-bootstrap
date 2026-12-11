@@ -238,7 +238,7 @@ lib32-mesa            # only: beast-arch,surfboard
 # legacy branch from the AUR (pkglist-aur.txt), built by DKMS against linux-headers. station-maintenance surfboard 04.
 lib32-vulkan-intel    # only: surfboard
 vulkan-intel          # only: surfboard
-linux-headers         # only: surfboard
+linux-headers         # only: surfboard,beast-arch
 nvidia-prime          # only: surfboard
 # Emulation on surfboard (station-maintenance surfboard 05): RetroArch, launched from Steam Big Picture (the `games`
 # session). One core per system, the Libretro-recommended one; PS1 (beetle-psx-hw) needs Ben's BIOS files.
@@ -362,3 +362,8 @@ libyuv
 opus
 x264
 ananicy-cpp           # compilers, linkers and Docker at low priority: the desktop stays responsive (fleet 66; configure_ananicy)
+# The Canon T8i as a webcam (station-maintenance beast-arch 97, Ben 2026-12-11): gphoto2 live view -> v4l2loopback
+# (/dev/video10, install_system_dropins) via dotfiles bin/webcam. DKMS builds the module for both kernels.
+gphoto2               # only: beast-arch
+v4l2loopback-dkms     # only: beast-arch
+linux-lts-headers     # only: beast-arch

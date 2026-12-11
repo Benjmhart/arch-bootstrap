@@ -4841,6 +4841,16 @@ install_system_dropins() {
 "# Written by arch-bootstrap.
 i2c-dev" "i2c-dev at boot (ddcutil)" || true
 
+  # v4l2loopback at boot as /dev/video10, where dotfiles bin/webcam streams the Canon T8i's live view (station-maintenance
+  # beast-arch 97, 2026-12-11). Only where the pkglist installs it. exclusive_caps: Chrome/Zoom list it as a camera only
+  # while something writes to it. Next boot; `sudo modprobe v4l2loopback` now.
+  if pacman -Qq v4l2loopback-dkms >/dev/null 2>&1; then
+    put_etc_file /etc/modules-load.d/v4l2loopback.conf "# Written by arch-bootstrap.
+v4l2loopback" "v4l2loopback at boot (webcam)" || true
+    put_etc_file /etc/modprobe.d/v4l2loopback.conf "# Written by arch-bootstrap.
+options v4l2loopback devices=1 video_nr=10 card_label=\"Canon T8i\" exclusive_caps=1" "v4l2loopback as /dev/video10" || true
+  fi
+
   # rtkit (pkglist) grants PipeWire realtime only to an active session, and PipeWire runs in the user manager, which
   # polkit never counts as active: pkcheck said "Not authorized" on every host (station-maintenance fleet 57, stream
   # audio stutter; Ben 2026-12-05: "yes, make the polkit rule"). RealtimeKit's actions only, this user only; rtkit keeps
