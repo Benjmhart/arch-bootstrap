@@ -620,6 +620,18 @@ rm -f "$N/submitted"; out=$(nf_default() { PATH="$N/bin:$PATH" FLEET_SECRETS=$N/
 check "nomad: no DIR = this repo's infra/nomad/jobs"  '(( rc == 0 )) && grep -q "dflt .*added\|dflt .*edited" <<<"$out" && grep -qx dflt "$N/submitted"'
 rm -f "$H/projects/arch-bootstrap/infra/nomad/jobs/dflt.nomad.hcl"
 
+# ================= fleet sign NAME...: only the named locked-out nodes (and NAME-N), never a longer name (2026-12-11)
+S=$t/sign; mkdir -p "$S/bin"
+cat > "$S/bin/tailscale" <<'EOF2'
+#!/bin/bash
+echo '{"FilteredPeers":[{"NodeKey":"nodekey:a","DNSName":"cal.x.ts.net."},{"NodeKey":"nodekey:b","DNSName":"cal-1.x.ts.net."},{"NodeKey":"nodekey:c","DNSName":"calendar.x.ts.net."},{"NodeKey":"nodekey:d","DNSName":null}]}'
+EOF2
+chmod +x "$S/bin/tailscale"
+out=$(PATH="$S/bin:$PATH" OPS=$S OPS_REHEARSE=1 FLEET_SIGN_WAIT=0 fleet sign cal 2>&1); rc=$?
+check "sign: cal and cal-1 signed, calendar and a nameless peer not"  '(( rc == 0 )) && grep -q "tailscale lock sign nodekey:a" <<<"$out" && grep -q "tailscale lock sign nodekey:b" <<<"$out" && ! grep -q "nodekey:[cd]" <<<"$out"'
+out=$(PATH="$S/bin:$PATH" OPS=$S OPS_REHEARSE=1 FLEET_SIGN_WAIT=0 fleet sign nope 2>&1); rc=$?
+check "...no such node: fails, signs nothing"  '(( rc != 0 )) && grep -q "nothing signed" <<<"$out" && ! grep -q "lock sign" <<<"$out"'
+
 # ================= pre-flight: image updates from chores/image-updates, counted while the job files still name the old image
 git -C "$t/ab-seed" pull -q; commit "$t/ab-seed" infra/nomad/jobs/app.nomad.hcl '    image = "o/app:1.2.0"' "ab: a job" >/dev/null
 printf '# Image updates: 2\n\n- app.nomad.hcl: o/app:1.2.0 -> 1.3.0  notes: x\n- old.nomad.hcl: o/old:1.0 -> 1.1  notes: x\n- o/err:1: not checked (404)\n' > "$H/.local/state/image-updates.md"

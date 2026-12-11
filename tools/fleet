@@ -657,6 +657,31 @@ table() {  # print results; nonzero if anything failed
   return $bad
 }
 
+# sign_nodes NAME...: Tailnet Lock: wait (FLEET_SIGN_WAIT s, 30 min) for the locked-out nodes NAME (or NAME-N) to ask,
+# then sign exactly those. Ben runs it (decisions 2026-12-11: signing stays Ben's); replaces the per-service $OPS scripts
+# (the 2026-12-11 copy read .Name, which lock status leaves empty: the name is .DNSName).
+sign_nodes() {
+  local n re keys key name i want=$# wait=${FLEET_SIGN_WAIT:-1800} k=0
+  (( want )) || die "usage: fleet sign NAME... (the tailnet names of the new nodes, e.g. cal beszel)"
+  for n; do [[ $n =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "not a node name: $n"; done
+  re="^($(IFS='|'; echo "$*"))(-[0-9]+)?\\."
+  OPS=${OPS:-$HOME/.local/state/ops}; mkdir -p "$OPS"; ops_log "$SELF-tailnet-sign-$(date +%Y%m%d)"
+  sudo_login || die "sudo"
+  step "⏳ waiting for $* to ask (locked out until signed; up to $((wait/60)) min)"
+  for ((i=0; ; i+=10)); do
+    keys=$(tailscale lock status --json | jq -r --arg re "$re" '.FilteredPeers[]? | select(.DNSName // "" | test($re)) | "\(.NodeKey) \(.DNSName)"')
+    (( $(grep -c . <<<"$keys") >= want || i >= wait )) && break
+    bar "$i" "$wait" "waiting: $(grep -c . <<<"$keys") of $want"; sleep 10
+  done
+  [[ -n $keys ]] || die "no locked-out node named $* after $((wait/60)) min: is its job running? (nothing signed)"
+  (( $(grep -c . <<<"$keys") >= want )) || attn "only $(grep -c . <<<"$keys") of $want asked; signing those, rerun for the rest"
+  while read -r key name; do
+    sudo tailscale lock sign "$key" || die "signing $name"
+    ok "signed $name"; k=$((k+1))
+  done <<<"$keys"
+  finish "signed $k node(s): $(cut -d' ' -f2 <<<"$keys" | tr '\n' ' ')"
+}
+
 # nomad_jobs [DIR] [check]: after the machines, the cluster runs what infra/nomad/jobs/*.nomad.hcl says (station-maintenance
 # fleet 76; Ben 2026-12-10: jobs deploy through fpush). Over the HTTP API with micro's token (micro hosts nothing, so no
 # nomad package here): parse, plan, and submit only a job whose plan shows a change. A job file removed is NOT stopped:
@@ -1180,6 +1205,7 @@ stick)
   ;;
 verify) verify ;;
 nomad) nomad_jobs "$@" ;;
+sign) sign_nodes "$@" ;;
 dora) exec "$here/dora" "$@" ;;
-*) die "usage: fleet status | push [stage ...|keys] | verify | nomad | rollback [all] | stick | setup | dora [--days N] [--line]" ;;
+*) die "usage: fleet status | push [stage ...|keys] | verify | nomad | sign NAME... | rollback [all] | stick | setup | dora [--days N] [--line]" ;;
 esac
