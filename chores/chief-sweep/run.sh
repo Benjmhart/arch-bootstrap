@@ -42,6 +42,9 @@ agents() {  # herdr agents on one machine: pane, repo, status (muse = queue head
   echo; echo "== newest fleet-health report"
   f=$(ls -t "$OPS/$self"-fleet-health-*.log 2>/dev/null | head -1)
   [[ -n $f ]] && { echo "($f)"; grep -E '^(PROBLEM|NEWS|NOTE)' "$f"; } || echo "(none)"
+  echo; echo "== newest key audit (chores/key-audit, weekly: new or gone keys, sudo rules, listeners, grants, nodes)"
+  f=$(ls -t "$OPS/$self"-key-audit-*.log 2>/dev/null | head -1)
+  [[ -n $f ]] && { echo "($f)"; grep -E '^(NEW|GONE|NOTE)' "$f" || echo "nothing new or gone"; } || echo "(none yet)"
   echo; echo "== fleet pushes, DORA (tools/dora; fleet 63)"
   "$(dirname "$(readlink -f "$0")")/../../tools/dora" --days 30 --line 2>/dev/null || echo "(dora failed)"
   echo; echo "== what changed for you, the newest fpush's note (tools/fleet; fleet 72)"

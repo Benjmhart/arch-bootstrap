@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# tests/key-audit -- chores/key-audit on this machine only: baseline, then NEW/GONE against a doctored last week, exit 75.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+pass=0 fail=0; check() { if eval "$2"; then echo "pass  $1"; pass=$((pass+1)); else echo "FAIL  $1"; fail=$((fail+1)); fi; }
+printf '  {"src": ["a"], "dst": ["b"]},\n  // not a grant\n' > "$t/policy.json"
+ka() { KEY_AUDIT_HOSTS=$(uname -n) KEY_AUDIT_STATE=$t/state KEY_AUDIT_POLICY=$t/policy.json OPS=$t/ops "$root/chores/key-audit/run.sh"; }
+out=$(ka); rc=$?
+s=$t/state/$(date +%F).txt
+check "first run: baseline, exit 0"  '(( rc == 0 )) && grep -q "first run" <<<"$out"'
+check "grant lines kept, comments not"  'grep -q "grant {\"src\": \[\"a\"\], \"dst\": \[\"b\"\]}$" "$s" && ! grep -q "not a grant" "$s"'
+check "no loopback listener, no ephemeral port"  '! grep -E " (tcp|udp) (127\.|\[::1\])" "$s" && ! grep -E " (tcp|udp) .*:(3[3-9]|[4-6][0-9])[0-9]{3}$" "$s"'
+{ grep -v ' grant ' "$s"; echo "$(uname -n) authkey 256 SHA256:old ben@gone (ED25519)"; } | sort > "$t/state/2000-01-01.txt"
+out=$(ka); rc=$?
+check "against last week: a new grant NEW, a removed key GONE, exit 75"  '(( rc == 75 )) && grep -q "^NEW .* grant " <<<"$out" && grep -q "^GONE .*ben@gone" <<<"$out"'
+echo; echo "$pass passed, $fail failed"; (( fail == 0 ))

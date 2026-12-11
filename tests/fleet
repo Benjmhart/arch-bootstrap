@@ -605,14 +605,20 @@ for j in same changed planfail subfail; do printf 'job "%s" {\n}\n' "$j" > "$N/j
 echo 'oops {' > "$N/jobs/broken.nomad.hcl"
 nf() { PATH="$N/bin:$PATH" FLEET_SECRETS=$N/sec fleet nomad "$N/jobs" "$@"; }
 out=$(nf 2>&1); rc=$?
-check "nomad: unchanged job not submitted, changed one submitted"  '(( rc == 0 )) && grep -q "same .*unchanged" <<<"$out" && grep -q "changed .*edited (submitted)" <<<"$out" && [[ $(sort "$N/submitted" | tr "\n" " ") == "changed subfail " ]]'
-check "...plan, submit and parse failures each reported, run still ok"  'grep -q "planfail .*plan failed" <<<"$out" && grep -q "subfail .*submit failed: Permission denied" <<<"$out" && grep -q "broken .*does not parse" <<<"$out"'
+check "nomad: unchanged job not submitted, changed one submitted"  'grep -q "same .*unchanged" <<<"$out" && grep -q "changed .*edited (submitted)" <<<"$out" && [[ $(sort "$N/submitted" | tr "\n" " ") == "changed subfail " ]]'
+check "...plan, submit and parse failures each reported, and the run fails"  '(( rc == 1 )) && grep -q "planfail .*plan failed" <<<"$out" && grep -q "subfail .*submit failed: Permission denied" <<<"$out" && grep -q "broken .*does not parse" <<<"$out"'
 check "...the token goes in a header file, never in argv"  '[[ -e $N/hdr ]] && ! grep -q tok-SECRET "$N/argv"'
 rm -f "$N/submitted"
 out=$(nf check 2>&1); rc=$?
 check "nomad check: parse errors warned, nothing planned or submitted"  '(( rc == 0 )) && grep -q "ATTENTION: nomad: broken does not parse" <<<"$out" && grep -q "4 job file(s) parse" <<<"$out" && [[ ! -e $N/submitted ]] && [[ $(grep -c /plan "$N/argv") == 4 ]]'
 out=$(PATH="$N/bin:$PATH" FLEET_SECRETS=$t/none fleet nomad "$N/jobs" 2>&1); rc=$?
 check "nomad: no token: said, not failed"  '(( rc == 0 )) && grep -q "job files not deployed" <<<"$out"'
+# fpush calls it with no DIR: the repo fleet runs from (2026-12-10: the default went through a remote-only `top`, so no
+# fpush ever deployed a job, and said nothing)
+mkdir -p "$H/projects/arch-bootstrap/infra/nomad/jobs"; printf 'job "dflt" {\n}\n' > "$H/projects/arch-bootstrap/infra/nomad/jobs/dflt.nomad.hcl"
+rm -f "$N/submitted"; out=$(nf_default() { PATH="$N/bin:$PATH" FLEET_SECRETS=$N/sec fleet nomad; }; nf_default 2>&1); rc=$?
+check "nomad: no DIR = this repo's infra/nomad/jobs"  '(( rc == 0 )) && grep -q "dflt .*added\|dflt .*edited" <<<"$out" && grep -qx dflt "$N/submitted"'
+rm -f "$H/projects/arch-bootstrap/infra/nomad/jobs/dflt.nomad.hcl"
 
 # ================= pre-flight: image updates from chores/image-updates, counted while the job files still name the old image
 git -C "$t/ab-seed" pull -q; commit "$t/ab-seed" infra/nomad/jobs/app.nomad.hcl '    image = "o/app:1.2.0"' "ab: a job" >/dev/null

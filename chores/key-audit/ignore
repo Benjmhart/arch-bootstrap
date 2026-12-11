@@ -1,0 +1,1 @@
+# key-audit: snapshot lines to leave out (extended regexes, one per line): things that change on their own.

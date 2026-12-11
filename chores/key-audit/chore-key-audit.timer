@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly on micro: who and what can get into each machine, against last week (arch-bootstrap chores/key-audit)
+
+[Timer]
+OnCalendar=Mon 08:15
+Persistent=true
+Unit=chore@key-audit.service
+
+[Install]
+WantedBy=timers.target
