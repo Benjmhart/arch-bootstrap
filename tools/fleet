@@ -682,7 +682,7 @@ sign_nodes() {
   finish "signed $k node(s): $(cut -d' ' -f2 <<<"$keys" | tr '\n' ' ')"
 }
 
-# sign_pending [DIR]: end of fpush: sign each node locked out by Tailnet Lock whose name is a job's TS_HOSTNAME (Ben
+# sign_pending [DIR]: end of `fleet nomad` (so of fpush): sign each node locked out by Tailnet Lock whose name is a job's TS_HOSTNAME (Ben
 # 2026-12-11 accepted micro's proposal: fpush signs new service nodes itself; he is at the pane running it). No wait: the
 # deployments are already successful, so a new sidecar has asked. Nothing locked out = silent; unknown nodes are left.
 sign_pending() {
@@ -751,6 +751,8 @@ nomad_jobs() {
       *) printf '%-18s ❌ deployment v%s not done after %ss: %s\n' "$id" "$v" "$wait" "${st:-none yet}"; bad=1 ;;
     esac
   done
+  # Here, not in fpush's own body: fpush calls the on-disk `fleet nomad`, so this runs from the fpush that brings it.
+  [[ $mode == check ]] || sign_pending "$dir" || { echo "Tailnet Lock: ❌ signing failed (above): fleet sign NAME"; bad=1; }
   return $bad
 }
 
@@ -1160,8 +1162,7 @@ push)
   verify || true   # each machine as it is now (fleet 35); informs, never changes the push's result
   # The fleet on disk, not this process: the push may just have changed it (2026-12-11: a626ae7 fixed this step, the
   # fpush that brought it ran the old copy and deployed nothing).
-  if [[ -z ${stages[*]:-} ]]; then "$here/fleet" nomad || result[nomad]="job deploy failed (above)"
-    "$here/fleet" sign-pending || result[sign]="Tailnet Lock signing failed (above): fleet sign NAME"; fi   # rows only when failed
+  if [[ -z ${stages[*]:-} ]]; then "$here/fleet" nomad || result[nomad]="job deploy failed (above)"; fi   # a row only when it failed
   stamp end; table "fleet push: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}"; rc=$?
   [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec"   # a partial push (stages, keys) isn't a deploy
   changed_show
