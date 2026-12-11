@@ -56,6 +56,11 @@ job "service-backup" {
           source = "cal-dumps" # cal's hourly pg_dump (the job "cal"), not its raw Postgres files
           target = "/src/cal-dumps"
         }
+        mount {
+          type   = "volume"
+          source = "umami-dumps" # umami's hourly pg_dump (the job "umami")
+          target = "/src/umami-dumps"
+        }
         volumes      = ["/home/ben/service-backups:/out"] # docker creates it if missing
         security_opt = ["no-new-privileges"]
       }
