@@ -46,6 +46,11 @@ job "service-backup" {
           source = "uptime-kuma"
           target = "/src/uptime-kuma"
         }
+        mount {
+          type   = "volume"
+          source = "cal-dumps" # cal's hourly pg_dump (the job "cal"), not its raw Postgres files
+          target = "/src/cal-dumps"
+        }
         volumes      = ["/home/ben/service-backups:/out"] # docker creates it if missing
         security_opt = ["no-new-privileges"]
       }

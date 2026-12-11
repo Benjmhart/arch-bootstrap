@@ -25,21 +25,22 @@ def flavour(tag):
     return (m.group(1), m.group(2).count("."), m.group(3)), tuple(int(x) for x in m.group(2).split("."))
 
 
-def newest(cur, tags):
-    """The newest tag of cur's flavour that is newer than cur, else None. Same suffix, so 1.2 never takes 1.3-rc1."""
+def newest(cur, tags, major=False):
+    """The newest tag of cur's flavour that is newer than cur, else None. Same suffix, so 1.2 never takes 1.3-rc1.
+    major: stay within cur's major version (a database: a new major needs a dump and restore, not a bump)."""
     f = flavour(cur)
     if not f:
         return None
     best = None
     for t in tags:
         g = flavour(t)
-        if g and g[0] == f[0] and g[1] > f[1] and (best is None or g[1] > best[1]):
+        if g and g[0] == f[0] and g[1] > f[1] and (not major or g[1][0] == f[1][0]) and (best is None or g[1] > best[1]):
             best = (t, g[1])
     return best and best[0]
 
 
 def split(ref):  # "ghcr.io/o/r:1.2" -> ("ghcr.io", "o/r", "1.2"); "python:3.13" -> ("docker.io", "library/python", ...)
-    name, tag = ref.rsplit(":", 1)
+    name, tag = ref.split("@")[0].rsplit(":", 1)   # a digest pin (tag@sha256:...) is checked by its tag
     host, _, path = name.partition("/")
     if "." not in host:
         host, path = "docker.io", name if "/" in name else "library/" + name
@@ -80,12 +81,12 @@ def main():
     refs = {}
     for f in sorted(glob.glob(os.path.join(JOBS, "*.nomad.hcl"))):
         for ref in re.findall(r'^\s*image\s*=\s*"([^"]+)"', open(f).read(), re.M):
-            refs.setdefault(ref, []).append(os.path.basename(f))
+            refs.setdefault(ref, {})[os.path.basename(f)] = 1   # a dict keeps the order, once per file
     lines, errors = [], []
     for ref, files in refs.items():
         try:
             host, path, cur = split(ref)
-            new = newest(cur, tags(host, path))
+            new = newest(cur, tags(host, path), major=path.rsplit("/", 1)[-1] in ("postgres", "mariadb", "mysql"))
         except Exception as e:
             errors.append(f"- {ref}: not checked ({e})")
             continue
