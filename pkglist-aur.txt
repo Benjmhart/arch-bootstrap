@@ -100,3 +100,4 @@ mpv-uosc                             ed9c19be9ed6a369274aa27b79af121109289ebc   
 # note. Test-built in an archlinux:latest container on beast-arch 2026-12-06 (its meson tests pass). Not moon-buggy (AUR
 # d4bc2d8, 1.0.51, upstream's last release, 2006): GCC 14+ stops at an implicit declaration (highscore.c fclean).
 powder-toy                           dbfee5bad4268d48293355f34004017f47be5e6f   # not: media-center
+beszel-agent-bin                     89480b6c22f64a99fe1f3378307c59fabdfc86ec   # Beszel agent (Ben 2026-12-10, fleet 39); PKGBUILD read 2026-12-11: GitHub release tarball, sha256-pinned; unit hardened by setup_beszel_agent

@@ -5854,6 +5854,31 @@ set_wireless_regdom() {
   return 0
 }
 
+# Beszel agent (fleet 39/77, Ben 2026-12-10: "lets set up beszel", agents on every host): beszel-agent-bin (AUR pin)
+# connects OUT to the hub https://beszel.tail3f0ec6.ts.net (Nomad job beszel, tag:monitor: every host reaches its 443)
+# over WebSocket; DISABLE_SSH=true, so it listens on nothing. Only where $SECRETS_DIR/beszel/agent.env exists (KEY="..."
+# and TOKEN=... from the hub, written by Ben). The drop-in takes away what the package grants for SMART and GPUs:
+# CAP_SYS_ADMIN/RAWIO/PERFMON and the raw block devices (its user is in group disk: raw reads of the opened LUKS
+# volumes). SMART stays with smartd. Disk use and I/O still come from statfs and /proc.
+setup_beszel_agent() {
+  local env=$SECRETS_DIR/beszel/agent.env conf=/etc/beszel-agent.conf want
+  [[ -r $env ]] || return 0
+  pacman -Q beszel-agent-bin >/dev/null 2>&1 || { warn "beszel: secrets present but beszel-agent-bin not installed (AUR stage) -- not set up"; return 0; }
+  want="$(grep -E '^(KEY|TOKEN)=' "$env")
+HUB_URL=https://beszel.tail3f0ec6.ts.net
+DISABLE_SSH=true"
+  if [[ "$(sudo cat "$conf" 2>/dev/null)" == "$want" ]]; then ok "beszel: $conf in place"
+  else printf '%s\n' "$want" | run sudo install -D -m 640 -o root -g beszel /dev/stdin "$conf" && did "beszel: wrote $conf (KEY, TOKEN, hub)" \
+         && run sudo systemctl try-restart beszel-agent.service; fi
+  put_etc_file /etc/systemd/system/beszel-agent.service.d/10-fleet.conf "# arch-bootstrap setup_beszel_agent: no raw devices, no capabilities (SMART stays with smartd)
+[Service]
+PrivateDevices=yes
+AmbientCapabilities=
+CapabilityBoundingSet=" "beszel-agent lockdown drop-in" && run sudo systemctl daemon-reload && run sudo systemctl try-restart beszel-agent.service
+  systemctl is-enabled --quiet beszel-agent.service || { run sudo systemctl enable --now beszel-agent.service && did "beszel: agent enabled"; }
+  return 0
+}
+
 # A LUKS partition labelled "store" for bulky rebuildable data: VM disks and build caches (fleet 39; Ben 2026-12-09:
 # "mount it and get it encrypted ... use it for VM's and build caches"). The bootstrap never formats it: a one-off
 # script does (luksFormat --label store, key in /etc/cryptsetup-keys.d/store.key on the encrypted root), and this only
@@ -7403,6 +7428,7 @@ stage_services() {
   setup_encrypted_swap
   setup_media_drives
   setup_store
+  setup_beszel_agent
   setup_castiron
   configure_earlyoom
   configure_ananicy
