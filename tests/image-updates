@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+# tests/image-updates -- chores/image-updates: the flavour rule and the report, against canned registry answers (no network).
+import importlib.machinery, os, shutil, sys, tempfile
+root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+iu = importlib.machinery.SourceFileLoader("iu", os.path.join(root, "chores/image-updates/run.sh")).load_module()
+fails = passes = 0
+def check(name, ok):
+    global fails, passes
+    print(("pass  " if ok else "FAIL  ") + name); fails += not ok; passes += bool(ok)
+
+check("same suffix, newest wins", iu.newest("3.13-alpine", ["3.14-alpine", "3.15-alpine", "3.16", "3.16-slim", "latest"]) == "3.15-alpine")
+check("no rc, beta, latest; component count kept", iu.newest("2.5.13", ["3.0.0-beta.4", "2.6.0-rc1", "latest", "2.6", "2.5.12"]) is None)
+check("v prefix kept", iu.newest("v1.106.4", ["1.108.0", "v1.108.0", "v1.107.1"]) == "v1.108.0")
+check("numeric, not text order", iu.newest("0.9.0", ["0.10.0", "0.9.1"]) == "0.10.0")
+check("unversioned current: nothing", iu.newest("latest", ["1.0"]) is None)
+check("library image", iu.split("python:3.13-alpine") == ("docker.io", "library/python", "3.13-alpine"))
+check("ghcr image", iu.split("ghcr.io/o/r:1.2") == ("ghcr.io", "o/r", "1.2"))
+
+d = tempfile.mkdtemp()
+open(os.path.join(d, "a.nomad.hcl"), "w").write('task "x" {\n  config {\n    image = "ghcr.io/o/app:1.2.0"\n  }\n}\n')
+open(os.path.join(d, "b.nomad.hcl"), "w").write('    image        = "u/kuma:2.0.0-alpine"\n    image = "gone/img:1.0"\n')
+def get(url, token=None):
+    if "ghcr.io/token" in url: return {"token": "t"}, ""
+    if "tags/list" in url and "last=" not in url: return {"tags": ["1.2.0", "1.3.0"]}, '</v2/o/app/tags/list?last=1.3.0&n=1000>; rel="next"'
+    if "tags/list" in url: return {"tags": ["1.4.0", "2.0.0-rc1"]}, ""
+    if "u/kuma/tags" in url: return {"results": [{"name": "2.0.1-alpine"}, {"name": "2.0.1"}]}, ""
+    if "releases/tags/v1.4.0" in url: return {"html_url": "https://github.com/o/app/releases/tag/v1.4.0", "body": "Fixes CVE-2026-1234 in the parser"}, ""
+    raise OSError("404")
+iu.get, iu.JOBS, iu.REPORT = get, d, os.path.join(d, "out/image-updates.md")
+rc = iu.main(); r = open(iu.REPORT).read()
+check("report: count, both bumps, all ghcr pages read", rc == 0 and r.startswith("# Image updates: 2 ") and "- a.nomad.hcl: ghcr.io/o/app:1.2.0 -> 1.4.0  notes: https://github.com/o/app/releases/tag/v1.4.0" in r and "u/kuma:2.0.0-alpine -> 2.0.1-alpine" in r)
+check("...a security mention quoted", "SECURITY: ...Fixes CVE-2026-1234" in r)
+check("...no release on GitHub: the registry's tag page", "notes: https://hub.docker.com/r/u/kuma/tags?name=2.0.1-alpine" in r)
+check("...an image that cannot be checked: listed, not fatal", "- gone/img:1.0: not checked" in r)
+iu.get = lambda *a, **k: (_ for _ in ()).throw(OSError("offline"))
+check("every image unreachable: exit 1", iu.main() == 1)
+shutil.rmtree(d)
+print(f"\n{passes} passed, {fails} failed"); sys.exit(fails > 0)

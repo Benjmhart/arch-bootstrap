@@ -614,4 +614,12 @@ check "nomad check: parse errors warned, nothing planned or submitted"  '(( rc =
 out=$(PATH="$N/bin:$PATH" FLEET_SECRETS=$t/none fleet nomad "$N/jobs" 2>&1); rc=$?
 check "nomad: no token: said, not failed"  '(( rc == 0 )) && grep -q "job files not deployed" <<<"$out"'
 
+# ================= pre-flight: image updates from chores/image-updates, counted while the job files still name the old image
+git -C "$t/ab-seed" pull -q; commit "$t/ab-seed" infra/nomad/jobs/app.nomad.hcl '    image = "o/app:1.2.0"' "ab: a job" >/dev/null
+printf '# Image updates: 2\n\n- app.nomad.hcl: o/app:1.2.0 -> 1.3.0  notes: x\n- old.nomad.hcl: o/old:1.0 -> 1.1  notes: x\n- o/err:1: not checked (404)\n' > "$H/.local/state/image-updates.md"
+out=$(fleet preflight 2>&1)
+check "pre-flight: image updates noted, a bump already gone from the jobs not counted"  'grep -q "image updates available: 1 (see ~/.local/state/image-updates.md)" <<<"$out"'
+rm "$H/.local/state/image-updates.md"; out=$(fleet preflight 2>&1)
+check "...no report: no note"  '! grep -q "image updates" <<<"$out"'
+
 echo; echo "$pass passed, $fail failed"; (( fail == 0 ))

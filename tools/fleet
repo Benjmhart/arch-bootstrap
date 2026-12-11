@@ -898,6 +898,13 @@ preflight() {
   # The incoming Nomad job files parse (fleet 77): a warning, not a hold (the machines do not depend on them).
   local nd; nd=$(mktemp -d)
   gitr ab archive "${T[ab]}" infra/nomad/jobs 2>/dev/null | tar -x -C "$nd" 2>/dev/null && nomad_jobs "$nd/infra/nomad/jobs" check
+  # Newer image releases from chores/image-updates (fleet 39), counted only while the incoming job files still name the
+  # old image: a note for the agents, who bump them through arch-bootstrap-dev and fpush.
+  local iu=${IMAGE_UPDATES_REPORT:-$HOME/.local/state/image-updates.md} c=0
+  if [[ -s $iu && -d $nd/infra/nomad/jobs ]]; then
+    while read -r v; do grep -rqF "\"$v\"" "$nd/infra/nomad/jobs" && c=$((c+1)); done < <(sed -n 's/^- [^:]*: \([^ ]*\) -> .*/\1/p' "$iu")
+    (( c )) && note "image updates available: $c (see ${iu/#$HOME/\~})"
+  fi
   rm -rf "$nd"
   off=$(tailscale status --json 2>/dev/null | jq -r '.Peer[] | select(.Online == false) | .DNSName | split(".")[0]' 2>/dev/null || true)
   for h in "$SELF" "${hosts[@]}"; do

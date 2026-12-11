@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly on micro: newer release tags for the Nomad job images (arch-bootstrap chores/image-updates)
+
+[Timer]
+OnCalendar=Mon 06:00
+Persistent=true
+RandomizedDelaySec=30min
+Unit=chore@image-updates.service
+
+[Install]
+WantedBy=timers.target
