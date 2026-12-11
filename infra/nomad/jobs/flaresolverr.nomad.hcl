@@ -28,7 +28,8 @@ job "flaresolverr" {
       driver = "docker"
       config {
         image = "ghcr.io/flaresolverr/flaresolverr:v3.5.2"
-        ports = ["http"]
+        ports        = ["http"]
+        security_opt = ["no-new-privileges"]   # like every other job (fleet 78)
       }
       env {
         LOG_LEVEL = "info"
