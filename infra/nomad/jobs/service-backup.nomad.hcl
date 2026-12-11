@@ -48,6 +48,11 @@ job "service-backup" {
         }
         mount {
           type   = "volume"
+          source = "beszel-data"
+          target = "/src/beszel-data"
+        }
+        mount {
+          type   = "volume"
           source = "cal-dumps" # cal's hourly pg_dump (the job "cal"), not its raw Postgres files
           target = "/src/cal-dumps"
         }
