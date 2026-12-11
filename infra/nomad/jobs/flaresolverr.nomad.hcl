@@ -3,6 +3,14 @@
 job "flaresolverr" {
   datacenters = ["home"]
 
+  # A new image that won't stay up rolls back to the last good version on its own (fleet 78: weekly image bumps).
+  update {
+    health_check     = "task_states"
+    min_healthy_time = "30s"
+    healthy_deadline = "5m"
+    auto_revert      = true
+  }
+
   group "flaresolverr" {
     constraint {
       attribute = "${node.unique.name}"

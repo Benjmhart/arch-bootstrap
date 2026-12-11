@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly on beast-arch: the station-maintenance agent bumps Nomad job images (arch-bootstrap chores/image-bump, station-maintenance fleet 78)
+
+[Timer]
+OnCalendar=Mon 09:00
+Persistent=true
+Unit=chore@image-bump.service
+
+[Install]
+WantedBy=timers.target

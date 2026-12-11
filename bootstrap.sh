@@ -4491,6 +4491,7 @@ install_chores() {
   [[ $(uname -n) == "${TESTVM_HOST:-surfboard}" ]] && extra+=" testvm-idle"   # the shared test VMs: stopped when idle (fleet 37/39)
   command -v steam >/dev/null && extra+=" steam-watch"   # a runaway steamwebhelper is stopped (fleet 39, 2026-11-30)
   [[ $(uname -n) == "${COMMS_CHECK_HOST:-beast-arch}" ]] && extra+=" comms-check"   # the morning /comms-check in the personal-comms pane (fleet 53)
+  [[ $(uname -n) == "${IMAGE_BUMP_HOST:-beast-arch}" ]] && extra+=" image-bump"   # Mondays: the station-maintenance agent bumps Nomad images (fleet 78)
   if [[ $(uname -n) == "${PROJECT_BOARD_HOST:-beast-arch}" ]]; then extra+=" project-board compute-board"   # BMAD plan/CI/deploy page (fleet 39); HTCondor page (fleet 66)
     systemctl --user is-enabled --quiet project-board-web.service 2>/dev/null && ok "project board on the tailnet (:8780)" \
       || { run systemctl --user enable --now "$d/project-board/project-board-web.service"; did "project board served on the tailnet, port 8780"; }

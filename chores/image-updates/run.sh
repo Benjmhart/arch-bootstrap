@@ -3,7 +3,9 @@
 GHCR, anonymously). A newer release of the same flavour (v-prefix, as many version numbers, the same suffix: -alpine
 stays -alpine; no latest, rc or beta) is written to ~/.local/state/image-updates.md with its release notes and whether
 they mention a security fix. fleet 39, Ben 2026-12-10 ("Image updates"). Never commits: the fpush pre-flight prints
-"image updates available: N", and an agent applies a bump through arch-bootstrap-dev and fpush."""
+"image updates available: N", and an agent applies a bump through arch-bootstrap-dev and fpush.
+--bump (fleet 78, Ben 2026-12-11): also write each newer tag into the job files, for that agent to read the notes and
+commit; the jobs' update{auto_revert} rolls back an image that won't stay up."""
 import glob, json, os, re, sys, time, urllib.request
 
 JOBS = os.environ.get("IMAGE_UPDATES_JOBS") or os.path.join(os.path.dirname(os.path.realpath(__file__)), "../../infra/nomad/jobs")
@@ -91,6 +93,11 @@ def main():
             errors.append(f"- {ref}: not checked ({e})")
             continue
         if new:
+            if "--bump" in sys.argv:
+                for f in files:
+                    p = os.path.join(JOBS, f)
+                    text = open(p).read()   # read before open(p, "w") truncates it
+                    open(p, "w").write(text.replace(f'"{ref}"', f'"{ref[:-len(cur)]}{new}"'))
             link, sec = notes(host, path, new)
             lines.append(f"- {', '.join(files)}: {ref} -> {new}  notes: {link}" + (f"\n  SECURITY: ...{sec}..." if sec else ""))
     n = len(lines)

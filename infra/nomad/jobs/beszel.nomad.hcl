@@ -11,6 +11,14 @@ job "beszel" {
     attribute = "${node.unique.name}"
     value     = "media-center"
   }
+  # A new image that won't stay up rolls back to the last good version on its own (fleet 78: weekly image bumps).
+  update {
+    health_check     = "task_states"
+    min_healthy_time = "30s"
+    healthy_deadline = "5m"
+    auto_revert      = true
+  }
+
   group "beszel" {
     restart {
       attempts = 3
