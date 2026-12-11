@@ -137,6 +137,10 @@ MAXJOBRETIREMENTTIME = ifThenElse(TARGET.IsCI =?= True, 7200, 0)
 POL
   # Ben's sessions may remove any job, CI's included, without sudo (fleet 64, Ben 2026-12-07, option a: agents clear a
   # stuck queue themselves instead of waiting for his `sudo condor_rm`).
+  # Where a job goes (fleet 79, Ben 2026-12-11: "prefer idle machines, or where there isn't a user actively working"):
+  # a host nobody is at first (DeskBusy, from desk-busy), then the least loaded per CPU, then HTCondor's defaults
+  # (an unclaimed slot, the smallest fit). Before: beast-arch, the desk, ran 52 % of a week's jobs (3789 of 7244).
+  [ "$role" = cm ] && echo 'NEGOTIATOR_PRE_JOB_RANK = (100000000 * (DeskBusy =!= True)) - (5000000 * TotalLoadAvg / TotalCpus) + (10000000 * My.Rank) + (1000000 * (RemoteOwner =?= UNDEFINED)) - (100000 * Cpus) - Memory'
   [ "$role" = cm ] && [ -n "${SUDO_USER:-}" ] && echo "QUEUE_SUPER_USERS = root, condor, $SUDO_USER"
 } | put /etc/condor/config.d/50-fleet.conf 644 && changed=1 || true
 # A job the stalled schedd will not kill (2026-12-07: condor_rm left 790/791 running): ci-kill-slot SLOT writes that
