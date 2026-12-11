@@ -14,6 +14,8 @@
 #            or has been running 4 h or more
 #   PROBLEM  (fleet 59) an installed package with a High/Critical security issue already fixed in a newer version
 #            (arch-audit -u); NOTE for the counts and lower severities
+#   PROBLEM  (fleet 79) the desktop (user.slice) fully stalled on memory 300 s or more since the last report (PSI); NOTE
+#            below that. Cumulative counter per boot: the delta comes from the last report's "(psi BOOT_ID US)".
 #   NEWS     Arch news newer than the fleet's pinned repo-date: manual interventions are announced there, so read
 #            them before the next fpush moves the date (Ben 2026-11-10: "put it in the fleet health report")
 set -uo pipefail
@@ -43,6 +45,8 @@ echo "mem-errors $(journalctl -k --since -1d -q --no-pager 2>/dev/null | grep -c
 command -v jq >/dev/null || { echo "journal-errors -1 (jq missing: not counted)"; }
 command -v jq >/dev/null && errs=$(journalctl -p err --since -1d -q --no-pager -o json 2>/dev/null | jq -r '(.SYSLOG_IDENTIFIER // ._COMM // "?") + ": " + ((.MESSAGE // "") | tostring | split("\n")[0])' 2>/dev/null | grep -vE "${noise:-^$}" | grep -v ': $')
 command -v jq >/dev/null && echo "journal-errors $(grep -c . <<<"$errs") $(sed -E 's/[0-9]+/N/g' <<<"$errs" | cut -c1-90 | sort | uniq -c | sort -rn | head -3 | awk '{c=$1; $1=""; printf "%s[%dx%s] ", (NR>1?"":""), c, $0}')"
+# the desk's memory stall (PSI "full": every desk task waiting on memory), microseconds since boot (fleet 79)
+[ -r /sys/fs/cgroup/user.slice/memory.pressure ] && echo "desk-psi $(cat /proc/sys/kernel/random/boot_id) $(awk '$1 == "full" {sub("total=", "", $5); print $5}' /sys/fs/cgroup/user.slice/memory.pressure) $(cut -d. -f1 /proc/uptime)"
 [ -d "/usr/lib/modules/$(uname -r)" ] || echo "reboot-pending $(uname -r)"
 [ -f ~/.local/state/fleet/applied ] && echo "applied $(cut -d' ' -f4,5 ~/.local/state/fleet/applied)"
 [ -f "$ops/$h-tailnet-paths.log" ] && echo "tailnet $(grep '^== ' "$ops/$h-tailnet-paths.log" | tail -1 | sed 's/^== //')"
@@ -98,6 +102,13 @@ for h in $hosts; do
                         || { (( v > 0 )) && echo "NOTE    $h: CPU throttled for heat ${v} s in the last day"; } ;;
       mem-errors)     (( v > 0 )) && echo "PROBLEM $h: $v kernel memory-error lines in the last day (EDAC/MCE)" ;;
       journal-errors) read -r n top <<<"$v"; (( n < 0 )) && echo "PROBLEM $h: journal errors not counted: $top"; (( n > 0 )) && echo "NOTE    $h: $n journal errors in the last day (known noise left out); most: $top" ;;
+      desk-psi)       set -- $v
+                      p=$(grep -E "^(PROBLEM|NOTE) +$h: desk .*\(psi $1 [0-9]+\)$" "${prev:-/dev/null}" | tail -1 | grep -oE '[0-9]+\)$' | tr -d ')')
+                      if [[ -n $p ]]; then t=$(( ($2 - p) / 1000000 )) span="since the last report"
+                      else t=$(( $2 / 1000000 )) span="since boot ($(( $3 / 3600 )) h ago)"; fi
+                      # ponytail: fixed 300 s; fleet 64's swap storm (load 360) stalled the desk for hours
+                      (( t >= 300 )) && l=PROBLEM || l='NOTE   '
+                      echo "$l $h: desk (user.slice) fully stalled on memory $t s $span (psi $1 $2)" ;;
       reboot-pending) echo "NOTE    $h: reboot pending (running $v; its modules are gone)" ;;
       applied)        set -- $v
                       [[ $2 == rc=0 ]] || echo "PROBLEM $h: last fpush apply ${2} ($1)"
