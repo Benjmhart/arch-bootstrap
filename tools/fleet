@@ -682,6 +682,20 @@ sign_nodes() {
   finish "signed $k node(s): $(cut -d' ' -f2 <<<"$keys" | tr '\n' ' ')"
 }
 
+# sign_pending [DIR]: end of fpush: sign each node locked out by Tailnet Lock whose name is a job's TS_HOSTNAME (Ben
+# 2026-12-11 accepted micro's proposal: fpush signs new service nodes itself; he is at the pane running it). No wait: the
+# deployments are already successful, so a new sidecar has asked. Nothing locked out = silent; unknown nodes are left.
+sign_pending() {
+  local dir=${1:-$(dirname "$here")/infra/nomad/jobs} names locked
+  names=$(sed -n 's/^[[:space:]]*TS_HOSTNAME[[:space:]]*=[[:space:]]*"\([a-z0-9-]*\)".*/\1/p' "$dir"/*.nomad.hcl 2>/dev/null | sort -u)
+  [[ -n $names ]] || return 0
+  locked=$(tailscale lock status --json 2>/dev/null | jq -r '.FilteredPeers[]?.DNSName // empty' | cut -d. -f1 | sed 's/-[0-9]*$//' |
+    grep -xF -f <(printf '%s\n' $names) | sort -u)
+  [[ -n $locked ]] || return 0
+  echo; echo "=== Tailnet Lock: new service node(s) $(echo $locked)"
+  FLEET_SIGN_WAIT=0 "$here/fleet" sign $locked
+}
+
 # nomad_jobs [DIR] [check]: after the machines, the cluster runs what infra/nomad/jobs/*.nomad.hcl says (station-maintenance
 # fleet 76; Ben 2026-12-10: jobs deploy through fpush). Over the HTTP API with micro's token (micro hosts nothing, so no
 # nomad package here): parse, plan, and submit only a job whose plan shows a change. A job file removed is NOT stopped:
@@ -1146,7 +1160,8 @@ push)
   verify || true   # each machine as it is now (fleet 35); informs, never changes the push's result
   # The fleet on disk, not this process: the push may just have changed it (2026-12-11: a626ae7 fixed this step, the
   # fpush that brought it ran the old copy and deployed nothing).
-  if [[ -z ${stages[*]:-} ]]; then "$here/fleet" nomad || result[nomad]="job deploy failed (above)"; fi   # a row only when it failed
+  if [[ -z ${stages[*]:-} ]]; then "$here/fleet" nomad || result[nomad]="job deploy failed (above)"
+    "$here/fleet" sign-pending || result[sign]="Tailnet Lock signing failed (above): fleet sign NAME"; fi   # rows only when failed
   stamp end; table "fleet push: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}"; rc=$?
   [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec"   # a partial push (stages, keys) isn't a deploy
   changed_show
@@ -1222,6 +1237,7 @@ stick)
 verify) verify ;;
 nomad) nomad_jobs "$@" ;;
 sign) sign_nodes "$@" ;;
+sign-pending) sign_pending "$@" ;;
 dora) exec "$here/dora" "$@" ;;
 *) die "usage: fleet status | push [stage ...|keys] | verify | nomad | sign NAME... | rollback [all] | stick | setup | dora [--days N] [--line]" ;;
 esac
