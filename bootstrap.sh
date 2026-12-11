@@ -2997,6 +2997,8 @@ stage_secrets() {
 
   clone_secrets
   local fresh_clone=$SECRETS_CLONED_THIS_RUN
+  # git checks out at umask 022: the Nomad TLS keys and tokens came out 0644 (fleet 78, 2026-12-11). Owner-only dir.
+  [[ -d $SECRETS_DIR ]] && run chmod 700 "$SECRETS_DIR"
 
   (( DRY_RUN )) || {
     local kdbx
