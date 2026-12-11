@@ -16,7 +16,7 @@ job "changedetection" {
     task "changedetection" {
       driver = "docker"
       config {
-        image        = "ghcr.io/dgtlmoon/changedetection.io:0.71.1"
+        image        = "ghcr.io/dgtlmoon/changedetection.io:0.71.2"
         volumes      = ["changedetection:/datastore"]
         volume_driver = "local" # a docker named volume; without it Nomad mounts <alloc>/<task>/<name>, lost with the alloc
         security_opt = ["no-new-privileges"]
