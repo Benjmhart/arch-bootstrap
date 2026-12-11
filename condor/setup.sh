@@ -42,8 +42,17 @@ ncis=1; [ "$h" = beast-arch ] && ncis=3
 # reclaimed into swap for hours (load 360) instead of failing, and the schedd, in ci.slice too, stalled with them
 # (condor_q, condor_submit and condor_rm timed out). Now HTCondor hands out cimem (2 x 12 GB jobs; one while Ben is at
 # the desk) and each job's own hard limit (memory.max = request_memory) is what stops it; ci.slice's MemoryHigh sits
-# 2 GB above as a backstop. Other hosts: all of it, as before.
-cimem=; [ "$h" = beast-arch ] && cimem=24576
+# 2 GB above as a backstop.
+# Memory order (fleet 79, Ben 2026-12-11): the desktop first, served services second, CI last. Per host, GB: RAM minus
+# a desk reserve (user.slice MemoryLow) minus a services reserve (system.slice MemoryLow; media-center's Nomad jobs,
+# limits ~6.9 GB) minus 1 for the kernel leaves CI's share (cimem). ponytail: fixed numbers; tune here from PSI.
+deskgb=; svcgb=; cimem=
+case $h in
+  beast-arch) deskgb=10 cimem=20480 ;;   # 31 GB: was 24576 until fleet 79
+  surfboard) deskgb=12 cimem=18432 ;;    # 31 GB, games in user.slice
+  carbon) deskgb=6 cimem=8192 ;;         # 15 GB laptop: HTCondor offered all of it, in system.slice (6.6 GB seen)
+  media-center) svcgb=7 ;;               # 16 GB, submit only: Nomad's containers (docker scopes in system.slice)
+esac
 if [ -n "$rtgz" ]; then
   ci=yes
   id ci >/dev/null 2>&1 || { useradd --system --create-home --home-dir "$cih" --shell /bin/bash ci; said "user ci"; }
@@ -159,14 +168,21 @@ RestartSec=10
 [Install]
 WantedBy=multi-user.target
 U
+# ci.slice on every execute host (fleet 79): carbon's condor ran in system.slice at full CPU/IO weight. Only where none
+# is installed: beast-arch's and surfboard's own ci.slice predate this (fleet 39, surfboard 10) and their loops tune them.
+[ "$role" = submit ] || [ -e /etc/systemd/system/ci.slice ] || { put /etc/systemd/system/ci.slice 644 < "$here/../ci/ci.slice" && units=1 || true; }
+[ -n "$deskgb" ] && printf '%s\n' "# Written by arch-bootstrap (condor/setup.sh): the desk's memory, reclaimed last (fleet 79)" \
+  "[Slice]" "MemoryLow=${deskgb}G" | put /etc/systemd/system/user.slice.d/50-desk-memory.conf 644 && units=1 || true
+[ -n "$svcgb" ] && printf '%s\n' "# Written by arch-bootstrap (condor/setup.sh): served services' memory, reclaimed last (fleet 79)" \
+  "[Slice]" "MemoryLow=${svcgb}G" | put /etc/systemd/system/system.slice.d/50-services-memory.conf 644 && units=1 || true
 # Wants=, not Requires=: systemd passes a restart of a Required unit on, so restarting the desk loop (when desk-busy
 # changes) restarted condor and would kill its jobs (2026-12-04, fleet 64).
 { sed 's#^ExecStart=.*#ExecStart=/opt/condor/usr/sbin/condor_master -f#; s#^EnvironmentFile=.*#Environment=CONDOR_CONFIG=/etc/condor/condor_config#' \
     /opt/condor/usr/lib/systemd/system/condor.service |
   sed 's#^\[Unit\]#[Unit]\nWants=condor-desk.service\nAfter=condor-desk.service#' |
-  if systemctl cat ci.slice >/dev/null 2>&1; then sed 's#^\[Service\]#[Service]\nSlice=ci.slice#'; else cat; fi
+  if [ -e /etc/systemd/system/ci.slice ]; then sed 's#^\[Service\]#[Service]\nSlice=ci.slice#'; else cat; fi
 } | put /etc/systemd/system/condor.service 644 && units=1 || true
-[ -n "$cimem" ] && systemctl cat ci.slice >/dev/null 2>&1 && printf '%s\n' "# Written by arch-bootstrap (condor/setup.sh): above HTCondor's MEMORY ($cimem MB), a backstop only (fleet 64)" \
+[ -n "$cimem" ] && [ -e /etc/systemd/system/ci.slice ] && printf '%s\n' "# Written by arch-bootstrap (condor/setup.sh): above HTCondor's MEMORY ($cimem MB), a backstop only (fleet 64)" \
   "[Slice]" "MemoryHigh=$((cimem / 1024 + 2))G" | put /etc/systemd/system/ci.slice.d/condor-memory.conf 644 && units=1 || true
 [ -n "${units:-}" ] && systemctl daemon-reload
 [ -n "$desk" ] && systemctl is-active -q condor-desk && systemctl restart condor-desk   # the loop only, not condor
