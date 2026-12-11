@@ -593,7 +593,12 @@ printf '%s\n' "\$*" >> "$N/argv"
 for a; do [[ \$a == @* && -r \${a#@} ]] && grep -q tok-SECRET "\${a#@}" && touch "$N/hdr"; [[ \$a == https://* ]] && url=\$a; done
 case \$url in
   */agent/health) exit 0 ;;
-  */jobs/parse) id=\$(jq -r .JobHCL | sed -n 's/^job "\([a-z]*\)".*/\1/p'); [[ -n \$id ]] && echo "{\"ID\":\"\$id\"}" || echo "Failed to parse job: input.hcl:1,9" ;;
+  */jobs/parse) id=\$(jq -r .JobHCL | sed -n 's/^job "\([a-z]*\)".*/\1/p'); ty=batch; [[ \$id == svc* ]] && ty=service
+    [[ -n \$id ]] && echo "{\"ID\":\"\$id\",\"Type\":\"\$ty\"}" || echo "Failed to parse job: input.hcl:1,9" ;;
+  */job/svcok/deployment) echo '{"JobVersion":2,"Status":"successful","StatusDescription":"ok"}' ;;
+  */job/svcbad/deployment) echo '{"JobVersion":2,"Status":"failed","StatusDescription":"Failed due to unhealthy allocations"}' ;;
+  */job/svcslow/deployment) echo '{"JobVersion":1,"Status":"successful","StatusDescription":"the old version"}' ;;
+  */job/svcok|*/job/svcbad|*/job/svcslow) echo '{"Version":2}' ;;
   */job/same/plan) echo '{"Diff":{"Type":"None"}}' ;;
   */job/planfail/plan) echo 'Permission denied' ;;
   */plan) echo '{"Diff":{"Type":"Edited"}}' ;;
@@ -613,6 +618,10 @@ out=$(nf check 2>&1); rc=$?
 check "nomad check: parse errors warned, nothing planned or submitted"  '(( rc == 0 )) && grep -q "ATTENTION: nomad: broken does not parse" <<<"$out" && grep -q "4 job file(s) parse" <<<"$out" && [[ ! -e $N/submitted ]] && [[ $(grep -c /plan "$N/argv") == 4 ]]'
 out=$(PATH="$N/bin:$PATH" FLEET_SECRETS=$t/none fleet nomad "$N/jobs" 2>&1); rc=$?
 check "nomad: no token: said, not failed"  '(( rc == 0 )) && grep -q "job files not deployed" <<<"$out"'
+# a submitted service job must deploy (2026-12-11): successful, failed, still on the old version; batch jobs not waited on
+mkdir -p "$N/jobs2"; for j in svcok svcbad svcslow bjob; do printf 'job "%s" {\n}\n' "$j" > "$N/jobs2/$j.nomad.hcl"; done
+out=$(PATH="$N/bin:$PATH" FLEET_SECRETS=$N/sec FLEET_NOMAD_WAIT=0 fleet nomad "$N/jobs2" 2>&1); rc=$?
+check "nomad: deployments waited on: successful ok, failed and never-done fail the run, batch not waited"  '(( rc == 1 )) && grep -q "svcok .*running (deployment v2 successful)" <<<"$out" && grep -q "svcbad .*deployment v2 failed Failed due to unhealthy" <<<"$out" && grep -q "svcslow .*not done after 0s" <<<"$out" && ! grep -q "bjob .*deployment" <<<"$out"'
 # fpush calls it with no DIR: the repo fleet runs from (2026-12-10: the default went through a remote-only `top`, so no
 # fpush ever deployed a job, and said nothing)
 mkdir -p "$H/projects/arch-bootstrap/infra/nomad/jobs"; printf 'job "dflt" {\n}\n' > "$H/projects/arch-bootstrap/infra/nomad/jobs/dflt.nomad.hcl"

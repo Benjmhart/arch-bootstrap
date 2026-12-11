@@ -691,7 +691,7 @@ sign_nodes() {
 # fleet 77): only parse each file, warn on any that does not. The token goes in a header file, never in argv (ps).
 nomad_jobs() {
   local dir=${1:-$(dirname "$here")/infra/nomad/jobs} mode=${2:-deploy} tok=$SECRETS/nomad/micro.token ca=$SECRETS/nomad/ca.pem
-  local f s api= j id d out n=0 msg bad=0
+  local f s api= j id d out n=0 msg bad=0 v st i wait=${FLEET_NOMAD_WAIT:-600}; local -a pending=()
   [[ -d $dir ]] || { [[ $mode == check ]] || echo "nomad: no job directory $dir: nothing to deploy"; return 0; }
   [[ -s $tok && -s $ca ]] || { echo "nomad: no $tok or $ca: job files not ${mode}ed"; return 0; }
   for s in $(sed -n 's/^NOMAD_SERVERS="\(.*\)".*/\1/p' "$SECRETS/arch-bootstrap/bootstrap.conf"); do
@@ -716,11 +716,27 @@ nomad_jobs() {
       Added|Edited|Deleted)
         if out=$(jq '{Job: .}' <<<"$j" | nq jobs x) && jq -e .EvalID <<<"$out" >/dev/null 2>&1; then
           printf '%-18s ✅ %s (submitted)\n' "$id" "${d,,}"
+          [[ $d != Deleted && $(jq -r .Type <<<"$j") == service ]] && pending+=("$id")
         else printf '%-18s ❌ submit failed: %s\n' "$id" "$(head -c 200 <<<"$out")"; bad=1; fi ;;
       *) printf '%-18s ❌ plan failed\n' "$id"; bad=1 ;;
     esac
   done
   [[ $mode == check ]] && (( n )) && ok "nomad: $n job file(s) parse"
+  # Submitted is not running (2026-12-11, Ben: "yes"): each changed service job's deployment of its new version must end
+  # successful within FLEET_NOMAD_WAIT s. Batch/periodic jobs have no deployment: submitted is all there is.
+  for id in "${pending[@]}"; do
+    v=$(nq "job/$id" | jq -r '.Version // empty')
+    for ((i=0; ; i+=5)); do
+      st=$(nq "job/$id/deployment" | jq -r --arg v "$v" 'select(. != null and (.JobVersion|tostring) == $v) | "\(.Status) \(.StatusDescription)"' 2>/dev/null)
+      [[ ${st%% *} == @(successful|failed|cancelled) ]] || (( i >= wait )) && break
+      sleep 5
+    done
+    case ${st%% *} in
+      successful) printf '%-18s ✅ running (deployment v%s successful)\n' "$id" "$v" ;;
+      failed|cancelled) printf '%-18s ❌ deployment v%s %s\n' "$id" "$v" "$st"; bad=1 ;;
+      *) printf '%-18s ❌ deployment v%s not done after %ss: %s\n' "$id" "$v" "$wait" "${st:-none yet}"; bad=1 ;;
+    esac
+  done
   return $bad
 }
 
