@@ -764,6 +764,13 @@ nomad_jobs() {
     esac
   done
   [[ $mode == check ]] && (( n )) && ok "nomad: $n job file(s) parse"
+  # A job with a tailnet name and no AutoKuma monitor file (fleet 39, 2026-12-12): add one to uptime-kuma.nomad.hcl.
+  if [[ $mode == check ]] && grep -q 'task "autokuma"' "$dir/uptime-kuma.nomad.hcl" 2>/dev/null; then
+    for f in $(sed -n 's/^ *TS_HOSTNAME *= *"\([^"]*\)".*/\1/p' "$dir"/*.nomad.hcl); do
+      grep -qF "local/monitors/$f.json" "$dir/uptime-kuma.nomad.hcl" ||
+        { OPS_WARN+=("nomad: $f has no Kuma monitor: add local/monitors/$f.json to uptime-kuma.nomad.hcl"); attn "${OPS_WARN[-1]}"; }
+    done
+  fi
   # Submitted is not running (2026-12-11, Ben: "yes"): each changed service job's deployment of its new version must end
   # successful within FLEET_NOMAD_WAIT s. Batch/periodic jobs have no deployment: submitted is all there is.
   for id in "${pending[@]}"; do

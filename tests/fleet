@@ -633,6 +633,11 @@ check "...the token goes in a header file, never in argv"  '[[ -e $N/hdr ]] && !
 rm -f "$N/submitted"
 out=$(nf check 2>&1); rc=$?
 check "nomad check: parse errors warned, nothing planned or submitted"  '(( rc == 0 )) && grep -q "ATTENTION: nomad: broken does not parse" <<<"$out" && grep -q "4 job file(s) parse" <<<"$out" && [[ ! -e $N/submitted ]] && [[ $(grep -c /plan "$N/argv") == 4 ]]'
+printf '    task "autokuma" {\n      destination = "local/monitors/a.json"\n' > "$N/jobs/uptime-kuma.nomad.hcl"
+printf '  TS_HOSTNAME = "a"\n' >> "$N/jobs/same.nomad.hcl"; printf '        TS_HOSTNAME     = "b"\n' >> "$N/jobs/changed.nomad.hcl"
+out=$(nf check 2>&1)
+check "nomad check: a tailnet name with no AutoKuma monitor file: warned, by name" 'grep -q "ATTENTION: nomad: b has no Kuma monitor" <<<"$out" && ! grep -q "nomad: a has no Kuma" <<<"$out"'
+rm -f "$N/jobs/uptime-kuma.nomad.hcl"; printf 'job "same" {\n}\n' > "$N/jobs/same.nomad.hcl"; printf 'job "changed" {\n}\n' > "$N/jobs/changed.nomad.hcl"
 out=$(PATH="$N/bin:$PATH" FLEET_SECRETS=$t/none fleet nomad "$N/jobs" 2>&1); rc=$?
 check "nomad: no token: said, not failed"  '(( rc == 0 )) && grep -q "job files not deployed" <<<"$out"'
 # a submitted service job must deploy (2026-12-11): successful, failed, still on the old version; batch jobs not waited on
