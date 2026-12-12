@@ -21,6 +21,7 @@ case \$1 in
 esac
 EOF
 printf '#!/bin/sh\necho "$*" >> "%s/alerts.log"\n' "$t" | tee "$t/bin/notify-send" > "$t/bin/herdr-queues"
+printf '#!/bin/bash\nwhile [[ $1 == -* ]]; do [[ $1 == -p ]] && shift; shift; done\nsetsid "$@" </dev/null >/dev/null 2>&1 &\n' > "$t/bin/systemd-run"
 chmod +x "$t/bin/"*
 python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$t/run/ssh-sudo-agent.sock"
 run() {  # run INPUT SCRIPT: SCRIPT after sourcing ops.sh, the passwords read from INPUT
@@ -60,7 +61,8 @@ EOF
 : > "$t/ssh.log"; rm -f "$t/ticket"
 out=$(printf 'pw-ok\n' | env -u HERDR_PANE_ID -u OPS_VIA PATH="$t/bin:$PATH" XDG_RUNTIME_DIR="$t/run" PEER_KEY=/nonexistent \
   OPS="$t" OPS_SECRET_IN=/dev/stdin bash "$t/s.sh" 2>&1)
-check "ops_log alone: everything asked at the start, then local and remote root" 'grep -qx local-root <<<"$out" && grep -qx remote-root <<<"$out" && ! grep -q "touch the YubiKey\|BUG" <<<"$out"'
+check "ops_log alone: everything asked at the start, then local and remote root" 'grep -qx local-root <<<"$out" && grep -qx remote-root <<<"$out" && ! grep -q BUG <<<"$out"'
+check "...remote root through the run's helper (fleet 75 A2)" 'grep -q "helper, ends with the script" <<<"$out"'
 # 2026-12-09 22:04 (surfboard-retire-sdb): ops_log took a touch for sudo, then the script's own `ops_need login` asked
 # the password too and flagged itself as a BUG. Now the script's ops_need is the one ask, and sudo uses that password.
 cat > "$t/s2.sh" <<EOF

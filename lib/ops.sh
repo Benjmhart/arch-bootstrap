@@ -37,7 +37,16 @@ _ops_upfront() {
     sudo_login || fail "no sudo here: nothing done"
     ( while kill -0 $$ 2>/dev/null; do sudo -n -v 2>/dev/null; sleep 60; done ) >/dev/null 2>&1 &
   fi
-  grep -qE '(^|[^_[:alnum:]])ops_root_on[[:space:]]' "$f" && need+=(login)
+  # ops_root_on HOST: one touch per host now starts its root helper (fleet 75 A2); a host named by a variable, or a
+  # helper that would not start: the login password up front, as before.
+  local hosts=() h
+  mapfile -t hosts < <(grep -oE '(^|[^_[:alnum:]])ops_root_on[[:space:]]+[^[:space:]]+' "$f" | awk '{print $NF}' | sort -u)
+  if (( ${#hosts[@]} )); then
+    step "🔑 asking now, so the rest runs unattended: one touch per machine"
+    for h in "${hosts[@]}"; do
+      [[ $h =~ ^[a-z0-9.-]+$ ]] && ops_root_helper "$h" || need+=(login)
+    done
+  fi
   for k in $(grep -oE '(ask_secret|with_secret)[[:space:]]+[a-z]+' "$f" | awk '{print $2}' | sort -u); do
     [[ -n ${SECRET_NAMES[$k]:-} ]] && need+=("$k")
   done
@@ -150,7 +159,7 @@ ops_report() {
   ~/.local/bin/agent-prompt "$OPS_FROM" "[ops] Ben ran \$OPS/$(basename "$OPS_LOG" .log).sh: $how. Log: $OPS_LOG" >/dev/null 2>&1 \
     && printf '     ↩ told the agent that wrote this script (%s)\n' "$OPS_FROM"
 }
-trap 'rc=$?; forget_secrets; touch_wait_off; ops_report $rc' EXIT
+trap 'rc=$?; _ops_helpers_stop; forget_secrets; touch_wait_off; ops_report $rc' EXIT
 
 # --- 3. retry -------------------------------------------------------------------------------------------------------
 # with_secret NAME TRIES CMD...: runs CMD with the secret on stdin. CMD exits 3 for "wrong password" (asked again, up to
@@ -249,7 +258,13 @@ ssh_fwd() {
 # login password, asked once per run and piped to sudo -S (Ben 2026-12-08: "always allow us to fall back to a password").
 # Exit 97 from the remote side = the touch step failed, nothing ran. Its output shows here.
 ops_root_on() {
-  local h=$1 c=$2 rc; ops_key
+  local h=$1 c=$2 rc
+  if [[ -n ${_OPS_HELPER[$h]:-} ]]; then   # the run's root helper on HOST (ops_root_helper): no touch, no password
+    ssh -o BatchMode=yes "$h" "sh -c $(printf '%q' "$_HCALL") sh ${_OPS_HELPER[$h]} $(printf '%s' "$c" | base64 -w0)"
+    rc=$?; (( rc == 98 )) || return $rc
+    unset "_OPS_HELPER[$h]"; attn "the root helper on $h is gone: asking again"
+  fi
+  ops_key
   if [[ -n ${_OPS_UPFRONT:-} && -n ${_SECRET[login]:-} ]]; then :   # ops_need has it: no touch mid-run
   elif [[ -S $_KEY_SOCK ]]; then
     printf '%s👉 touch the YubiKey on %s when it blinks (sudo on %s); no touch or Ctrl-C: the login password instead%s\n' \
@@ -266,6 +281,34 @@ ops_root_on() {
   printf '%s\n' "${_SECRET[login]}" | ssh_fwd "$h" none "sudo -S -p '' sh -c $(printf '%q' "$c")" 2>&1 |
     grep -v -e '^Pseudo-terminal will not be allocated' -e '^Cannot forward agent socket path "none"'
   return "${PIPESTATUS[1]}"
+}
+
+# ops_root_helper HOST (Ben 2026-12-11, fleet 75 "A2"): one touch now (ops_root_on's own key or password fallback)
+# starts a root helper on HOST for this run; every later ops_root_on HOST goes through it, unattended. sudo's settings
+# stay as they are. The helper reads commands from a FIFO in Ben's runtime dir (mode 700), so any of Ben's processes on
+# HOST could reach root while it lives: until the script exits (the EXIT trap stops it), after 10 min with no command,
+# or 12 h at most. A command finding it gone falls back to the touch, then the password.
+declare -gA _OPS_HELPER=()
+_HELPER='d=$1; exec 3<>"$d/req"
+while read -t "${OPS_HELPER_IDLE:-600}" -r n b <&3 && [ "$n" != stop ]; do
+  c=$(printf %s "$b" | base64 -d); bash -c "$c" >"$d/out.$n" 2>&1 </dev/null; echo $? >"$d/rc.$n.t"; mv "$d/rc.$n.t" "$d/rc.$n"
+done; rm -rf "$d"'
+# _HCALL DIR B64: as Ben on HOST, one command through the helper; its output streams back, its exit code is ours.
+# 98 = no helper (gone, or it did not take the command within 5 s).
+_HCALL='d=$1 n=$$; [ -p "$d/req" ] && mkfifo "$d/out.$n" || exit 98
+timeout 5 sh -c "printf \"%s %s\\n\" $n $2 >\"$d/req\"" || { rm -f "$d/out.$n"; exit 98; }
+cat "$d/out.$n"; i=0; until [ -e "$d/rc.$n" ]; do i=$((i+1)); [ $i -gt 100 ] && exit 98; sleep 0.1; done
+rc=$(cat "$d/rc.$n"); rm -f "$d/out.$n" "$d/rc.$n"; exit "$rc"'
+ops_root_helper() {
+  local h=$1 d
+  d=$(ssh -o BatchMode=yes "$h" 'd=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/ops-root-'$$'; rm -rf "$d"; mkdir -m 700 "$d" && mkfifo "$d/req" && echo "$d"') || return 1
+  ops_root_on "$h" "systemd-run --quiet --collect --unit=ops-root-$$ -p RuntimeMaxSec=12h sh -c $(printf '%q' "$_HELPER") sh $d" || return 1
+  _OPS_HELPER[$h]=$d; ok "root on $h for this run (helper, ends with the script)"
+}
+_ops_helpers_stop() {
+  local h; for h in "${!_OPS_HELPER[@]}"; do
+    ssh -o BatchMode=yes "$h" "timeout 5 sh -c 'echo stop >\"\$1/req\"' sh ${_OPS_HELPER[$h]}" >/dev/null 2>&1
+  done; _OPS_HELPER=()
 }
 
 # ops_need [root@HOST|login|NAME]...: everything the script will need, asked at its start, then it runs unattended

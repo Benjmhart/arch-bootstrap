@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# tests/ops-root-helper -- lib/ops.sh ops_root_helper (fleet 75 A2): one ask per host at the start, then every
+# ops_root_on HOST runs through the run's helper; it ends with the script; a helper gone falls back. ssh, sudo and
+# systemd-run are stubs (the helper runs as the test's user).
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/bin" "$t/run"
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; sed 's/^/        /' <<<"${out:-}" | tail -12; fi; }
+printf '#!/bin/bash\necho unix_chkpwd >> "%s/ssh.log"; IFS= read -r -d "" p; [[ $p == pw-ok ]] || exit 7\n' "$t" > "$t/bin/unix_chkpwd"
+printf '#!/bin/bash\necho "ssh $*" >> "%s/ssh.log"\nexec bash -c "${@: -1}"\n' "$t" > "$t/bin/ssh"
+cat > "$t/bin/sudo" <<S
+#!/bin/bash
+case \$1 in
+  -k) rm -f "$t/ticket" ;;
+  -n) [[ -e "$t/ticket" ]] || exit 1; shift; [[ \$1 == -v ]] && exit 0; exec "\$@" ;;
+  -v) [[ -e "$t/ticket" ]] ;;
+  -S) IFS= read -r p; [[ \$p == pw-ok ]] || exit 1; echo sudo-S >> "$t/sudo.log"; shift 3; [[ \$1 == -v ]] && { touch "$t/ticket"; exit 0; }; exec "\$@" ;;
+esac
+S
+# systemd-run OPTIONS... CMD...: CMD detached, as this user
+printf '#!/bin/bash\nwhile [[ $1 == -* ]]; do [[ $1 == -p ]] && shift; shift; done\nsetsid "$@" </dev/null >/dev/null 2>&1 &\n' > "$t/bin/systemd-run"
+printf '#!/bin/sh\n:\n' | tee "$t/bin/notify-send" > "$t/bin/herdr-queues"
+chmod +x "$t/bin/"*
+go() {  # go SCRIPT-BODY: a script file run the way Ben runs one, password pw-ok on stdin
+  printf '%s\n' ". '$root/lib/ops.sh' || exit 1" "ops_log hl-test" "$1" > "$t/s.sh"
+  : > "$t/ssh.log"; : > "$t/sudo.log"; rm -f "$t/ticket"
+  printf 'pw-ok\n' | env -u HERDR_PANE_ID -u OPS_VIA PATH="$t/bin:$PATH" XDG_RUNTIME_DIR="$t/run" PEER_KEY=/nonexistent \
+    OPS="$t" OPS_SECRET_IN=/dev/stdin ${2:+OPS_HELPER_IDLE=$2} bash "$t/s.sh" 2>&1
+}
+out=$(go 'echo MARK >> "$t/ssh.log"
+ops_root_on h1 "echo one; echo err >&2"
+ops_root_on h1 "exit 4"; echo "rc=$?"
+ops_root_on h1 "echo two"')
+check "both commands ran as root, output back (stderr too)" 'grep -qx one <<<"$out" && grep -qx err <<<"$out" && grep -qx two <<<"$out"'
+check "...the exit code comes back"                         'grep -qx rc=4 <<<"$out"'
+check "...one password at the start, none after"            '[[ $(wc -l < "$t/sudo.log") == 1 ]]'
+check "...the helper was started before the script's work"  'grep -q "helper, ends with the script" <<<"$out"'
+sleep 0.5
+check "...and it is gone when the script ends"              '! ls "$t/run" | grep -q ops-root-'
+out=$(go 'ops_root_on h1 "echo first"; sleep 2; ops_root_on h1 "echo after-idle"' 1)
+check "a helper gone (idle): falls back and still runs"     'grep -qx after-idle <<<"$out" && grep -q "helper on h1 is gone" <<<"$out"'
+out=$(go 'H=h1; ops_root_on $H "echo var-host"')
+check "a host in a variable: the password up front, as before" 'grep -qx var-host <<<"$out" && ! grep -q "helper, ends" <<<"$out"'
+echo "$pass passed, $fail failed"; (( fail == 0 ))
