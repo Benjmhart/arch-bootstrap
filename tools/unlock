@@ -16,11 +16,26 @@ keys=()
 for k in "$HOME"/.ssh/id_ed25519_sk_peer_* "$HOME"/.ssh/id_ed25519_sk_unlock_* ${UNLOCK_KEY:-}; do
   [[ -f $k && $k != *.pub ]] && keys+=(-i "$k")
 done
-(( ${#keys[@]} )) || { echo "no YubiKey ssh key here (~/.ssh/id_ed25519_sk_unlock_*): tools/unlock-key makes one"; exit 1; }
+# Ben at another machine (desk-presence's input-from, or a sudo-agent pin; Ben 2026-12-12: "running unlock from
+# beast-arch through an SSH connection from micro did not use micro's yubikey"): his YubiKey is there, not here. When
+# that machine's agent is forwarded here (~/.ssh/sudo-agent.sock, as ops.sh's ops_key finds it) and holds its sk keys
+# (micro-peer-*: in every boot node's authorized_keys), log in with those, so the touch is on the key in front of him.
+# The touch-derived disk secret needs a key plugged in HERE, so then the passphrase is typed.
+ids=(-o IdentitiesOnly=yes -o IdentityAgent=none)
+r=${XDG_RUNTIME_DIR:-/run/user/$UID}
+want=$(find "$r/sudo-agent.pin" -mmin -15 -exec cat {} \; 2>/dev/null || true)
+[[ -n $want ]] || want=$(find "$r/input-from" -mmin -10 -exec cat {} \; 2>/dev/null || true)
+if [[ -n $want && $want != here && $want != password && $want != "$(uname -n)" ]] && l=$(readlink ~/.ssh/sudo-agent.sock) &&
+   SSH_AUTH_SOCK=$l ssh-add -L 2>/dev/null | grep -q "^sk-ssh-ed25519@openssh.com .* ben@$want "; then
+  keys=() ids=(-o IdentitiesOnly=no -o "IdentityAgent=$l"); UNLOCK_TOUCH=0
+  echo "you are at $want: its YubiKey logs in (forwarded agent); then type the disk passphrase"
+fi
+(( ${#keys[@]} )) || [[ ${ids[1]} != IdentitiesOnly=yes ]] ||
+  { echo "no YubiKey ssh key here (~/.ssh/id_ed25519_sk_unlock_*): tools/unlock-key makes one"; exit 1; }
 # Touch unlock (tools/unlock-touch-enroll; Ben 2026-11-01): a plugged YubiKey with a credential for <host> derives the
 # disk secret (one touch), and it is typed into the passphrase prompt for you. Without one: type the passphrase.
 disk=${UNLOCK_DISK:-}; unset UNLOCK_DISK
-if [[ -z $disk ]] && command -v fido2-assert >/dev/null && command -v ykman >/dev/null; then
+if [[ -z $disk && ${UNLOCK_TOUCH:-1} == 1 ]] && command -v fido2-assert >/dev/null && command -v ykman >/dev/null; then
   for s in $(ykman list --serials 2>/dev/null); do
     f=${SECRETS_DIR:-$HOME/secrets}/unlock-touch/$host-$s; [[ -f $f ]] || continue
     read -r rp cred salt <"$f"
@@ -57,7 +72,7 @@ if [[ -n ${UNLOCK_ADDR:-} || -f $cbrec ]]; then
   deadline=$(( SECONDS + ${UNLOCK_WAIT:-180} )); while (( SECONDS < deadline )); do
     if [[ -n $ik && $(ssh-keyscan -T 3 -t "${ik%% *}" "$addr" 2>/dev/null | awk '$1 !~ /^#/ {print $2, $3; exit}') == "$ik" ]]; then
       echo "connecting to $host's initramfs ($addr): touch your YubiKey when it blinks"
-      exec "${run[@]}" ssh -F /dev/null -t "${keys[@]}" -o IdentitiesOnly=yes -o IdentityAgent=none -o ConnectTimeout=10 \
+      exec "${run[@]}" ssh -F /dev/null -t "${keys[@]}" "${ids[@]}" -o ConnectTimeout=10 \
         -o HostKeyAlias="cloud-box-$host-initramfs" -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$kh" "root@$addr"
     fi
     sleep 2
@@ -75,7 +90,7 @@ deadline=$(( SECONDS + ${UNLOCK_WAIT:-180} )); while (( SECONDS < deadline )); d
        | jq -e --arg h "$host-boot" '[.Peer[] | select(.HostName == $h and .Online)] | length > 0' >/dev/null \
      && timeout 3 bash -c "</dev/tcp/$addr/22" 2>/dev/null; then
     echo "connecting to $host-boot ($addr): touch your YubiKey when it blinks"
-    exec "${run[@]}" ssh -F /dev/null -t "${keys[@]}" -o IdentitiesOnly=yes -o IdentityAgent=none \
+    exec "${run[@]}" ssh -F /dev/null -t "${keys[@]}" "${ids[@]}" \
       -o ConnectTimeout=10 -o HostKeyAlias="$host-initramfs" -o StrictHostKeyChecking=accept-new \
       -o UserKnownHostsFile="$HOME/.ssh/known_hosts" "root@$addr"
   fi
