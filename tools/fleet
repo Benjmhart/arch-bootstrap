@@ -693,6 +693,9 @@ sign_pending() {
     grep -xF -f <(printf '%s\n' $names) | sort -u)
   [[ -n $locked ]] || return 0
   echo; echo "=== Tailnet Lock: new service node(s) $(echo $locked)"
+  # Ben's eye on what gets signed (the goldfish, 2026-12-11: a name match alone is no proof the node is the job's).
+  local a; printf "Sign %s (named by the job files; not yours = say n)? [y/N] " "$(echo $locked)"; read -r a <"$IN" || a=
+  [[ $a == [yY]* ]] || { echo "not signed: fleet sign $(echo $locked) when sure"; return 0; }
   FLEET_SIGN_WAIT=0 "$here/fleet" sign $locked
 }
 

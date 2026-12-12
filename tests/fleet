@@ -646,7 +646,9 @@ check "sign: cal and cal-1 signed, calendar and a nameless peer not"  '(( rc == 
 out=$(PATH="$S/bin:$PATH" OPS=$S OPS_REHEARSE=1 FLEET_SIGN_WAIT=0 fleet sign nope 2>&1); rc=$?
 check "...no such node: fails, signs nothing"  '(( rc != 0 )) && grep -q "nothing signed" <<<"$out" && ! grep -q "lock sign" <<<"$out"'
 mkdir -p "$S/jobs"; printf '    TS_HOSTNAME = "cal"\n' > "$S/jobs/cal.nomad.hcl"; printf '    TS_HOSTNAME = "home"\n' > "$S/jobs/home.nomad.hcl"
-out=$(PATH="$S/bin:$PATH" OPS=$S OPS_REHEARSE=1 fleet sign-pending "$S/jobs" 2>&1); rc=$?
+echo n > "$t/answers"; out=$(PATH="$S/bin:$PATH" OPS=$S OPS_REHEARSE=1 fleet sign-pending "$S/jobs" 2>&1); rc=$?
+check "sign-pending: asks first; n signs nothing"  '(( rc == 0 )) && grep -q "Sign cal" <<<"$out" && ! grep -q "lock sign" <<<"$out"'
+echo y > "$t/answers"; out=$(PATH="$S/bin:$PATH" OPS=$S OPS_REHEARSE=1 fleet sign-pending "$S/jobs" 2>&1); rc=$?
 check "sign-pending (fpush): a job's locked-out node and its -N signed; calendar (no job) and home (not locked out) not"  '(( rc == 0 )) && grep -q "lock sign nodekey:a" <<<"$out" && grep -q "lock sign nodekey:b" <<<"$out" && ! grep -q "nodekey:[cd]" <<<"$out"'
 rm "$S/jobs/cal.nomad.hcl"; out=$(PATH="$S/bin:$PATH" OPS=$S OPS_REHEARSE=1 fleet sign-pending "$S/jobs" 2>&1); rc=$?
 check "...no job's node locked out: silent, nothing asked"  '(( rc == 0 )) && [[ -z $out ]]'
