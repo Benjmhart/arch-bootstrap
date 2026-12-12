@@ -1,8 +1,8 @@
 # umami (fleet 77, Ben 2026-12-10 "umami for my own domains", 2026-12-11 "2 and 3 please"): web analytics for Ben's own
 # sites at https://umami.tail3f0ec6.ts.net. Same shape as cal: one network namespace owned by the postgres task, postgres
 # and umami on 127.0.0.1 only, the tailscale sidecar (node "umami", tag:public: reaches nothing) serves umami's port.
-# Funnel (the internet: visitors' browsers send the tracker's events) is OFF until Ben has replaced the default login
-# (admin / umami) at first visit; then set "AllowFunnel" below. Needs: nomad/jobs ts_public_key and nomad/jobs/umami
+# Funnel (the internet: visitors' browsers send the tracker's events) is ON since 2026-12-12, after Ben replaced the
+# default login (admin / umami; errand b6aa; the old login answers 401). Needs: nomad/jobs ts_public_key and nomad/jobs/umami
 # (db_password, app_secret; written by micro). Data: docker volume umami-postgres; an hourly pg_dump into umami-dumps,
 # which service-backup carries.
 job "umami" {
@@ -135,10 +135,11 @@ job "umami" {
         env         = true
       }
       template {
-        # Funnel on: add  "AllowFunnel": {"$${TS_CERT_DOMAIN}:443": true}  (after Ben has replaced the default login).
+        # Funnel on (Ben 2026-12-12 errand b6aa: default login replaced; POST /api/auth/login admin/umami -> 401, checked from micro).
         data        = <<-JSON
           {"TCP": {"443": {"HTTPS": true}},
-           "Web": {"$${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}}
+           "Web": {"$${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}},
+           "AllowFunnel": {"$${TS_CERT_DOMAIN}:443": true}}
         JSON
         destination = "local/serve.json"
       }
