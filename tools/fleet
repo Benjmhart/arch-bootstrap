@@ -863,6 +863,9 @@ ab_tests() {
   local d rc=0; d=$(mktemp -d); mkdir "$d/tests" "$d/tools"
   gitr ab show "$1:bootstrap.sh" > "$d/bootstrap.sh"
   gitr ab show "$1:tools/fleet-apply" > "$d/tools/fleet-apply"
+  # condor/*.sh too: stage-steps checks their piped { } groups (without them its awk found no file, 2026-12-12)
+  mkdir "$d/condor"; local f
+  for f in $(gitr ab ls-tree --name-only "$1" condor/ | grep '\.sh$'); do gitr ab show "$1:$f" > "$d/$f"; done
   if gitr ab show "$1:tests/stage-steps" > "$d/tests/stage-steps" 2>/dev/null; then bash "$d/tests/stage-steps" || rc=1; fi
   if gitr ab show "$1:tests/aur-built" > "$d/tests/aur-built" 2>/dev/null; then bash "$d/tests/aur-built" >/dev/null || { echo "bootstrap.sh aur_build_pinned fails its test (tests/aur-built)"; rc=1; }; fi
   if gitr ab show "$1:tests/grub-menu" > "$d/tests/grub-menu" 2>/dev/null; then
