@@ -372,8 +372,10 @@ echo 2026-10-02 > "$t/ab-seed/repo-date"; printf '# c\nh1 held 2.0-1 -- broke h1
 echo "pkg-a 1111111111111111111111111111111111111111" > "$t/ab-seed/pkglist-aur.txt"
 git -C "$t/ab-seed" add -A; git -C "$t/ab-seed" commit -qm "pin the date"; git -C "$t/ab-seed" push -q
 pf() { FLEET_ARCHIVE_URL=file://$t/ala FLEET_TODAY=$1 fleet push; }
+printf '2026-10-01 h1 300 0\n2026-10-01 h1 900 1\n2026-10-02 h1 120 0\n2026-10-02 h2 61 0\n' > "$H/.local/state/fleet/apply-times"
 rm -f "$t/ticket"; printf 'p\ny\n\ny\n' > "$t/answers"   # print the changes, take the date; review: keep all; confirm
 out=$(echo pw-ok | pf 2026-10-09 2>&1); rc=$?
+check "ETA: no date in the last snapshot: no kernel claimed, each machine's last apply" 'grep -q "ETA: self ~[0-9]* min, h1 ~2 min, h2 ~1 min" <<<"$out"'
 check "bump: offers the newest day, kernel listed to watch"  '(( rc == 0 )) && grep -q "move the date 2026-10-02 -> 2026-10-09" <<<"$out" && grep -q "^        linux 7.2.8.arch1-2 -> 7.2.9.arch1-1" <<<"$out"'
 check "...asked up front: the date question before the secrets push (fleet 75)" 'awk "/move the date/ { d = NR } /=== secrets/ { s = NR } END { exit !(d && s && d < s) }" <<<"$out"'
 check "...timing.log stamps every phase, in order"          '[[ $(awk "/^==/ { s = \"\"; next } { s = s \" \" \$2 } END { print substr(s, 2) }" "$H/.local/state/fleet/timing.log") == "unlock date review approved preflight secrets holds tests apply end" ]]'
@@ -394,6 +396,10 @@ printf '#!/bin/sh\necho "$*" >> "%s/keygen.log"\n' "$t" > "$t/bin/ssh-keygen"; c
 out=$(echo pw-ok | YK_SERIALS=42 pf 2026-10-09 2>&1)
 check "...with a no-touch key: one presence touch, then that key" 'grep -q "fleet key: YubiKey 42 -- touch it once now" <<<"$out" && grep -q "^-Y sign .*id_ed25519_sk_42 -n fleet-presence" "$t/keygen.log"'
 rm -f "$H/.ssh/id_ed25519_sk_42" "$H/.ssh/id_ed25519_sk_nt_42" "$t/bin/ssh-keygen"
+mkdb 2026-10-16 linux-7.2.10.arch1-1 foo-1.1-1; git -C "$t/ab-seed" pull -q; abk=$(commit "$t/ab-seed" repo-date 2026-10-16 "date")
+out=$(FLEET_ARCHIVE_URL=file://$t/ala fleet preflight 2>&1)
+check "ETA: the date moves linux: a kernel push, each machine's last kernel apply (else its last)" 'grep -q "ETA: kernel push (linux 7.2.9.arch1-1 -> 7.2.10.arch1-1): self ~[0-9]* min, h1 ~15 min, h2 ~[0-9]* min" <<<"$out"'
+git -C "$t/ab-seed" revert -q --no-edit HEAD; git -C "$t/ab-seed" push -q
 check "fleet-apply status: repo holds of this host"           '[[ $(HOME=$t/home-h1 FLEET_HOST=h1 "$t/home-h1/projects/arch-bootstrap/tools/fleet-apply" status | head -1) == "hold held 1.0-1 repo" ]]'
 cp -r "$H/projects/arch-bootstrap" "$t/ab-due"; mkdir -p "$t/ab-due/chores/fleet-due"; cp "$root/chores/fleet-due/run.sh" "$t/ab-due/chores/fleet-due/"
 due() { FLEET_SNAPSHOTS=$SN FLEET_TODAY=$1 FLEET_DOTDIR=$t/none FLEET_SECRETS=$t/none FLEET_BACKLOG_FETCH=0 "$t/ab-due/chores/fleet-due/run.sh"; }

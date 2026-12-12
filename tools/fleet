@@ -484,6 +484,8 @@ apply_one() {
   printf '%s\n%s\n' "$pw" "$sig" | on "$h" apply "$ab" "$dot" "$sec" "${stages[@]}" 2>&1 \
     | awk -v t0="$(date +%s)" '{ printf "%4ds %s\n", systime() - t0, $0; fflush() }' > "$log"; rc=${PIPESTATUS[1]}
   if (( rc == 0 )); then echo ok > "$STATE/result-$h"; out="ok ($(( (SECONDS - t0) / 60 ))m$(( (SECONDS - t0) % 60 ))s) ✅"
+    # For the pre-flight's ETA line: date host seconds kernel(1 = it rebuilt the initramfs: a kernel or its hooks moved)
+    echo "$(date +%F) $h $((SECONDS - t0)) $(grep -q '==> Building image from preset' "$log" && echo 1 || echo 0)" >> "$STATE/apply-times"
   else
     # Kept: the next fpush overwrites apply-<host>.log, and 6 of the 13 failed fpushes of 12-03..12-08 had no cause left
     # to read (fleet 39, 2026-12-11). The newest 20 stay.
@@ -949,6 +951,25 @@ vault_saved() {
   fi
   hold "$h" "secrets: the vault is saved here (${VS[$h]}), uncommitted; the rest of the fleet has it unchanged: commit and push it there ($c), then run again"
 }
+# eta OLD-AB NEW-AB OFFLINE: how long each machine's apply should take, from its last apply of the same kind (Ben
+# 2026-12-12 "Reliability: all four"; 12-11's kernel push: micro 730 s, surfboard 616 s, ~5 min of it the hooks).
+# A kernel push = the archive date moves and core's linux version with it.
+kver() { curl -sfL --max-time 60 "$ALA/${1//-//}/core/os/x86_64/core.db" | bsdtar -tf - 2>/dev/null | sed -n 's#^linux-\([0-9][^/]*\)/desc$#\1#p'; }
+eta() {
+  local d0 d1 k=0 h line t kind="" out=""
+  d0=$(gitr ab show "${1:-HEAD}:repo-date" 2>/dev/null); d1=$(gitr ab show "$2:repo-date" 2>/dev/null)
+  if [[ -n $d0 && -n $d1 && $d0 != "$d1" ]]; then
+    local v0 v1; v0=$(kver "$d0"); v1=$(kver "$d1")
+    [[ -n $v0 && -n $v1 && $v0 != "$v1" ]] && { k=1; kind="kernel push (linux $v0 -> $v1): "; }
+  fi
+  for h in "$SELF" "${hosts[@]}"; do
+    grep -qxF "$h" <<<"$3" && continue
+    line=$(awk -v h="$h" -v k=$k '$2 == h { a = $3; if ($4 == k) m = $3 } END { print (m ? m : a) }' "$STATE/apply-times" 2>/dev/null)
+    t=${line:-$(tail -1 "$STATE/apply-$h.log" 2>/dev/null | grep -oE '^ *[0-9]+' | tr -d ' ')}
+    [[ -n $t ]] && out+="$h ~$(( t < 90 ? 1 : (t + 30) / 60 )) min, "
+  done
+  [[ -n $out ]] && note "ETA: $kind${out%, } (each machine's last apply of this kind)"
+}
 preflight() {
   local h r k s v out base list off managed vault=0 n=0; local -A T=() P=() VS=() SH=() KP=()
   local -a last=()
@@ -1031,6 +1052,7 @@ PRE_LIST")
   vault_saved
   [[ -n ${held[$SELF]:-} ]] && n=$((n+1))   # micro applies first and records the snapshot: nothing goes without it
   (( n == 0 )) || { nogo "pre-flight: $n blocker(s) above: nothing applied"; return 1; }
+  eta "${last[1]:-}" "${T[ab]}" "$off"
   if (( ${#held[@]} )); then attn "held this push, the others go ahead: ${!held[*]}"
   else ok "pre-flight: every reachable machine can take arch-bootstrap ${T[ab]:0:7}, dotfiles ${T[dot]:0:7}"; fi
 }
