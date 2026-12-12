@@ -306,6 +306,7 @@ git -C "$t/home-h2/secrets" reset -q --hard '@{u}'
 dot5=$(commit "$t/dot-seed" .zshrc rc5 "dot five"); touch "$H/bootstrap.fail"; rm -f "$t/ticket"; printf '\ny\n' > "$t/answers"   # dotfiles: keep; confirm
 out=$(echo pw-ok | fleet push 2>&1); rc=$?
 check "micro fails: nobody else is touched, no snapshot"      '(( rc != 0 )) && grep -q "^h1 .*not attempted (self failed)" <<<"$out" && [[ $(dotat h1) == "$dot4" && $(wc -l < "$SN") == 2 ]]'
+check "...its apply log kept in failed/ (the next fpush overwrites apply-self.log)"  'compgen -G "$H/.local/state/fleet/failed/*-self.log" >/dev/null'
 check "deploys.jsonl: the ok push and this failed one recorded (DORA, fleet 63)" '[[ $(tail -1 "$H/.local/state/fleet/deploys.jsonl" | jq -r ".ok, .kind, .hosts.h1") == $'"'"'false\nfpush\nnot attempted (self failed)'"'"' ]] && grep -q "\"ok\":true" "$H/.local/state/fleet/deploys.jsonl"'
 rm -f "$H/bootstrap.fail"
 git -C "$t/ab-seed" pull -q; git -C "$t/ab-seed" reset -q --hard "$ab3"; git -C "$t/ab-seed" push -q -f origin main

@@ -485,6 +485,11 @@ apply_one() {
     | awk -v t0="$(date +%s)" '{ printf "%4ds %s\n", systime() - t0, $0; fflush() }' > "$log"; rc=${PIPESTATUS[1]}
   if (( rc == 0 )); then echo ok > "$STATE/result-$h"; out="ok ($(( (SECONDS - t0) / 60 ))m$(( (SECONDS - t0) % 60 ))s) ✅"
   else
+    # Kept: the next fpush overwrites apply-<host>.log, and 6 of the 13 failed fpushes of 12-03..12-08 had no cause left
+    # to read (fleet 39, 2026-12-11). The newest 20 stay.
+    mkdir -p "$STATE/failed"; cp "$log" "$STATE/failed/$(date +%Y%m%d-%H%M)-$h.log"
+    command ls -1t "$STATE/failed"/*.log 2>/dev/null | tail -n +21 | xargs -r rm -f
+    log=$(command ls -1t "$STATE/failed"/*-"$h".log | head -1)
     echo "FAILED rc=$rc -- $log" > "$STATE/result-$h"
     # what stopped it: the warnings and the stop line, colour codes stripped
     out="FAILED rc=$rc"$'\n'$(sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g; s/\x1b\][^\x07\x1b]*\(\x07\|\x1b\\\)//g' "$log" \
