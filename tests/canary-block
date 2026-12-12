@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# tests/canary-block -- tools/fleet's canary_line (Ben 2026-12-12, improvement 1): a canary FAIL on the heads under
+# review, or on them plus only this push's archive bump, sets CANARY_BLOCK; a pass, other heads, or a real commit on
+# top do not. The function is cut out of tools/fleet; `on` and `gitr` are stubs over temp repos. Run: tests/canary-block
+set -uo pipefail
+S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
+eval "$(sed -n '/^canary_line() {/,/^}/p' "$(dirname "$0")/../tools/fleet")"
+g() { git -C "$S/$1" -c user.name=t -c user.email=t@t "${@:2}"; }
+for r in ab dot; do g . init -q -b main "$r"; g $r commit -q --allow-empty -m one; done
+gitr() { local r=$1; shift; case $1 in fetch) return 0 ;; rev-parse) g $r rev-parse main ;; *) g $r "$@" ;; esac; }
+on() { echo "$CANARY"; }
+pass=0 fail=0
+t() { CANARY_BLOCK=; SUMMARY=(); canary_line
+      if { [[ -n $CANARY_BLOCK ]] && [[ $2 == block ]]; } || { [[ -z $CANARY_BLOCK ]] && [[ $2 == go ]]; }
+      then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1 (${CANARY_BLOCK:-no block})"; fi; }
+ab=$(g ab rev-parse HEAD) dot=$(g dot rev-parse HEAD)
+CANARY="$ab $dot 2026-12-12T02:30:00 FAIL /log"; t "FAIL on exactly these heads blocks" block
+CANARY="$ab $dot 2026-12-12T02:30:00 pass /log"; t "pass goes" go
+g ab commit -q --allow-empty -m "packages: archive 2026-12-12 (3 package changes since 2026-12-05), 0 AUR pin(s) moved"
+CANARY="$ab $dot 2026-12-12T02:30:00 FAIL /log"; t "FAIL plus only the archive bump blocks" block
+g ab commit -q --allow-empty -m "fix the aur stage"
+t "FAIL then a real commit on top goes (untested)" go
+CANARY="0000000000000000000000000000000000000000 $dot 2026-12-12T02:30:00 FAIL /log"; t "FAIL on unrelated heads goes" go
+echo "$pass passed, $fail failed"; (( fail == 0 ))
