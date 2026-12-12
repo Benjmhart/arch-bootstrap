@@ -106,6 +106,7 @@ declare -A SECRET_NAMES=(
   [gh_castiron]="GitHub token castiron-pull (Benjmhart/castiron: Actions read, Deployments read/write; media-center)"
   [gitlab_ci]="GitLab token ci-condor (personal access token, scope read_api only; beast-arch)"
   [gh_mlabs]="GitHub token ci-condor for mlabs-haskell (confluence-consist: Actions read, Administration read/write)"
+  [kuma]="Uptime Kuma password (user admin, https://status.tail3f0ec6.ts.net; AutoKuma logs in with it)"
 )
 declare -A _SECRET=()
 
