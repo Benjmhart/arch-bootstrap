@@ -3135,6 +3135,20 @@ declare -A OMZ_EXTERNAL_PLUGINS=(
   [fzf-tab]="https://github.com/Aloxaf/fzf-tab.git 24105b15714bfec37989ed5c5b6e60f572253019"   # tab completion through fzf (Ben 2026-12-03)
 )
 
+# Zen's containers on every machine with Zen (Ben 2026-12-12, fleet 67: Firefox Sync carries no containers). Zen reads
+# /etc/zen/policies/policies.json (SysConfD; MOZ_SYSTEM_POLICIES) INSTEAD of the package's distribution/policies.json,
+# so this file is the package's policies plus Containers.Default. Zen uses that list only for a profile that has no
+# containers.json yet (a new profile, carbon's first run); an existing profile keeps its own. Names from beast-arch's.
+zen_containers() {
+  local dist=/opt/zen-browser-bin/distribution/policies.json
+  [[ -f $dist ]] || return 0
+  put_etc_file /etc/zen/policies/policies.json "$(jq '.policies.Containers = {Default: [
+    {name: "MLabs", icon: "fingerprint", color: "gray"},
+    {name: "Personal", icon: "fingerprint", color: "blue"},
+    {name: "Proda", icon: "fingerprint", color: "yellow"}]}' "$dist")" "Zen policies: the package's + default containers MLabs, Personal, Proda"
+  return 0
+}
+
 # Put mozc in fcitx5's input-method group. The group lives in
 # $XDG_CONFIG_HOME/fcitx5/profile, which is NOT in the dotfiles: fcitx5 rewrites it
 # at runtime. Without mozc in it, the trigger key (Super+`, in the dotfiles'
@@ -3496,6 +3510,7 @@ stage_session() {
 
   install_oh_my_zsh
   fcitx5_add_mozc
+  zen_containers
 
   # NetworkManager. Not hardware -- the general network stack, and easy to
   # forget because the live ISO's networking is not what the installed system uses.
