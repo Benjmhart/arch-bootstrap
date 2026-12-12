@@ -79,8 +79,9 @@ job "uptime-kuma" {
     # AutoKuma (fleet 39, Ben 2026-12-12 "Reliability: all four", item 4): one Kuma monitor per job that has a tailnet
     # name (TS_HOSTNAME), from the files below; fpush's pre-flight warns when a job's name has no file here. It logs in
     # as Kuma's admin (nomad/jobs kuma_user, kuma_password), in Kuma's network namespace like the tailscale sidecar.
-    # Proxy 1 = socks5h://localhost:1055 (MagicDNS names resolve); "uptime kuma ntfy" = Ben's alerts. A file removed:
-    # its monitor goes after a day (on_delete).
+    # Proxy 1 = socks5h://localhost:1055 (MagicDNS names resolve); notification 1 ("uptime kuma ntfy") = Ben's alerts,
+    # by id: notification_name_list takes only AutoKuma's own ids (a hand-made name skips the monitor: 2026-12-12).
+    # A file removed: its monitor goes after a day (on_delete).
     task "autokuma" {
       driver = "docker"
       lifecycle {
@@ -109,49 +110,49 @@ job "uptime-kuma" {
       template {
         data        = <<-JSON
           {"type": "http", "name": "budget.tail3f0ec6.ts.net", "url": "https://budget.tail3f0ec6.ts.net", "interval": 60,
-           "proxy_id": 1, "notification_name_list": ["uptime kuma ntfy"]}
+           "proxy_id": 1, "notification_id_list": {"1": true} }
         JSON
         destination = "local/monitors/budget.json"
       }
       template {
         data        = <<-JSON
           {"type": "http", "name": "beszel.tail3f0ec6.ts.net", "url": "https://beszel.tail3f0ec6.ts.net", "interval": 60,
-           "proxy_id": 1, "notification_name_list": ["uptime kuma ntfy"]}
+           "proxy_id": 1, "notification_id_list": {"1": true} }
         JSON
         destination = "local/monitors/beszel.json"
       }
       template {
         data        = <<-JSON
           {"type": "http", "name": "cal.tail3f0ec6.ts.net", "url": "https://cal.tail3f0ec6.ts.net", "interval": 60,
-           "proxy_id": 1, "notification_name_list": ["uptime kuma ntfy"]}
+           "proxy_id": 1, "notification_id_list": {"1": true} }
         JSON
         destination = "local/monitors/cal.json"
       }
       template {
         data        = <<-JSON
           {"type": "http", "name": "changes.tail3f0ec6.ts.net", "url": "https://changes.tail3f0ec6.ts.net", "interval": 60,
-           "proxy_id": 1, "notification_name_list": ["uptime kuma ntfy"]}
+           "proxy_id": 1, "notification_id_list": {"1": true} }
         JSON
         destination = "local/monitors/changes.json"
       }
       template {
         data        = <<-JSON
           {"type": "http", "name": "home.tail3f0ec6.ts.net", "url": "https://home.tail3f0ec6.ts.net", "interval": 60,
-           "proxy_id": 1, "notification_name_list": ["uptime kuma ntfy"]}
+           "proxy_id": 1, "notification_id_list": {"1": true} }
         JSON
         destination = "local/monitors/home.json"
       }
       template {
         data        = <<-JSON
           {"type": "http", "name": "umami.tail3f0ec6.ts.net", "url": "https://umami.tail3f0ec6.ts.net", "interval": 60,
-           "proxy_id": 1, "notification_name_list": ["uptime kuma ntfy"]}
+           "proxy_id": 1, "notification_id_list": {"1": true} }
         JSON
         destination = "local/monitors/umami.json"
       }
       template {
         data        = <<-JSON
           {"type": "http", "name": "status.tail3f0ec6.ts.net", "url": "https://status.tail3f0ec6.ts.net", "interval": 60,
-           "proxy_id": 1, "notification_name_list": ["uptime kuma ntfy"]}
+           "proxy_id": 1, "notification_id_list": {"1": true} }
         JSON
         destination = "local/monitors/status.json"
       }
