@@ -258,7 +258,8 @@ changed_start() {  # changed_start <base-ab> <base-dot> <ab> <dot>
 }
 changed_show() {
   [[ -n ${CHANGED_PID:-} ]] || return 0
-  wait "$CHANGED_PID" 2>/dev/null; CHANGED_PID=
+  # Started by fleet push, so not a child here in `fleet after`: wait fails at once, then poll (its timeout is 600 s).
+  wait "$CHANGED_PID" 2>/dev/null || while kill -0 "$CHANGED_PID" 2>/dev/null; do sleep 1; done; CHANGED_PID=
   [[ -s $STATE/what-changed.txt ]] || return 0
   echo; echo "=== what changed for you"; cat "$STATE/what-changed.txt"
   { echo "== $(date '+%F %H:%M') ${ab:0:7} ${dot:0:7}"; cat "$STATE/what-changed.txt"; } >> "$STATE/what-changed.log"
@@ -1209,11 +1210,19 @@ push)
     [[ $last == "$ab $dot $sec" ]] || echo "$(date -Iseconds) $ab $dot $sec" >> "$SNAPS"
   fi
   unset pw; forget_secrets
+  # The steps after the apply run from the fleet ON DISK, which micro's apply may just have changed: the copy running
+  # now predates this snapshot (2026-12-11: a626ae7 fixed the nomad step and the fpush that brought it ran the old copy,
+  # deploying nothing; 12-11 umami/home unsigned the same way). Not exec: this run's EXIT trap still cleans up.
+  declare -p result IDS SUFFIX OPS_WARN stages ab dot sec started CHANGED_PID > "$STATE/after.env" 2>/dev/null
+  "$here/fleet" after; exit
+  ;;
+after)   # fleet push's last steps (reports, verify, nomad, the table), from the copy on disk: see the end of push
+  [[ -s $STATE/after.env ]] || die "fleet after: no $STATE/after.env (fleet push runs it)"
+  # shellcheck disable=SC1091
+  source "$STATE/after.env"
   repos_report
   attention_report
   verify || true   # each machine as it is now (fleet 35); informs, never changes the push's result
-  # The fleet on disk, not this process: the push may just have changed it (2026-12-11: a626ae7 fixed this step, the
-  # fpush that brought it ran the old copy and deployed nothing).
   if [[ -z ${stages[*]:-} ]]; then "$here/fleet" nomad || result[nomad]="job deploy failed (above)"; fi   # a row only when it failed
   stamp end; table "fleet push: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}"; rc=$?
   [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec"   # a partial push (stages, keys) isn't a deploy
