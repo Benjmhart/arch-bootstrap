@@ -1588,6 +1588,12 @@ stage_hardware() {
 
 # --------------------------------------------------------------------------- 20
 
+# The kept builds (aur_build_pinned) for two weeks: long enough for a machine that missed an fpush or two. built/ is
+# absent until the first build, where find exits 1: that stopped stage aur under set -e (micro, fpush 2026-12-12 08:57).
+aur_built_prune() {
+  find "${XDG_CACHE_HOME:-$HOME/.cache}/aur-pin/built" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null || true
+}
+
 # aur_build_pinned <name> <aur-commit> <pkgbase> <version>: build that commit (from aur-pin's cache) and install
 # the one package <name> from it -- a split pkgbase (espanso) builds several. Earned only by pacman then
 # reporting exactly <version>.
@@ -1754,8 +1760,7 @@ stage_aur() {
     fi
     if aur_build_pinned "$name" "$pin" "$base" "$ver"; then n=$((n + 1)); else failed+=("$name"); fi
   done
-  # The kept builds (aur_build_pinned) for two weeks: long enough for a machine that missed an fpush or two.
-  find "${XDG_CACHE_HOME:-$HOME/.cache}/aur-pin/built" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null
+  aur_built_prune
   if (( ${#failed[@]} )); then
     warn "AUR packages not at their pins: ${failed[*]}"
     return 1

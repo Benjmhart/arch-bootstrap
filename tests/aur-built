@@ -5,7 +5,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 export XDG_CACHE_HOME=$t/cache LOG=$t/log; mkdir -p "$t/cache/aur-pin/pkg-a.git" "$t/bin"; PATH=$t/bin:$PATH
-eval "$(sed -n '/^aur_build_pinned() {/,/^}/p' bootstrap.sh)"
+eval "$(sed -n '/^aur_build_pinned() {/,/^}/p; /^aur_built_prune() {/,/^}/p' bootstrap.sh)"
 info() { echo "info $*" >> "$LOG"; }; warn() { echo "warn $*" >> "$LOG"; }; did() { echo "did $*" >> "$LOG"; }
 run() { "$@"; }
 printf '#!/bin/sh\n[ "$1" = clone ] && mkdir -p "$4"; echo "git $1" >> "$LOG"; exit 0\n' > "$t/bin/git"
@@ -43,5 +43,10 @@ check "no sent build: built here, installed, the package kept in built/" '[[ -e 
 rm -f "$t/installed"; echo bad > "$B/pkg-a-2-1-x86_64.pkg.tar.zst"; : > "$LOG"
 aur_build_pinned pkg-a 2222 pkg-a 2-1
 check "a sent build that does not install: dropped, built here instead" '[[ -e $t/installed && $(cat "$B/pkg-a-2-1-x86_64.pkg.tar.zst") == good ]] && grep -q "did not install; building it here" "$LOG" && grep -q "^makepkg" "$LOG"'
+
+rm -rf "$t/cache/aur-pin/built"
+check "no built/ yet (nothing built this apply): the prune does not stop stage aur under set -e" 'XDG_CACHE_HOME=$t/cache bash -ec "$(declare -f aur_built_prune); aur_built_prune; true"'
+mkdir -p "$t/cache/aur-pin/built/old@1" "$B"; touch -d '20 days ago' "$t/cache/aur-pin/built/old@1"; aur_built_prune
+check "a build older than 14 days is pruned, a new one kept" '! [[ -e $t/cache/aur-pin/built/old@1 ]] && [[ -e $B ]]'
 
 echo; echo "$pass passed, $fail failed"; (( fail == 0 ))
