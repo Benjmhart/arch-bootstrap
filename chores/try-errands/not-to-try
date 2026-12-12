@@ -1,0 +1,16 @@
+# Programs try-errands never files an errand for: plumbing that has a menu entry, or what Ben uses every day already
+# (one package name per line, a comment after it). fleet 80.
+cmake          # cmake-gui: a build tool
+fcitx5         # the input method itself
+fcitx5-configtool
+kvantum        # a Qt theme engine
+arandr         # screen layout, used when needed
+ventoy-bin     # the rescue USB tool (chores/rescue-usb)
+firefox
+chromium
+google-chrome
+vivaldi
+qutebrowser
+keepassxc
+btop
+htop

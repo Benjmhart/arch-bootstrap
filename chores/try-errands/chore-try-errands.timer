@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly on micro: an errand to try each program the fleet installed and Ben never ran (arch-bootstrap chores/try-errands)
+
+[Timer]
+OnBootSec=15min
+OnCalendar=*:40
+RandomizedDelaySec=120s
+Unit=chore@try-errands.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# tests/try-errands -- chores/try-errands on this host alone (its real probe, read-only), errands stubbed: it files at
+# most TRY_OPEN, files nothing more while those stay open, records an errand Ben closed and never refiles it, and
+# closes (done) the errand of a program seen run. Needs a program never run here; says so and passes when there is none.
+# Run: tests/try-errands
+set -uo pipefail
+d=$(cd "$(dirname "$0")/.." && pwd)/chores/try-errands
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+cat > "$t/errands" <<'E'
+#!/usr/bin/env bash
+echo "$*" >> "$STUBLOG"; [[ $1 == add ]] && echo "errand $(printf '%04x' $((RANDOM % 65536))): at x: y"; exit 0
+E
+chmod +x "$t/errands"; mkdir -p "$t/st" "$t/e"
+run() { STUBLOG=$t/log XDG_STATE_HOME=$t/st ERRANDS=$t/errands ERRANDS_DIR=$t/e TRY_HOSTS=$(uname -n) TRY_OPEN=2 "$d/run.sh"; }
+open=$t/st/try-errands/open
+out=$(run); rc=$?
+(( $(wc -l < "$open") )) || { echo "skip: no program here was never run ($out)"; exit 0; }
+check "run 1 files, exit 75"          '(( rc == 75 )) && grep -q "^add --at $(uname -n) " $t/log'
+check "at most TRY_OPEN open"         '(( $(wc -l < $open) <= 2 ))'
+for id in $(awk '{print $2}' "$open"); do touch "$t/e/$id.json"; done
+n=$(grep -c '^add' "$t/log"); out=$(run); rc=$?
+check "run 2: nothing new, exit 0"    '(( rc == 0 && $(grep -c "^add" $t/log) == n ))'
+read -r p1 id1 < "$open"; rm "$t/e/$id1.json"
+read -r p2 id2 < <(sed -n 2p "$open"); [[ -n ${p2:-} ]] && echo "$p2" >> "$t/st/try-errands/ran"
+out=$(run); rc=$?
+check "closed by Ben: recorded"        'grep -qxF "$p1" $t/st/try-errands/closed && ! grep -q "^$p1 " $open'
+check "closed by Ben: not refiled"     '(( $(grep -c "\"remove $p1\"" $t/log) == 1 ))'
+[[ -n ${p2:-} ]] && check "seen run: errands done"  'grep -qxF "done $id2 seen run" $t/log && ! grep -q "^$p2 " $open'
+echo "$pass passed, $fail failed"; (( fail == 0 ))
