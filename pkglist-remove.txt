@@ -38,3 +38,14 @@ firefox          # only: media-center
 signal-desktop   # only: media-center
 kdenlive         # only: media-center
 flowblade        # only: media-center
+# Installed by hand, unused (fleet 81, Ben 2026-12-12: hand installs are adopted or deleted): z (nothing sources
+# z.sh), openbao (no service, no config), fluidsynth + soundfont-fluid (nothing needs them), gamescope (dropped
+# 2026-10-24: games crash in it on surfboard's NVIDIA), nitrogen and neofetch (gone from the Arch repos: feh sets the
+# wallpaper since 2026-10-23, fastfetch/hyfetch fetch; only the old bin/start1.sh, start2 still name nitrogen).
+z
+openbao               # only: beast-arch
+fluidsynth            # only: beast-arch
+soundfont-fluid       # only: beast-arch
+gamescope             # only: surfboard
+nitrogen              # only: beast-arch,carbon,media-center
+neofetch              # only: beast-arch

@@ -16,7 +16,8 @@
 #            (arch-audit -u); NOTE for the counts and lower severities
 #   PROBLEM  (fleet 79) the desktop (user.slice) fully stalled on memory 300 s or more since the last report (PSI); NOTE
 #            below that. Cumulative counter per boot: the delta comes from the last report's "(psi BOOT_ID US)".
-#   NOTE     (fleet 81) explicitly installed packages that no pkglist names (pkg-installer: what install.sh puts there)
+#   NOTE     (fleet 81) explicitly installed packages no pkglist wants on that host (pkg-installer: what install.sh
+#            puts there). Ben 2026-12-12: each is adopted into the lists or deleted (pkglist-remove.txt)
 #   NEWS     Arch news newer than the fleet's pinned repo-date: manual interventions are announced there, so read
 #            them before the next fpush moves the date (Ben 2026-11-10: "put it in the fleet health report")
 set -uo pipefail
@@ -29,8 +30,9 @@ prev=$(ls "$OPS/$self"-fleet-health-*.log 2>/dev/null | grep -v -- "-$(date +%F)
 
 # Run on each host by `bash -s`: plain KEY VALUE lines.
 probe() { printf 'noise=%q\n' "$(grep -vE '^[[:space:]]*(#|$)' "$repo/chores/fleet-health/journal-noise")"
-# every package name any list or the installer names, on any host (host filters ignored: this asks "is it anywhere?")
-printf 'listed=%q\n' "$(cat "$repo"/pkglist-*.txt "$repo/chores/fleet-health/pkg-installer" | sed 's/#.*//' | awk 'NF {print $1}' | sort -u)"; cat <<'P'
+# the package lists, filtered on each host by its own name as bootstrap.sh host_pkgs does ("# only:", "# not:");
+# pkglist-remove.txt is no list of wanted packages (fleet 81)
+printf 'lists=%q\n' "$(cat $(ls "$repo"/pkglist-*.txt | grep -v pkglist-remove) "$repo/chores/fleet-health/pkg-installer")"; cat <<'P'
 h=$(uname -n); ops=${OPS:-$HOME/.local/state/ops}
 # each failed unit with the time it failed: a weekly unit stays "failed" until its next run
 for u in '' --user; do
@@ -84,7 +86,15 @@ systemctl --user list-units 'chore@*' --state=activating --no-legend --plain 2>/
 done
 # explicitly installed packages no list names (fleet 81): installed by hand, so a rebuild loses them. A NOTE: Ben picks
 # which go into a pkglist, the rest he removes or leaves.
-echo "pkg-unlisted $(pacman -Qqe 2>/dev/null | grep -vxF -f <(printf '%s\n' "$listed") | paste -sd' ' | cut -c1-300)"
+# -t: a package another one requires (dbus-glib for zen-browser-bin) is a dependency, not a hand install.
+listed=$(printf '%s\n' "$lists" | awk -v h="$h" '!/^[[:space:]]*(#|$)/ {
+    if (match($0, /# *only: *[^#]*/)) { n = split(substr($0, RSTART, RLENGTH), w, /[:, \t]+/); ok = 0
+      for (i = 2; i <= n; i++) if (w[i] == h) ok = 1
+      if (!ok) next }
+    if (match($0, /# *not: *[^#]*/)) { n = split(substr($0, RSTART, RLENGTH), w, /[:, \t]+/)
+      for (i = 2; i <= n; i++) if (w[i] == h) next }
+    print $1 }')
+echo "pkg-unlisted $(pacman -Qqet 2>/dev/null | grep -vxF -f <(printf '%s\n' "$listed") | paste -sd' ' | cut -c1-300)"
 # installed packages with a known security issue (arch-audit; fleet 59): how many, and which are already fixed in a
 # newer version (the next archive date brings those), with the worst severity first
 if command -v arch-audit >/dev/null; then

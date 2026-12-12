@@ -367,3 +367,19 @@ ananicy-cpp           # compilers, linkers and Docker at low priority: the deskt
 gphoto2               # only: beast-arch
 v4l2loopback-dkms     # only: beast-arch
 linux-lts-headers     # only: beast-arch
+# Installed by hand, adopted by fleet 81 (Ben 2026-12-12: "nothing but packages defined by bootstrap, or by project
+# specific build dependencies"; each checked for a user before it was kept):
+strace                # only: beast-arch   # dotfiles herdr-lag-watch
+v4l2loopback-utils    # only: beast-arch   # the webcam (beast-arch 97)
+gitlab-runner         # only: beast-arch,surfboard   # GitLab CI jobs (ci-gitlab-job)
+# castiron's Windows 11 VM (libvirt, last run 2026-11-03)
+libvirt               # only: beast-arch
+qemu-desktop          # only: beast-arch
+swtpm                 # only: beast-arch
+virt-install          # only: beast-arch
+virt-viewer           # only: beast-arch
+dnsmasq               # only: beast-arch   # libvirt's default network
+deluge                # only: media-center   # deluged + deluge-web run there
+exfatprogs            # only: media-center   # external media drives
+ntfsprogs             # only: media-center
+openresolv            # only: media-center   # /etc/resolvconf.conf in use; DNS host, not removed blind
