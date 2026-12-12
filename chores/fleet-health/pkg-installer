@@ -1,0 +1,10 @@
+# Packages install.sh (archinstall + its own pacman runs) puts on every machine, which no pkglist names: fleet-health's
+# "installed but in no pkglist" NOTE leaves them out (fleet 81). One name a line.
+grub
+linux-lts
+mkinitcpio
+sudo
+snap-pac
+snapper
+btrfs-progs
+wpa_supplicant

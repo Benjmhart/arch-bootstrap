@@ -4,7 +4,8 @@
 #   YYYY-MM-DD HOST REF COMMAND...
 # From that date on, COMMAND runs on HOST (ssh, or here) and must exit 0 = the symptom is gone. Each run lists every
 # due line PASS or FAIL; a FAIL makes the chore "needs you" (75). A line stays until an agent deletes it, which it
-# does after reading a PASS. Runs on one host only (VERIFY_HOST, default beast-arch): never on micro, which must not
+# does after reading a PASS, or turns into a standing check: DUE "always" runs every day for good, so a fix that comes
+# undone shows up (fleet 81: the condor memory cap silently failed for 5 days, 2026-12-07..12). Runs on one host only (VERIFY_HOST, default beast-arch): never on micro, which must not
 # run commands from a repo other machines write (global CLAUDE.md).
 set -uo pipefail
 [[ $(uname -n) == "${VERIFY_HOST:-beast-arch}" ]] || { echo "verify-due runs on ${VERIFY_HOST:-beast-arch} only"; exit 0; }
@@ -12,8 +13,8 @@ f="$HOME/projects/station-maintenance/verify.txt"
 [[ -r $f ]] || { echo "no verify.txt here"; exit 0; }
 today=$(date +%F) pass=0 fails=()
 while read -r due host ref cmd; do
-  [[ $due =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && -n $cmd ]] || continue
-  [[ $due > $today ]] && continue
+  [[ $due =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2}|always)$ && -n $cmd ]] || continue
+  [[ $due != always && $due > $today ]] && continue
   if [[ $host == "$(uname -n)" ]]; then out=$(timeout 120 bash -c "$cmd" 2>&1 </dev/null)
   else out=$(timeout 120 ssh -n -o BatchMode=yes -o ConnectTimeout=10 "$host" "$cmd" 2>&1); fi
   rc=$?

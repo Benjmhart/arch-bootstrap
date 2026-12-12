@@ -16,6 +16,7 @@
 #            (arch-audit -u); NOTE for the counts and lower severities
 #   PROBLEM  (fleet 79) the desktop (user.slice) fully stalled on memory 300 s or more since the last report (PSI); NOTE
 #            below that. Cumulative counter per boot: the delta comes from the last report's "(psi BOOT_ID US)".
+#   NOTE     (fleet 81) explicitly installed packages that no pkglist names (pkg-installer: what install.sh puts there)
 #   NEWS     Arch news newer than the fleet's pinned repo-date: manual interventions are announced there, so read
 #            them before the next fpush moves the date (Ben 2026-11-10: "put it in the fleet health report")
 set -uo pipefail
@@ -27,7 +28,9 @@ out=$OPS/$self-fleet-health-$(date +%F).log
 prev=$(ls "$OPS/$self"-fleet-health-*.log 2>/dev/null | grep -v -- "-$(date +%F).log" | tail -1)
 
 # Run on each host by `bash -s`: plain KEY VALUE lines.
-probe() { printf 'noise=%q\n' "$(grep -vE '^[[:space:]]*(#|$)' "$repo/chores/fleet-health/journal-noise")"; cat <<'P'
+probe() { printf 'noise=%q\n' "$(grep -vE '^[[:space:]]*(#|$)' "$repo/chores/fleet-health/journal-noise")"
+# every package name any list or the installer names, on any host (host filters ignored: this asks "is it anywhere?")
+printf 'listed=%q\n' "$(cat "$repo"/pkglist-*.txt "$repo/chores/fleet-health/pkg-installer" | sed 's/#.*//' | awk 'NF {print $1}' | sort -u)"; cat <<'P'
 h=$(uname -n); ops=${OPS:-$HOME/.local/state/ops}
 # each failed unit with the time it failed: a weekly unit stays "failed" until its next run
 for u in '' --user; do
@@ -79,6 +82,9 @@ systemctl --user list-units 'chore@*' --state=activating --no-legend --plain 2>/
   t=$(systemctl --user show -p InactiveExitTimestamp --value "$u"); [ -n "$t" ] || continue; h=$(( ( $(date +%s) - $(date -d "$t" +%s) ) / 3600 ))
   [ "$h" -ge 4 ] && echo "chore-long ${u#chore@} $h"
 done
+# explicitly installed packages no list names (fleet 81): installed by hand, so a rebuild loses them. A NOTE: Ben picks
+# which go into a pkglist, the rest he removes or leaves.
+echo "pkg-unlisted $(pacman -Qqe 2>/dev/null | grep -vxF -f <(printf '%s\n' "$listed") | paste -sd' ' | cut -c1-300)"
 # installed packages with a known security issue (arch-audit; fleet 59): how many, and which are already fixed in a
 # newer version (the next archive date brings those), with the worst severity first
 if command -v arch-audit >/dev/null; then
@@ -121,6 +127,7 @@ for h in $hosts; do
       chore-failing)  set -- $v; echo "PROBLEM $h: chore $1 failed its last $2 runs (last ok: ${3%%T*} ${3:11:5})" ;;
       chore-stale)    set -- $v; echo "PROBLEM $h: chore $1 has not succeeded in $2 h (allowed $3 h)" ;;
       chore-long)     set -- $v; echo "PROBLEM $h: chore $1 running for $2 h" ;;
+      pkg-unlisted)   [[ -n $v ]] && echo "NOTE    $h: installed but in no pkglist (a rebuild loses them): $v" ;;
       vuln-all)       echo "NOTE    $h: arch-audit: $v installed package(s) with an open security issue" ;;
       vuln-fixed)     (( ${v%% *} > 0 )) && { [[ $v == *'(High)'* || $v == *'(Critical)'* ]] && l=PROBLEM || l='NOTE   '
                         echo "$l $h: arch-audit: fixed in a newer version, the next archive date brings them: ${v#* }"; } ;;
