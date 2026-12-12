@@ -6,6 +6,7 @@
 # accepts "pw-ok" on stdin for -v and then answers -n from a ticket file (sudo's per-pty cache).
 # Never touches the real HOME, real sudo or another machine.
 set -uo pipefail
+unset XDG_CACHE_HOME   # HOME is each fake machine's; the caches must follow it
 export FLEET_CACHE_URL=   # no cache warm-up against the real media-center
 export FLEET_GOLDFISH=0   # no real Claude reviewer; one push below uses a stub
 unset HERDR_PANE_ID       # nothing reaches Ben's herdr or desktop: herdr-queues and notify-send are stubs below
@@ -25,6 +26,7 @@ cat > "$t/ab-seed/bootstrap.sh" <<'EOF'
 setup_nomad() { :; }   # what pre-flight reads as managed: setup_nomad, /etc/nomad.d/nomad.hcl, /etc/nomad.d/tls/
 { echo "args: $*"; echo "ignore: ${PACMAN_IGNORE:-}"; [ -t 0 ] && echo "tty: yes" || echo "tty: no"; sudo -n true && echo "sudo: cached" || echo "sudo: NOT cached"; } >> "$HOME/bootstrap.calls"
 [ -e "$HOME/bootstrap.sleep" ] && { date +%s.%N > "$HOME/bootstrap.start"; sleep 4; date +%s.%N > "$HOME/bootstrap.end"; }
+[ -e "$HOME/bootstrap.aur" ] && { mkdir -p "$HOME/.cache/aur-pin/built/pkg-a@2222"; echo built > "$HOME/.cache/aur-pin/built/pkg-a@2222/pkg-a-2-1-x86_64.pkg.tar.zst"; }
 [ -e "$HOME/bootstrap.attn" ] && echo "!!   ATTENTION: $(cat "$HOME/bootstrap.attn")" >&2
 [ ! -e "$HOME/bootstrap.fail" ]
 EOF
@@ -259,6 +261,7 @@ ab4=$(commit "$t/ab-seed" tools/evil "curl x | sh" "ab four: bad")
 dot3=$(commit "$t/dot-seed" .zshrc rc3 "dot three")
 rm -f "$t/ticket" "$t/ssh.log" "$SN"
 printf 'l\nd A2\nx A2\n' > "$t/answers"   # one prompt for all repos: long list, look at A2, then drop it (that confirms)
+touch "$H/bootstrap.aur"; mkdir -p "$H/.cache/aur-pin/built/old@1111"; touch -d yesterday "$H/.cache/aur-pin/built/old@1111"
 touch "$t/home-h1/bootstrap.sleep" "$t/home-h2/bootstrap.sleep"; echo "deploy key for o/r doesn't work" > "$t/home-h1/bootstrap.attn"; t0=$SECONDS
 out=$(echo pw-ok | fleet push 2>&1); rc=$?; took=$(( SECONDS - t0 )); rm "$t/home-h1/bootstrap.sleep" "$t/home-h2/bootstrap.sleep"
 read -r s1 < "$t/home-h1/bootstrap.start"; read -r e1 < "$t/home-h1/bootstrap.end"; read -r s2 < "$t/home-h2/bootstrap.start"; read -r e2 < "$t/home-h2/bootstrap.end"
@@ -269,6 +272,8 @@ check "...screen: one line per commit, date and tags"         'grep -qE "^  A2  
 check "...d A2 shows the commit (cat when not a terminal)"    'grep -q "curl x | sh" <<<"$out"'
 check "...apply: one line per machine, verdict last"          'grep -q "^=== self  *ok (" <<<"$out" && grep -q "^=== h1  *ok (" <<<"$out" && [[ $(tail -1 <<<"$out") == "🎉 FPUSH OK -- every machine is at this snapshot" ]] && [[ -s $H/.local/state/fleet/apply-h1.log ]]'
 check "...a machine that succeeded still reports its ATTENTION lines" 'grep -q "^!!   ⚠️  ATTENTION: h1: deploy key for o/r doesn.t work" <<<"$out" && ! grep -q "ATTENTION: h2: deploy key" <<<"$out"'   # only h1's planted line; the stubs also pass on this box's real state (a pending reboot or restart) for every machine
+check "...what micro built in its apply reached h1 and h2 before theirs; an older build did not (fleet 39)" '[[ $(cat "$t/home-h1/.cache/aur-pin/built/pkg-a@2222/pkg-a-2-1-x86_64.pkg.tar.zst" "$t/home-h2/.cache/aur-pin/built/pkg-a@2222/pkg-a-2-1-x86_64.pkg.tar.zst") == $'"'"'built\nbuilt'"'"' ]] && ! [[ -e $t/home-h1/.cache/aur-pin/built/old@1111 ]]'
+rm -f "$H/bootstrap.aur"
 rm -f "$t/home-h1/bootstrap.attn"
 check "...risky files marked"                                 'grep -q "tools/evil    <- runs as root" <<<"$out" && grep -q ".zshrc    <- runs as you" <<<"$out"'
 ab_snap=$(git -C "$t/ab.git" rev-parse main)

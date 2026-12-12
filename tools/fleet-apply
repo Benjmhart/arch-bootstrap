@@ -27,6 +27,7 @@
 #                                  uncommitted file and this checkout is at origin's tip. tools/fleet's pre-flight
 #                                  sends it after Ben's yes, once it saw the rest of the fleet has the vault unchanged.
 #                                  Exit 1 = out of sync: the push skips this machine.
+#   aur-take                       a tar on stdin of AUR packages micro built this push (tools/fleet send_aur)
 #   apply <ab> <dot> <sec> [stage ...|keys]
 #                                  move arch-bootstrap, the dotfiles and secrets to exactly those
 #                                  commits (each must be on its origin branch), install
@@ -268,8 +269,12 @@ case ${req[0]:-} in
   canary)       cat "$STATE/canary" 2>/dev/null || echo none; exit 0 ;;   # the KVM host's last VM canary (fleet 11)
   repos)        repo_report; exit 0 ;;
   pkgs)         pacman -Q; exit 0 ;;   # for the fleet's cache warm-up before the parallel apply (fleet 63)
+  aur-take)     # micro's AUR builds of this push, a tar on stdin: package files only, into the dir bootstrap.sh
+                # stage 20 installs from (aur_build_pinned; fleet 39, 2026-12-12)
+                d=${XDG_CACHE_HOME:-$HOME/.cache}/aur-pin/built; mkdir -p "$d"
+                tar -x --no-same-owner --no-same-permissions -C "$d" -f - --wildcards '*@*/*.pkg.tar.*'; exit ;;
   apply)        ;;
-  *)            die "request must be: status | repos | pkgs | secrets-push | canary | apply <ab> <dot> <sec> [stage ...|keys]" ;;
+  *)            die "request must be: status | repos | pkgs | aur-take | secrets-push | canary | apply <ab> <dot> <sec> [stage ...|keys]" ;;
 esac
 ab=${req[1]:-} dot=${req[2]:-} sec=${req[3]:-}
 for s in "$ab" "$dot" "$sec"; do

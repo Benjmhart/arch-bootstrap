@@ -1592,53 +1592,68 @@ stage_hardware() {
 # the one package <name> from it -- a split pkgbase (espanso) builds several. Earned only by pacman then
 # reporting exactly <version>.
 aur_build_pinned() {
-  local name=$1 pin=$2 base=$3 ver=$4 tmp f rc=0; local -a pkgs=()
-  # On disk, not /tmp: micro's /tmp is a 1.8 GB tmpfs, and claude-desktop (clone + src + pkg + .zst) filled it
-  # mid-compress on 2026-10-17 ("zstd: Disk quota exceeded"), failing a whole fpush.
-  tmp=$(mktemp -d -p "${XDG_CACHE_HOME:-$HOME/.cache}/aur-pin" build.XXXXXX)
-  if ! git clone -q "${XDG_CACHE_HOME:-$HOME/.cache}/aur-pin/$base.git" "$tmp/$base" || ! git -C "$tmp/$base" checkout -q "$pin"; then
-    warn "$name: cannot check out $base@${pin:0:8}"; rm -rf "$tmp"; return 1
-  fi
-  info "$name: building $ver from $base@${pin:0:8}"
-  # PACMAN_AUTH=sudo: makepkg's default is `sudo -k`, which throws the cached credential away, so every
-  # package with missing dependencies asked for the password again. Unanswered, each prompt timed out after
-  # 5 minutes and three tripped faillock (surfboard, 2026-10-22, journal: `sudo -k /usr/bin/pacman --asdeps`).
-  # A signed source (validpgpkeys: eww's git commit, Ben 2026-11-14) is verified, never skipped: the keys the pinned
-  # PKGBUILD names are fetched by fingerprint into a keyring of their own (not the user's), kept between builds.
-  local gh="" k; local -a fprs=()
-  mapfile -t fprs < <(cd "$tmp/$base" && makepkg --printsrcinfo 2>/dev/null | awk '$1 == "validpgpkeys" {print $3}')
-  if (( ${#fprs[@]} )); then
-    gh="${XDG_CACHE_HOME:-$HOME/.cache}/aur-pin/gnupg"; mkdir -p "$gh"; chmod 700 "$gh"
-    for k in "${fprs[@]}"; do
-      GNUPGHOME=$gh gpg -q --list-keys "$k" >/dev/null 2>&1 \
-        || GNUPGHOME=$gh gpg -q --keyserver hkps://keyserver.ubuntu.com --recv-keys "$k" \
-        || warn "$name: cannot fetch PGP key $k (makepkg will refuse the source)"
-    done
-  fi
-  # One retry: makepkg -s installs the dependencies with pacman's download timeout, and one stalled mirror download
-  # failed the stage (mindustry-bin's 405 MB JDK from archive.archlinux.org, VM canary 2026-12-07).
-  if ( cd "$tmp/$base" && env ${gh:+GNUPGHOME="$gh"} PACMAN_AUTH=sudo makepkg -s --noconfirm ) \
-     || { warn "$name: makepkg did not finish; once more in 30 s"; sleep 30
-          ( cd "$tmp/$base" && env ${gh:+GNUPGHOME="$gh"} PACMAN_AUTH=sudo makepkg -sf --noconfirm ); }; then
-    # <name>, plus every package of the same build that is already installed: a split pkgbase whose halves pin each
-    # other's exact version (nvidia-580xx-utils/-dkms) can only move in one transaction. Alone, each broke the
-    # other's dependency and surfboard kept 580.178 beside a 580.196 lib32 (fpush 2026-10-31).
-    local pn have_name=0
-    while IFS= read -r f; do
-      [[ -f $f ]] || continue
-      pn=$(pacman -Qqp "$f" 2>/dev/null)
-      if [[ $pn == "$name" ]]; then pkgs+=("$f"); have_name=1
-      elif [[ $(pacman -Qq "$pn" 2>/dev/null) == "$pn" ]]; then pkgs+=("$f"); fi   # exact: -Q also matches providers
-    done < <(cd "$tmp/$base" && makepkg --packagelist)
-    if (( have_name )); then run sudo pacman -U --noconfirm "${pkgs[@]}" || rc=1; else warn "$name: makepkg built no $name package"; rc=1; fi
-    if [[ $name == espanso-x11 ]] && (( ! rc )); then
-      f=$(cd "$tmp/$base" && makepkg --packagelist | grep '/espanso-wayland-[0-9]')
-      espanso_wayland_install "$f" "$ver" || rc=1
-    fi
+  local name=$1 pin=$2 base=$3 ver=$4 tmp="" f rc=0; local -a pkgs=() files=()
+  # Built once (fleet 39, Ben 2026-12-12 "Reliability: all four"): every build's packages stay in built/<base>@<pin>,
+  # and fpush sends the other machines what micro built in its apply (micro goes first and alone, and carries every AUR
+  # package more than one machine has). Same archive date, generic -march: the files install anywhere. Found there:
+  # installed from them, no clone, no makepkg; if that install fails, they are dropped and the package built here.
+  local built="${XDG_CACHE_HOME:-$HOME/.cache}/aur-pin/built/$base@$pin"
+  if compgen -G "$built/*.pkg.tar.*" >/dev/null; then
+    info "$name: $ver from the fleet's build of $base@${pin:0:8}"
+    files=("$built"/*.pkg.tar.*)
   else
-    warn "$name: makepkg failed"; rc=1
+    # On disk, not /tmp: micro's /tmp is a 1.8 GB tmpfs, and claude-desktop (clone + src + pkg + .zst) filled it
+    # mid-compress on 2026-10-17 ("zstd: Disk quota exceeded"), failing a whole fpush.
+    tmp=$(mktemp -d -p "${XDG_CACHE_HOME:-$HOME/.cache}/aur-pin" build.XXXXXX)
+    if ! git clone -q "${XDG_CACHE_HOME:-$HOME/.cache}/aur-pin/$base.git" "$tmp/$base" || ! git -C "$tmp/$base" checkout -q "$pin"; then
+      warn "$name: cannot check out $base@${pin:0:8}"; rm -rf "$tmp"; return 1
+    fi
+    info "$name: building $ver from $base@${pin:0:8}"
+    # PACMAN_AUTH=sudo: makepkg's default is `sudo -k`, which throws the cached credential away, so every
+    # package with missing dependencies asked for the password again. Unanswered, each prompt timed out after
+    # 5 minutes and three tripped faillock (surfboard, 2026-10-22, journal: `sudo -k /usr/bin/pacman --asdeps`).
+    # A signed source (validpgpkeys: eww's git commit, Ben 2026-11-14) is verified, never skipped: the keys the pinned
+    # PKGBUILD names are fetched by fingerprint into a keyring of their own (not the user's), kept between builds.
+    local gh="" k; local -a fprs=()
+    mapfile -t fprs < <(cd "$tmp/$base" && makepkg --printsrcinfo 2>/dev/null | awk '$1 == "validpgpkeys" {print $3}')
+    if (( ${#fprs[@]} )); then
+      gh="${XDG_CACHE_HOME:-$HOME/.cache}/aur-pin/gnupg"; mkdir -p "$gh"; chmod 700 "$gh"
+      for k in "${fprs[@]}"; do
+        GNUPGHOME=$gh gpg -q --list-keys "$k" >/dev/null 2>&1 \
+          || GNUPGHOME=$gh gpg -q --keyserver hkps://keyserver.ubuntu.com --recv-keys "$k" \
+          || warn "$name: cannot fetch PGP key $k (makepkg will refuse the source)"
+      done
+    fi
+    # One retry: makepkg -s installs the dependencies with pacman's download timeout, and one stalled mirror download
+    # failed the stage (mindustry-bin's 405 MB JDK from archive.archlinux.org, VM canary 2026-12-07).
+    if ( cd "$tmp/$base" && env ${gh:+GNUPGHOME="$gh"} PACMAN_AUTH=sudo makepkg -s --noconfirm ) \
+       || { warn "$name: makepkg did not finish; once more in 30 s"; sleep 30
+            ( cd "$tmp/$base" && env ${gh:+GNUPGHOME="$gh"} PACMAN_AUTH=sudo makepkg -sf --noconfirm ); }; then
+      mkdir -p "$built"
+      while IFS= read -r f; do [[ -f $f ]] && mv "$f" "$built/" && files+=("$built/${f##*/}"); done < <(cd "$tmp/$base" && makepkg --packagelist)
+    else
+      warn "$name: makepkg failed"; rm -rf "$tmp"; return 1
+    fi
+    rm -rf "$tmp"
   fi
-  rm -rf "$tmp"
+  # <name>, plus every package of the same build that is already installed: a split pkgbase whose halves pin each
+  # other's exact version (nvidia-580xx-utils/-dkms) can only move in one transaction. Alone, each broke the
+  # other's dependency and surfboard kept 580.178 beside a 580.196 lib32 (fpush 2026-10-31).
+  local pn have_name=0
+  for f in "${files[@]}"; do
+    pn=$(pacman -Qqp "$f" 2>/dev/null)
+    if [[ $pn == "$name" ]]; then pkgs+=("$f"); have_name=1
+    elif [[ $(pacman -Qq "$pn" 2>/dev/null) == "$pn" ]]; then pkgs+=("$f"); fi   # exact: -Q also matches providers
+  done
+  if (( have_name )); then run sudo pacman -U --noconfirm "${pkgs[@]}" || rc=1; else warn "$name: its build made no $name package"; rc=1; fi
+  if [[ $name == espanso-x11 ]] && (( ! rc )); then
+    f=$(printf '%s\n' "${files[@]}" | grep '/espanso-wayland-[0-9]')
+    espanso_wayland_install "$f" "$ver" || rc=1
+  fi
+  if (( rc )) && [[ -z $tmp ]]; then   # the fleet's build did not install here: build it here instead
+    warn "$name: the fleet's build of $base@${pin:0:8} did not install; building it here"
+    rm -rf "$built"; aur_build_pinned "$@"; return
+  fi
   [[ $(pacman -Q "$name" 2>/dev/null | cut -d' ' -f2) == "$ver" ]] || { warn "$name: installed $(pacman -Q "$name" 2>/dev/null | cut -d' ' -f2), pin says $ver"; return 1; }
   did "$name $ver (pinned ${pin:0:8})"
 }
@@ -1739,6 +1754,8 @@ stage_aur() {
     fi
     if aur_build_pinned "$name" "$pin" "$base" "$ver"; then n=$((n + 1)); else failed+=("$name"); fi
   done
+  # The kept builds (aur_build_pinned) for two weeks: long enough for a machine that missed an fpush or two.
+  find "${XDG_CACHE_HOME:-$HOME/.cache}/aur-pin/built" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null
   if (( ${#failed[@]} )); then
     warn "AUR packages not at their pins: ${failed[*]}"
     return 1

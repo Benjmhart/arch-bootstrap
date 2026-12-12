@@ -513,10 +513,23 @@ warm_cache() {
   { for h in "$@"; do on "$h" pkgs 2>/dev/null; done; } | timeout 1800 "$here/cache-warm" "$CACHE_URL" "$date" || true
 }
 
+# send_aur HOST: the AUR packages micro built in this apply, to HOST before its own apply, so it installs them instead of
+# building each again (fleet 39, Ben 2026-12-12 "Reliability: all four"; bootstrap.sh aur_build_pinned). Best effort:
+# what does not arrive, HOST builds as before (a fleet-apply older than aur-take refuses it).
+AUR_BUILT=${FLEET_AUR_BUILT:-${XDG_CACHE_HOME:-$HOME/.cache}/aur-pin/built}
+send_aur() {
+  local -a new=()
+  [[ -f $STATE/aur-mark && -d $AUR_BUILT ]] || return 0
+  mapfile -t new < <(find "$AUR_BUILT" -mindepth 1 -maxdepth 1 -type d -newer "$STATE/aur-mark" -printf '%P\n')
+  (( ${#new[@]} )) || return 0
+  tar -C "$AUR_BUILT" -cf - "${new[@]}" | on "$1" aur-take >/dev/null 2>&1 || true
+}
+
 # apply_all <ab> <dot> <sec> <hosts...> -- stages in $stages, password in $pw. Fills result[]. micro first and alone
 # (nothing else is tried if it fails); the rest in parallel (Ben 2026-11-04), so the slowest machine sets the time.
 apply_all() {
   local ab=$1 dot=$2 sec=$3; shift 3; local h st micro_ok=1; local -a par=()
+  rm -f "$STATE/aur-mark"
   for h in "$@"; do
     if (( ! micro_ok )); then result[$h]="not attempted ($SELF failed)"; continue; fi
     [[ ${result[$h]:-} == "skip (offline"* ]] && { printf '=== %-13s skip (offline on the tailnet)\n' "$h"; continue; }
@@ -527,6 +540,7 @@ apply_all() {
     rm -f "$STATE/result-$h"
     if [[ $h == "$SELF" ]]; then
       printf '=== %-13s applying ...\n' "$h"
+      touch "$STATE/aur-mark"
       apply_one "$h" || micro_ok=0
       result[$h]=$(< "$STATE/result-$h")
     else
@@ -537,7 +551,7 @@ apply_all() {
   warm_cache "$ab" "${par[@]}"
   for h in "${par[@]}"; do
     rm -f "$STATE/block-$h"
-    { apply_one "$h" > "$STATE/block-$h.part"; mv "$STATE/block-$h.part" "$STATE/block-$h"; } &
+    { send_aur "$h"; apply_one "$h" > "$STATE/block-$h.part"; mv "$STATE/block-$h.part" "$STATE/block-$h"; } &
   done
   printf '=== 🚀 applying in parallel: %s\n' "${par[*]}"
   # Each machine's block as it finishes, a progress bar between (the blocks go through files: a background job printing
@@ -842,6 +856,7 @@ ab_tests() {
   gitr ab show "$1:bootstrap.sh" > "$d/bootstrap.sh"
   gitr ab show "$1:tools/fleet-apply" > "$d/tools/fleet-apply"
   if gitr ab show "$1:tests/stage-steps" > "$d/tests/stage-steps" 2>/dev/null; then bash "$d/tests/stage-steps" || rc=1; fi
+  if gitr ab show "$1:tests/aur-built" > "$d/tests/aur-built" 2>/dev/null; then bash "$d/tests/aur-built" >/dev/null || { echo "bootstrap.sh aur_build_pinned fails its test (tests/aur-built)"; rc=1; }; fi
   if gitr ab show "$1:tests/grub-menu" > "$d/tests/grub-menu" 2>/dev/null; then
     bash "$d/tests/grub-menu" | grep -v '^pass' || true
     bash "$d/tests/grub-menu" >/dev/null || { echo "the GRUB menu would not parse"; rc=1; }

@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# tests/aur-built -- bootstrap.sh aur_build_pinned: a build fpush sent (built/<base>@<pin>) is installed without
+# building; a build made here is kept there; a sent build that does not install is dropped and built here (fleet 39).
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+export XDG_CACHE_HOME=$t/cache LOG=$t/log; mkdir -p "$t/cache/aur-pin/pkg-a.git" "$t/bin"; PATH=$t/bin:$PATH
+eval "$(sed -n '/^aur_build_pinned() {/,/^}/p' bootstrap.sh)"
+info() { echo "info $*" >> "$LOG"; }; warn() { echo "warn $*" >> "$LOG"; }; did() { echo "did $*" >> "$LOG"; }
+run() { "$@"; }
+printf '#!/bin/sh\n[ "$1" = clone ] && mkdir -p "$4"; echo "git $1" >> "$LOG"; exit 0\n' > "$t/bin/git"
+printf '#!/bin/sh\n"$@"\n' > "$t/bin/sudo"
+cat > "$t/bin/makepkg" <<'EOF'
+#!/bin/sh
+case "$1" in
+  --printsrcinfo) ;;
+  --packagelist) echo "$PWD/pkg-a-2-1-x86_64.pkg.tar.zst" ;;
+  *) echo "makepkg" >> "$LOG"; echo good > pkg-a-2-1-x86_64.pkg.tar.zst ;;
+esac
+EOF
+cat > "$t/bin/pacman" <<EOF
+#!/bin/sh
+case "\$1" in
+  -Qqp) basename "\$2" | sed 's/-[^-]*-[^-]*-[^-]*\$//' ;;
+  -U) shift 2; [ "\$(cat "\$1")" = good ] || exit 1; echo "pkg-a 2-1" > "$t/installed" ;;
+  -Q) [ -e "$t/installed" ] && cat "$t/installed" || exit 1 ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$t/bin/"*
+B=$t/cache/aur-pin/built/pkg-a@2222
+pass=0 fail=0
+check() { if eval "$2"; then echo "pass  $1"; pass=$((pass+1)); else echo "FAIL  $1"; cat "$LOG"; fail=$((fail+1)); fi; }
+
+mkdir -p "$B"; echo good > "$B/pkg-a-2-1-x86_64.pkg.tar.zst"; : > "$LOG"
+aur_build_pinned pkg-a 2222 pkg-a 2-1
+check "a sent build: installed, nothing cloned or built" '[[ -e $t/installed ]] && ! grep -q "^git\|^makepkg" "$LOG" && grep -q "^did pkg-a 2-1" "$LOG"'
+
+rm -rf "$B" "$t/installed"; : > "$LOG"
+aur_build_pinned pkg-a 2222 pkg-a 2-1
+check "no sent build: built here, installed, the package kept in built/" '[[ -e $t/installed && $(cat "$B/pkg-a-2-1-x86_64.pkg.tar.zst") == good ]] && grep -q "^makepkg" "$LOG"'
+
+rm -f "$t/installed"; echo bad > "$B/pkg-a-2-1-x86_64.pkg.tar.zst"; : > "$LOG"
+aur_build_pinned pkg-a 2222 pkg-a 2-1
+check "a sent build that does not install: dropped, built here instead" '[[ -e $t/installed && $(cat "$B/pkg-a-2-1-x86_64.pkg.tar.zst") == good ]] && grep -q "did not install; building it here" "$LOG" && grep -q "^makepkg" "$LOG"'
+
+echo; echo "$pass passed, $fail failed"; (( fail == 0 ))
