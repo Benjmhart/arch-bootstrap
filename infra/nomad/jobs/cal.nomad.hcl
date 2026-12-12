@@ -3,8 +3,8 @@
 # upstream security PRs; boot-tested and Trivy-gated in its CI), pinned by digest.
 # One network namespace, owned by the postgres task: postgres and cal listen on 127.0.0.1 only (not on the docker
 # bridge), the tailscale sidecar (node "cal", tag:public: reaches nothing on the tailnet) serves cal's port over HTTPS.
-# Funnel (the internet) is OFF until Ben has made the admin account (/auth/setup) and signups are disabled; then set
-# "AllowFunnel" below. Needs: the Nomad variable nomad/jobs ts_public_key (Ben made it) and nomad/jobs/cal
+# Funnel (the internet) is ON since 2026-12-12, after Ben made the admin account (/auth/setup) and signups were
+# disabled (feature flag disable-signup). Needs: the Nomad variable nomad/jobs ts_public_key (Ben made it) and nomad/jobs/cal
 # (db_password, nextauth_secret, encryption_key, cron_api_key; written by micro). Data: docker volume cal-postgres; an
 # hourly pg_dump into volume cal-dumps, which service-backup carries (the raw cluster files are not backed up).
 job "cal" {
@@ -144,10 +144,11 @@ job "cal" {
         env         = true
       }
       template {
-        # Funnel on: add  "AllowFunnel": {"$${TS_CERT_DOMAIN}:443": true}  (after the admin account + disable-signup).
+        # Funnel on (Ben 2026-12-12 errand 7383: admin made; disable-signup on: POST /api/auth/signup answers 403 "Signup is disabled", checked from micro; the /signup page still draws its form).
         data        = <<-JSON
           {"TCP": {"443": {"HTTPS": true}},
-           "Web": {"$${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}}
+           "Web": {"$${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}},
+           "AllowFunnel": {"$${TS_CERT_DOMAIN}:443": true}}
         JSON
         destination = "local/serve.json"
       }
