@@ -76,5 +76,89 @@ job "uptime-kuma" {
         memory = 128
       }
     }
+    # AutoKuma (fleet 39, Ben 2026-12-12 "Reliability: all four", item 4): one Kuma monitor per job that has a tailnet
+    # name (TS_HOSTNAME), from the files below; fpush's pre-flight warns when a job's name has no file here. It logs in
+    # as Kuma's admin (nomad/jobs kuma_user, kuma_password), in Kuma's network namespace like the tailscale sidecar.
+    # Proxy 1 = socks5h://localhost:1055 (MagicDNS names resolve); "uptime kuma ntfy" = Ben's alerts. A file removed:
+    # its monitor goes after a day (on_delete).
+    task "autokuma" {
+      driver = "docker"
+      lifecycle {
+        hook    = "poststart"
+        sidecar = true
+      }
+      config {
+        image         = "ghcr.io/bigboot/autokuma:2.0.0"
+        volumes       = ["autokuma:/data"]
+        volume_driver = "local" # a docker named volume: AutoKuma keeps which monitors it made (v1.0.0+)
+        network_mode  = "container:uptime-kuma-${NOMAD_ALLOC_ID}"
+        security_opt  = ["no-new-privileges"]
+      }
+      env {
+        AUTOKUMA__KUMA__URL                = "http://127.0.0.1:3001"
+        AUTOKUMA__DOCKER__ENABLED          = "false"
+        AUTOKUMA__STATIC_MONITORS          = "/local/monitors"
+        AUTOKUMA__ON_DELETE                = "delete"
+        AUTOKUMA__DELETE_GRACE_PERIOD      = "86400"
+      }
+      template {
+        data        = "{{ with nomadVar \"nomad/jobs\" }}AUTOKUMA__KUMA__USERNAME={{ .kuma_user }}\nAUTOKUMA__KUMA__PASSWORD={{ .kuma_password }}{{ end }}"
+        destination = "secrets/kuma.env"
+        env         = true
+      }
+      template {
+        data        = <<-JSON
+          {"type": "http", "name": "budget.tail3f0ec6.ts.net", "url": "https://budget.tail3f0ec6.ts.net", "interval": 60,
+           "proxy_id": 1, "notification_name_list": ["uptime kuma ntfy"]}
+        JSON
+        destination = "local/monitors/budget.json"
+      }
+      template {
+        data        = <<-JSON
+          {"type": "http", "name": "beszel.tail3f0ec6.ts.net", "url": "https://beszel.tail3f0ec6.ts.net", "interval": 60,
+           "proxy_id": 1, "notification_name_list": ["uptime kuma ntfy"]}
+        JSON
+        destination = "local/monitors/beszel.json"
+      }
+      template {
+        data        = <<-JSON
+          {"type": "http", "name": "cal.tail3f0ec6.ts.net", "url": "https://cal.tail3f0ec6.ts.net", "interval": 60,
+           "proxy_id": 1, "notification_name_list": ["uptime kuma ntfy"]}
+        JSON
+        destination = "local/monitors/cal.json"
+      }
+      template {
+        data        = <<-JSON
+          {"type": "http", "name": "changes.tail3f0ec6.ts.net", "url": "https://changes.tail3f0ec6.ts.net", "interval": 60,
+           "proxy_id": 1, "notification_name_list": ["uptime kuma ntfy"]}
+        JSON
+        destination = "local/monitors/changes.json"
+      }
+      template {
+        data        = <<-JSON
+          {"type": "http", "name": "home.tail3f0ec6.ts.net", "url": "https://home.tail3f0ec6.ts.net", "interval": 60,
+           "proxy_id": 1, "notification_name_list": ["uptime kuma ntfy"]}
+        JSON
+        destination = "local/monitors/home.json"
+      }
+      template {
+        data        = <<-JSON
+          {"type": "http", "name": "umami.tail3f0ec6.ts.net", "url": "https://umami.tail3f0ec6.ts.net", "interval": 60,
+           "proxy_id": 1, "notification_name_list": ["uptime kuma ntfy"]}
+        JSON
+        destination = "local/monitors/umami.json"
+      }
+      template {
+        data        = <<-JSON
+          {"type": "http", "name": "status.tail3f0ec6.ts.net", "url": "https://status.tail3f0ec6.ts.net", "interval": 60,
+           "proxy_id": 1, "notification_name_list": ["uptime kuma ntfy"]}
+        JSON
+        destination = "local/monitors/status.json"
+      }
+      resources {
+        cpu    = 100
+        memory = 128
+      }
+    }
   }
 }
