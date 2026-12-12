@@ -24,8 +24,19 @@ while IFS= read -r l; do
   [[ -z $l ]] && continue
   echo "FAIL  tools/fleet-apply: bare pkill/pgrep under set -e: $l"; bad=$((bad+1))
 done < <(grep -n -E '^[[:space:]]*(pkill|pgrep)[[:space:]]' "$fa" | grep -v -E '\|\||&&')
+# A `{ ...; } | put FILE && changed=1` group in condor/*.sh that ends on an && list: under pipefail its false test
+# fails the pipeline after put wrote, so changed=1 is skipped (execute hosts got no condor_reconfig, 2026-12-07 to
+# 12-12, fleet 79). End such a group with an `if` or `|| true`.
+grp() { awk '/^\{ *$/ {g=1; last=""; next} g && /^\} *\|/ {if (last ~ /&&/ && last !~ /\|\|/ && last !~ /^[[:space:]]*if /) printf "%s:%d %s\n", FILENAME, n, last; g=0; next}
+  g && $0 !~ /^[[:space:]]*(#|$)/ {last=$0; n=FNR}' "$@"; }
+while IFS= read -r l; do
+  [[ -z $l ]] && continue
+  echo "FAIL  a piped { } group ends on an && list: $l"; bad=$((bad+1))
+done < <(grp "$(dirname "$f")"/condor/*.sh)
+pg=$(mktemp); printf '{\n  echo a\n  [ x = y ] && echo b\n} | put f && changed=1\n' > "$pg"
+[[ -n $(grp "$pg") ]] || { echo "FAIL  the group scan no longer sees a planted case"; bad=$((bad+1)); }; rm -f "$pg"
 # The check itself: a planted case must be caught.
 planted=$(printf 'x() {\n  run a && did b\n}\n' | awk '/^[a-z_][a-z0-9_]*\(\) *\{/{fn=1;next} fn&&/^}/{print last;fn=0;next} fn{last=$0}')
 [[ $planted == *"&&"* ]] || { echo "FAIL  the scan no longer sees a planted case"; bad=$((bad+1)); }
 (( bad )) && exit 1
-echo "pass  no function ends on an unguarded && list (predicates allowed: $OK); no bare pkill/pgrep in fleet-apply"
+echo "pass  no function ends on an unguarded && list (predicates allowed: $OK); no bare pkill/pgrep in fleet-apply; no piped { } group in condor/ ends on one"

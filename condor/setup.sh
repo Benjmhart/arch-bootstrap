@@ -140,8 +140,10 @@ POL
   # Where a job goes (fleet 79, Ben 2026-12-11: "prefer idle machines, or where there isn't a user actively working"):
   # a host nobody is at first (DeskBusy, from desk-busy), then the least loaded per CPU, then HTCondor's defaults
   # (an unclaimed slot, the smallest fit). Before: beast-arch, the desk, ran 52 % of a week's jobs (3789 of 7244).
-  [ "$role" = cm ] && echo 'NEGOTIATOR_PRE_JOB_RANK = (100000000 * (DeskBusy =!= True)) - (5000000 * TotalLoadAvg / TotalCpus) + (10000000 * My.Rank) + (1000000 * (RemoteOwner =?= UNDEFINED)) - (100000 * Cpus) - Memory'
-  [ "$role" = cm ] && [ -n "${SUDO_USER:-}" ] && echo "QUEUE_SUPER_USERS = root, condor, $SUDO_USER"
+  # `if`, not `a && b`: the group's status is the pipeline's under pipefail, and a false last test there skipped
+  # `changed=1`, so execute hosts never got condor_reconfig from 2026-12-07 to 12-12 (fleet 79; tests/stage-steps).
+  if [ "$role" = cm ]; then echo 'NEGOTIATOR_PRE_JOB_RANK = (100000000 * (DeskBusy =!= True)) - (5000000 * TotalLoadAvg / TotalCpus) + (10000000 * My.Rank) + (1000000 * (RemoteOwner =?= UNDEFINED)) - (100000 * Cpus) - Memory'; fi
+  if [ "$role" = cm ] && [ -n "${SUDO_USER:-}" ]; then echo "QUEUE_SUPER_USERS = root, condor, $SUDO_USER"; fi
 } | put /etc/condor/config.d/50-fleet.conf 644 && changed=1 || true
 # A job the stalled schedd will not kill (2026-12-07: condor_rm left 790/791 running): ci-kill-slot SLOT writes that
 # slot's cgroup.kill. Only job slots (slot1_N), only their processes; Ben's user may run it without a password.
