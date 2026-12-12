@@ -592,6 +592,9 @@ unlock() {  # the fleet key (one passphrase) and the sudo password (stdin), both
     ssh-add -t 3600 "$KEY" || die "fleet key not loaded"
   fi
   sudo_locked && die "sudo is locked here until $(sudo_locked) (pam_faillock, 3 failed tries) -- nothing sent anywhere"
+  # The password itself, not a touch: every machine's apply gets it (ops.sh sudo_login tries a YubiKey touch first at a
+  # terminal since 8665bd3, which left pw empty; fleet 39, 2026-12-12).
+  login_ok || die "no login password -- nothing sent anywhere"
   sudo_login || die "no login password (or sudo refused it although it checked out) -- nothing sent anywhere.$(
     sudo_locked >/dev/null && echo " sudo is now LOCKED until $(sudo_locked) (pam_faillock)")"
   pw=${_SECRET[login]}
@@ -1202,7 +1205,7 @@ rollback)
   IFS= read -r ans <&3; [[ $ans == y || $ans == Y ]] || die "not rolled back"
   declare -A result secrets_bad; stages=()
   if [[ $scope == all ]]; then unlock; targets=("$SELF" "${hosts[@]}")
-  else sudo_login || die "no login password (or sudo refused it although it checked out)"; pw=${_SECRET[login]}
+  else login_ok && sudo_login || die "no login password (or sudo refused it although it checked out)"; pw=${_SECRET[login]}
        targets=("$SELF"); for h in "${hosts[@]}"; do result[$h]="not touched (rollback micro)"; done; fi
   started=$(date -Iseconds)
   apply_all "$ab" "$dot" "$sec" "${targets[@]}"
