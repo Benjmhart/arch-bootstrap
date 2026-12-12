@@ -101,3 +101,6 @@ mpv-uosc                             ed9c19be9ed6a369274aa27b79af121109289ebc   
 # d4bc2d8, 1.0.51, upstream's last release, 2006): GCC 14+ stops at an implicit declaration (highscore.c fclean).
 powder-toy                           dbfee5bad4268d48293355f34004017f47be5e6f   # not: media-center
 beszel-agent-bin                     89480b6c22f64a99fe1f3378307c59fabdfc86ec   # Beszel agent (Ben 2026-12-10, fleet 39); PKGBUILD read 2026-12-11: GitHub release tarball, sha256-pinned; unit hardened by setup_beszel_agent
+# Zen browser 1.25.1b (Ben 2026-12-12, fleet 67: replaces Rambox; "lets just enable firefox sync in zen browser then"):
+# PKGBUILD read 2026-12-07 (beast-arch $OPS zen-trial): GitHub release tarball, sha256-pinned; DisableAppUpdate policy.
+zen-browser-bin                      b7697508f96d13d1f0c177d3704701b4fe271f2e   # only: beast-arch,carbon
