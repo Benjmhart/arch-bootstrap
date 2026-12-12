@@ -290,6 +290,12 @@ sudo_login() {
     _touch_alert "$OPS_VIA" "$(uname -n)"
     sudo -v && sudo -n true 2>/dev/null; local r=$?; touch_wait_off; return $r
   fi
+  # At a terminal: sudo's own PAM first, so a YubiKey touch where Ben sits (sudo-u2f-skip names the machine), its
+  # password prompt if no touch comes (Ben 2026-12-11: "fewer password prompts in favor of yubikey touches"). Not when
+  # ops_need already holds the password (one ask per run), nor without a terminal (tests, OPS_SECRET_IN).
+  if [[ -z ${_SECRET[login]:-} && -t 0 ]]; then
+    sudo -k; sudo -v && sudo -n true 2>/dev/null && return 0
+  fi
   login_ok || return 3
   sudo -k
   printf '%s\n' "${_SECRET[login]}" | sudo -S -p '' -v 2>/dev/null && sudo -n true 2>/dev/null
