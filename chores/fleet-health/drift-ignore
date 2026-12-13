@@ -1,0 +1,13 @@
+# fleet-health's weekly /etc drift (fleet 39): files the system itself writes, not hand edits. One extended regex a line,
+# matched against the full path.
+^/etc/(passwd|group|shadow|gshadow|subuid|subgid)-?$
+^/etc/(hostname|machine-id|locale\.conf|locale\.gen|shells|ld\.so\.cache|\.pwd\.lock|\.updated|adjtime|vconsole\.conf|localtime)$
+^/etc/resolv(\.pre-tailscale-backup)?\.conf$
+^/etc/ssh/ssh_host_
+^/etc/pacman\.d/gnupg/
+^/etc/ca-certificates/extracted/
+^/etc/ssl/certs/
+^/etc/texmf/
+^/etc/udev/hwdb\.bin$
+^/etc/systemd/system/.*\.wants/
+^/etc/mkinitcpio\.d/.*\.preset$

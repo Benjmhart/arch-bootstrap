@@ -20,6 +20,14 @@
 #            puts there). Ben 2026-12-12: each is adopted into the lists or deleted (pkglist-remove.txt)
 #   PROBLEM  (fleet 39) service-backup: a volume whose newest ~/service-backups tarball is 26 h old or more (the job
 #            failed, skipped a stale dump, or did not run)
+#   PROBLEM  (fleet 39, Ben 2026-12-13 "yes to all of these") a unit restarted by systemd more than 10 times in the
+#            last day (surfboard's getty@tty1 restarted 62 times on 12-10 unseen); a journal error source at 50+ a day
+#            and 10x its count on the same weekday last week (NOTE when the journal is too short to compare)
+#   NOTE     (same) Mondays (FLEET_HEALTH_DRIFT=1 any day): drift: /etc files modified from their package or owned by
+#            none, that bootstrap.sh does not name (hand edits: surfboard's fstab/crypttab, 12-09), and the changes a
+#            full `bootstrap.sh --dry-run` would make
+#   PROBLEM  (fleet 39, same) station-maintenance's for-micro.md holds lines older than 24 h: Ben's decisions waited
+#            there unrecorded for six days (12-07..12-13)
 #   NEWS     Arch news newer than the fleet's pinned repo-date: manual interventions are announced there, so read
 #            them before the next fpush moves the date (Ben 2026-11-10: "put it in the fleet health report")
 set -uo pipefail
@@ -34,7 +42,12 @@ prev=$(ls "$OPS/$self"-fleet-health-*.log 2>/dev/null | grep -v -- "-$(date +%F)
 probe() { printf 'noise=%q\n' "$(grep -vE '^[[:space:]]*(#|$)' "$repo/chores/fleet-health/journal-noise")"
 # the package lists, filtered on each host by its own name as bootstrap.sh host_pkgs does ("# only:", "# not:");
 # pkglist-remove.txt is no list of wanted packages (fleet 81)
-printf 'lists=%q\n' "$(cat $(ls "$repo"/pkglist-*.txt | grep -v pkglist-remove) "$repo/chores/fleet-health/pkg-installer")"; cat <<'P'
+printf 'lists=%q\n' "$(cat $(ls "$repo"/pkglist-*.txt | grep -v pkglist-remove) "$repo/chores/fleet-health/pkg-installer")"
+# for the weekly drift (fleet 39): the /etc paths any file of arch-bootstrap names (bootstrap.sh, condor/setup.sh, ci/...),
+# and the ones the system writes itself (drift-ignore)
+printf 'managed=%q\n' "$(git -C "$repo" grep -ohE '/etc/[A-Za-z0-9._@/+-]+' HEAD 2>/dev/null | sed 's/\.$//' | sort -u)"
+printf 'ignore=%q\n' "$(grep -vE '^[[:space:]]*(#|$)' "$repo/chores/fleet-health/drift-ignore")"
+printf 'drift=%q\n' "$([[ $(date +%u) == 1 || -n ${FLEET_HEALTH_DRIFT:-} ]] && echo 1)"; cat <<'P'
 h=$(uname -n); ops=${OPS:-$HOME/.local/state/ops}
 # each failed unit with the time it failed: a weekly unit stays "failed" until its next run
 for u in '' --user; do
@@ -107,6 +120,30 @@ if command -v arch-audit >/dev/null; then
   a=$(arch-audit -f '%n %s' 2>/dev/null) && echo "vuln-all $(grep -c . <<<"$a")"
   u=$(arch-audit -u -f '%n %s' 2>/dev/null) && echo "vuln-fixed $(grep -c . <<<"$u") $(sort -k2 <<<"$u" | awk 'NF {print $1 "(" $2 ")"}' | paste -sd' ' | cut -c1-200)"
 fi
+# units systemd restarted in the last day (its "restart scheduled" message, SD_MESSAGE_UNIT_RESTART_SCHEDULED), system
+# and user, more than 10 times each (fleet 39)
+for u in '' --user; do
+  journalctl $u --since -1d -q --no-pager -o json MESSAGE_ID=5eb03494b6584870a536b337290809b3 2>/dev/null \
+    | jq -r '.UNIT // .USER_UNIT // "?"' 2>/dev/null | sort | uniq -c | awk '$1 > 10 {print "restarts", $2, $1}'
+done
+# error entries per source: the last day against the same day a week ago, when the journal reaches back that far
+errc() { journalctl -p err --since "$1" --until "$2" -q --no-pager -o json 2>/dev/null | jq -r '.SYSLOG_IDENTIFIER // ._COMM // "?"' 2>/dev/null | sort | uniq -c | awk '{print $2, $1}' | sort; }
+if [ -n "$(journalctl --since -8d --until -7d -q --no-pager -n 1 -o cat 2>/dev/null)" ]; then
+  join -a1 -e0 -o 0,1.2,2.2 <(errc -1d now) <(errc -8d -7d) | awk '$2 >= 50 && $2 >= 10 * $3 {print "err-spike", $1, $2, $3}'
+else echo "err-nobase"; fi
+# weekly drift: /etc hand edits (modified from the package, or no package's) that bootstrap.sh does not name, and what
+# a full dry run would change. Read-only; slow (minutes), so weekly.
+if [ -n "$drift" ]; then
+  # pacman -Qii marks a changed config file MODIFIED from its stored checksum (~1 min on micro; -Qkk took 10+ min)
+  mod=$(pacman -Qii 2>/dev/null | awk '$1 == "MODIFIED" && $2 ~ /^\/etc\// {print $2}')
+  unowned=$(find /etc -xdev -type f 2>/dev/null | sort | comm -23 - <(pacman -Qlq | grep '^/etc/.*[^/]$' | sort -u))
+  hand=$(printf '%s\n' "$mod" "$unowned" | grep . | grep -vE -f <(printf '%s\n' "$ignore") | sort -u | while read -r f; do
+    while read -r p; do [ -n "$p" ] || continue; case $f in "$p"|"${p%/}"/*) continue 2;; esac; done <<<"$managed"
+    echo "$f"; done)
+  echo "drift-etc $(grep -c . <<<"$hand") $(head -12 <<<"$hand" | paste -sd' ' | cut -c1-400)"
+  d=$(cd ~/projects/arch-bootstrap 2>/dev/null && timeout 900 ./bootstrap.sh --dry-run --skip preflight,ssh,manual </dev/null 2>&1 | sed 's/\x1b\[[0-9;]*m//g')
+  echo "drift-bootstrap $(grep -oE 'would make [0-9]+ change|would change nothing' <<<"$d" | grep -oE '[0-9]+' || echo 0)"
+fi
 P
 }
 
@@ -144,6 +181,11 @@ for h in $hosts; do
       backup-stale)   set -- $v; echo "PROBLEM $h: service-backup: $1 last copied $2 h ago (nightly 23:15; job service-backup)" ;;
       chore-stale)    set -- $v; echo "PROBLEM $h: chore $1 has not succeeded in $2 h (allowed $3 h)" ;;
       chore-long)     set -- $v; echo "PROBLEM $h: chore $1 running for $2 h" ;;
+      restarts)       set -- $v; echo "PROBLEM $h: $1 restarted $2 times in the last day" ;;
+      err-spike)      set -- $v; echo "PROBLEM $h: $1 logged $2 errors in the last day, $3 on the same day last week" ;;
+      err-nobase)     echo "NOTE    $h: journal shorter than 8 days: error counts not compared with last week" ;;
+      drift-etc)      (( ${v%% *} > 0 )) && echo "NOTE    $h: drift: ${v%% *} /etc file(s) changed by hand (no package's, or modified; bootstrap.sh names none): ${v#* }" ;;
+      drift-bootstrap) (( v > 0 )) && echo "NOTE    $h: drift: a full bootstrap run would make $v change(s) (bootstrap.sh --dry-run)" ;;
       pkg-unlisted)   [[ -n $v ]] && echo "NOTE    $h: installed but in no pkglist (a rebuild loses them): $v" ;;
       vuln-all)       echo "NOTE    $h: arch-audit: $v installed package(s) with an open security issue" ;;
       vuln-fixed)     (( ${v%% *} > 0 )) && { [[ $v == *'(High)'* || $v == *'(Critical)'* ]] && l=PROBLEM || l='NOTE   '
@@ -166,6 +208,16 @@ if d=$("$repo/tools/dora" --days 30 --json 2>/dev/null); then
   echo "NOTE    fleet: $("$repo/tools/dora" --days 30 --line)"
   w=$(jq -r '.waiting_oldest_s // 0 | floor' <<<"$d"); n=$(jq -r .waiting_commits <<<"$d")
   (( w > 36 * 3600 )) && echo "PROBLEM fleet: $n commit(s) pushed but not shipped, the oldest $(( w / 3600 )) h: run fpush"
+fi
+
+# station-maintenance's notes to micro (fleet 39, Ben 2026-12-13): lines below "## Entries" older than 24 h mean micro
+# has not read them, or has and station-maintenance has not cleared them. Dated by git blame of origin/main.
+sm=${FLEET_HEALTH_SM:-$HOME/projects/station-maintenance}
+if [[ $self == micro && -d $sm/.git ]] && git -C "$sm" fetch -q origin 2>/dev/null; then
+  read -r n m < <(git -C "$sm" blame --line-porcelain origin/main -- for-micro.md 2>/dev/null | awk '
+    /^author-time /{t=$2; next} /^\t/{ l=substr($0,2); if (e && l ~ /[^ ]/) { n++; if (!m || t < m) m=t } if (l == "## Entries") e=1 }
+    END { print n+0, m+0 }')
+  (( n > 0 && $(date +%s) - m > 86400 )) && echo "PROBLEM fleet: station-maintenance for-micro.md: $n line(s) waiting, the oldest from $(date -d "@$m" '+%F %H:%M'): read them into fleet-control, then ask station-maintenance to clear them"
 fi
 
 # Arch news newer than the pinned date of the last approved snapshot (what the fleet runs).
