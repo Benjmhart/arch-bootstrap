@@ -236,7 +236,8 @@ if (( DRY )); then
 fi
 
 step "reboot: ${HOSTS[*]} at once (reboot-to-unlock skips the GRUB menu once)"
-for h in "${HOSTS[@]}"; do r "$h" 'sudo -n /usr/local/bin/reboot-to-unlock' >/dev/null 2>&1 & done; wait
+pids=(); for h in "${HOSTS[@]}"; do r "$h" 'sudo -n /usr/local/bin/reboot-to-unlock' >/dev/null 2>&1 & pids+=($!); done
+wait "${pids[@]}"   # not a bare wait: ops.sh's sudo keepalive is a background job that never ends
 for h in "${HOSTS[@]}"; do down=0
   for i in $(seq 1 40); do r "$h" true 2>/dev/null || { down=1; break; }; sleep 3; done
   (( down )) && ok "$h went down" || fail "$h still up 2 min after the reboot command"
