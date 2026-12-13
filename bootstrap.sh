@@ -360,7 +360,9 @@ have() { command -v "$1" >/dev/null 2>&1; }
 # `[[ -r /dev/tty ]]` is NOT this test: the device node's permission bits are
 # readable even in a session with no controlling terminal, so it returns true and
 # the redirect then fails with ENXIO. Opening it is the only honest check.
-have_tty() { { : </dev/tty; } 2>/dev/null; }
+# BOOTSTRAP_UNATTENDED=1 (fleet-apply): no one is at the terminal, even though `script` gives the run a pty. Without
+# it stage 75's peer-key confirm() waited forever on media-center and surfboard (fpush 2026-12-13 13:03; fleet 39).
+have_tty() { [[ ${BOOTSTRAP_UNATTENDED:-} != 1 ]] && { : </dev/tty; } 2>/dev/null; }
 
 # ------------------------------------------------------------------- exclusions
 
