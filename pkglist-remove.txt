@@ -47,5 +47,5 @@ openbao               # only: beast-arch
 fluidsynth            # only: beast-arch
 soundfont-fluid       # only: beast-arch
 gamescope             # only: surfboard
-nitrogen              # only: beast-arch,carbon,media-center
+nitrogen              # only: beast-arch,carbon,media-center,micro
 neofetch              # only: beast-arch

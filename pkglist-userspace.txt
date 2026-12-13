@@ -38,6 +38,7 @@ fcitx5-qt
 fd
 feh
 firefox   # not: media-center
+firefox-tridactyl   # only: micro   # installed there since 2026-10-03, unlisted until fleet-health 2026-12-13
 flameshot
 flowblade   # not: media-center
 fwupd        # firmware updates from LVFS (Ben 2026-12-05, fleet 39); micro boots legacy BIOS (no UEFI capsules) and its BIOS password is lost
@@ -206,6 +207,7 @@ xorg-server
 xorg-server-xvfb     # off-screen X: agents open and screenshot GUI changes without taking the screen (Ben 2026-11-08)
 vulkan-swrast        # not: micro, media-center # lavapipe: Godot forward_plus (Vulkan) under xvfb for agent captures; a real display still picks the GPU (game-dev, 2026-12-10)
 xorg-xev
+xorg-xinput   # only: micro   # installed there since 2026-10-17, unlisted until fleet-health 2026-12-13
 xorg-xinit
 xorg-xrandr
 xorg-xset

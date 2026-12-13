@@ -8,3 +8,5 @@ snap-pac
 snapper
 btrfs-progs
 wpa_supplicant
+# bootstrap.sh wifi_driver_packages: a Broadcom card (PCI 14e4) gets the dkms driver (micro, 2026-12-13)
+broadcom-wl-dkms
