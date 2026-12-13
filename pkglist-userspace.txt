@@ -106,6 +106,7 @@ pam-u2f
 pandoc-cli
 pango
 papirus-icon-theme
+passt                # only: beast-arch   # pasta: each workbench in its own network namespace, host loopback out of reach (beast-arch 161, dotfiles bench)
 pastebinit
 patchelf
 picom
