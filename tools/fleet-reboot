@@ -6,6 +6,8 @@
 # $OPS/micro-fleet-reboot-20261114.log, is what this automates).
 #   --dry-run   every read-only step for real (gates, loops and their commands, CI, keyrings); prompts, reboots and
 #               resumes nothing, and asks no password.
+#   --resume    finish a run that stopped after the reboot (hosts unlocked by hand): from what it left in $OPS, the
+#               steps from verify on, for each host that is up.
 # Media re-encode workers (user units media-convert*.service, media-center task 10) are stopped before the reboot and
 # left stopped after it: the list is printed at the end and kept in $OPS/fleet-reboot-workers.tsv, for whoever starts them.
 # HTCondor (fleet 39, 2026-12-12): each host's startd is turned off peacefully (no new job starts there, running ones
@@ -20,6 +22,7 @@ shopt -s extglob
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/../lib/ops.sh" || { echo "FAIL  no $here/../lib/ops.sh"; exit 1; }
 DRY=0; [[ ${1:-} == --dry-run ]] && { DRY=1; shift; }
+RESUME=0; [[ ${1:-} == --resume ]] && { RESUME=1; shift; }
 HOSTS=("$@"); (( ${#HOSTS[@]} )) || read -r -a HOSTS <<<"${FLEET_HOSTS:-beast-arch carbon media-center surfboard}"
 for h in "${HOSTS[@]}"; do [[ $h != "$(uname -n)" ]] || fail "not $h: this machine reboots last, by hand"; done
 (( DRY )) && OPS_UPFRONT=0   # the header promises no password in a dry run; ops_log asked one up front since fleet 75
@@ -28,6 +31,13 @@ ops_log "$(uname -n)-fleet-reboot$( (( DRY )) && echo -dry)-$(date +%Y%m%d)"
 r() { ssh -o BatchMode=yes -o ConnectTimeout=6 "$@"; }
 START=$(date -u +%FT%TZ)
 STATE=$OPS/fleet-reboot-loops.tsv   # host, cwd, session, loop command: what to resume (kept if this run dies midway)
+GQSTATE=$OPS/fleet-reboot-gq.tsv    # host, guest-quiet hours to turn on again (for --resume)
+WSTATE=$OPS/fleet-reboot-workers.tsv
+CM=${CONDOR_CM_HOST:-beast-arch}   # ponytail: the pool's central manager + schedd by name; read CONDOR_HOST if it ever moves
+declare -A BEFORE=() GQ=()   # Claude agents per host before; guest-quiet hours left per host
+CONDOR_OFF=()
+condor_back_on() { local h; for h; do
+  printf '%s\n' "${_SECRET[login]}" | r "$h" "sudo -S -p '' /opt/condor/usr/sbin/condor_on -startd" >/dev/null && ok "$h: HTCondor back on"; done; }
 
 # The /loop agents on a host: for each Claude session, its transcript says whether a loop is running. A /loop command
 # starts one; without an interval it runs on ScheduleWakeup ({prompt} keeps it going and is the command to restart it,
@@ -96,6 +106,8 @@ say() {
   local i; for i in $(seq 1 15); do [[ $(status "$1" "$2") == working ]] && return 0; sleep 1; done; return 1
 }
 
+# Everything up to the unlocks; --resume skips it (body not indented: the first half of the script).
+take_down() {
 step "gate: no fpush running, and each machine can reboot without a password"
 for p in /proc/[0-9]*; do c=$( { tr '\0' ' ' <"$p/cmdline"; } 2>/dev/null) || continue
   [[ $c == *"tools/fleet push"* || $c == *"tools/fleet-apply apply"* ]] && fail "an fpush is still running (pid ${p#/proc/})"
@@ -131,7 +143,6 @@ FLAG='mkdir -p ~/.local/state && date -Iseconds > ~/.local/state/fleet-reboot'
 if (( ! DRY )); then bash -c "$FLAG"; for h in "${HOSTS[@]}"; do r "$h" "$FLAG"; done
   "$here/kuma-maint" on fleet-reboot 4 || attn "no Kuma maintenance window: expect ntfy alerts while hosts are down"; fi
 step "loops: the /loop agents on each machine (from their transcripts)"
-declare -A BEFORE=()
 : >"$STATE.new"
 for h in "${HOSTS[@]}"; do
   a=$(agents "$h"); BEFORE[$h]=$(grep -c . <<<"$a")
@@ -171,24 +182,20 @@ for i in $(seq 1 90); do busy=""
 done
 
 step "HTCondor: each host takes no new job, running jobs finish (condor_off -peaceful; up to 60 min)"
-CM=${CONDOR_CM_HOST:-beast-arch}   # ponytail: the pool's central manager + schedd by name; read CONDOR_HOST if it ever moves
 cjobs() { r "$CM" "condor_status -startd -af Machine State" 2>/dev/null | awk -v h="$1" '$1 == h && $2 == "Claimed"' | wc -l; }
-CONDOR_OFF=()
 for h in "${HOSTS[@]}"; do
   r "$h" 'test -x /opt/condor/usr/sbin/condor_off && systemctl is-active -q condor' 2>/dev/null || { ok "$h: no HTCondor"; continue; }
   if (( DRY )); then note "$h: $(cjobs "$h") job(s) running now; the real run turns its startd off peacefully and waits"; continue; fi
   printf '%s\n' "${_SECRET[login]}" | r "$h" "sudo -S -p '' /opt/condor/usr/sbin/condor_off -peaceful -startd" >/dev/null &&
     { CONDOR_OFF+=("$h"); ok "$h: takes no new job"; } || attn "$h: condor_off failed: its jobs are killed by the reboot"
 done
-# ponytail: only the stops below call this; a Ctrl-C between here and the reboot leaves the startds off (sudo condor_on -startd)
-condor_back_on() { local h; for h in "${CONDOR_OFF[@]}"; do
-  printf '%s\n' "${_SECRET[login]}" | r "$h" "sudo -S -p '' /opt/condor/usr/sbin/condor_on -startd" >/dev/null && ok "$h: HTCondor back on"; done; }
+# ponytail: a Ctrl-C between here and the reboot leaves the startds off: fleet-reboot --resume turns them on
 for i in $(seq 1 360); do left=""
   for h in "${CONDOR_OFF[@]}"; do n=$(cjobs "$h"); (( n )) && left+="$h:$n "; done
   [[ -z $left ]] && { (( ${#CONDOR_OFF[@]} )) && ok "no HTCondor job running on ${CONDOR_OFF[*]}"; break; }
   bar "$i" 360 "HTCondor jobs still running: $left"; sleep 10
   if (( i == 360 )); then read -rp "still running after 60 min: $left-- c = reboot anyway (they rerun from the start), q = stop [c/q] " a </dev/tty
-    [[ $a == c ]] || { condor_back_on; fail "HTCondor jobs still running: $left"; }; fi
+    [[ $a == c ]] || { condor_back_on "${CONDOR_OFF[@]}"; fail "HTCondor jobs still running: $left"; }; fi
 done; bar_clear
 if [[ " ${HOSTS[*]} " == *" $CM "* ]]; then
   attn "$CM holds the pool's queue: no new job starts anywhere until it is back; jobs running elsewhere reconnect if it is back within 40 min (JobLeaseDuration)"
@@ -205,12 +212,11 @@ for h in "${HOSTS[@]}"; do
   fi
   r "$h" "bash -c $(printf '%q' "$CIFN; ci_jobs >/dev/null")" 2>/dev/null; rc=$?
   if (( rc == 2 )); then printf '%s\n' "${_SECRET[login]}" | r "$h" "sudo -S -p '' bash -c $(printf '%q' "$CIFN; ci_idle_wait")"
-  else r "$h" "bash -c $(printf '%q' "$CIFN; ci_idle_wait")"; fi || { condor_back_on; fail "CI check on $h"; }
+  else r "$h" "bash -c $(printf '%q' "$CIFN; ci_idle_wait")"; fi || { condor_back_on "${CONDOR_OFF[@]}"; fail "CI check on $h"; }
   ok "$h: no CI job running"
 done
 
 step "workers: the media re-encode workers stop (SIGTERM releases their claims) and stay stopped after the reboot"
-WSTATE=$OPS/fleet-reboot-workers.tsv
 workers() { r "$1" "systemctl --user list-units --state=active --no-legend --plain '${WGLOB:-media-convert*.service}'" 2>/dev/null |
   awk '$1 !~ /^media-convert-(start|pause)\.service$/ {print $1}'; }
 (( DRY )) || : >"$WSTATE"
@@ -221,11 +227,12 @@ for h in "${HOSTS[@]}"; do w=$(workers "$h" | tr '\n' ' '); w=${w% }
   printf '%s\t%s\n' "$h" "$w" >>"$WSTATE"
 done
 
-declare -A GQ=()   # guest-quiet hours left per host: its flag is in /run, so the reboot would turn it off
+(( DRY )) || : >"$GQSTATE"   # guest-quiet's flag is in /run, so the reboot would turn it off
 for h in "${HOSTS[@]}"; do
   u=$(r "$h" 'command -v guest-quiet >/dev/null && guest-quiet status' 2>/dev/null | sed -n 's/^on until \([0-9-]* [0-9:]*\).*/\1/p')
   [[ -n $u ]] || continue; GQ[$h]=$(( ($(date -d "$u" +%s) - $(date +%s) + 3599) / 3600 ))
   (( GQ[$h] > 0 )) && attn "$h: guest-quiet on until $u: turned on again after the reboot (${GQ[$h]} h)" || unset "GQ[$h]"
+  (( DRY )) || [[ -z ${GQ[$h]:-} ]] || printf '%s\t%s\n' "$h" "${GQ[$h]}" >>"$GQSTATE"
 done
 
 if (( DRY )); then
@@ -250,6 +257,20 @@ for h in "${HOSTS[@]}"; do
     case $a in s) attn "$h skipped: still locked"; continue 2 ;; q) fail "unlock $h: stopped by you" ;; esac
   done; ok "$h unlocked"
 done
+}
+
+if (( RESUME )); then
+  step "resume: a run that stopped after the reboot, from $STATE"
+  [[ -e $STATE ]] || fail "nothing to resume: no $STATE"
+  login_ok || fail "no login password"
+  START=$(date -u -r ~/.local/state/fleet-reboot +%FT%TZ 2>/dev/null || date -u -r "$STATE" +%FT%TZ)   # the flag is written at the start
+  up=(); for h in "${HOSTS[@]}"; do r "$h" true 2>/dev/null && up+=("$h") || attn "$h: not up: skipped (finish it by hand)"; done
+  HOSTS=("${up[@]}"); LOOPS=()
+  while IFS= read -r l; do [[ " ${HOSTS[*]} " == *" ${l%%$'\t'*} "* ]] && LOOPS+=("$l") || attn "${l%%$'\t'*}: loop to start by hand: ${l##*$'\t'}"; done <"$STATE"
+  [[ -e $GQSTATE ]] && while IFS=$'\t' read -r h n; do GQ[$h]=$n; done <"$GQSTATE"
+  for h in "${HOSTS[@]}"; do BEFORE[$h]=0
+    r "$h" 'test -x /opt/condor/usr/sbin/condor_off && systemctl is-active -q condor' 2>/dev/null && CONDOR_OFF+=("$h"); done
+else take_down; fi
 
 step "verify: the installed kernel, its modules, no failed units, herdr and its agents back"
 for h in "${HOSTS[@]}"; do up=0
@@ -270,7 +291,8 @@ if [[ -n ${ALLOCS_BEFORE:-} ]]; then
     attn "Nomad: not running 6 min after the unlocks: $(tr '\n' ' ' <<<"$missing")"
 fi
 for h in "${CONDOR_OFF[@]}"; do
-  grep -qx "$h" <<<"$(r "$CM" "condor_status -startd -af Machine" 2>/dev/null)" && ok "$h: HTCondor slot back" || attn "$h: no HTCondor slot in the pool"
+  grep -qx "$h" <<<"$(r "$CM" "condor_status -startd -af Machine" 2>/dev/null)" && ok "$h: HTCondor slot back" ||
+    condor_back_on "$h" || attn "$h: no HTCondor slot in the pool"
 done
 
 step "keyrings: unlocked (gh and the loops' credentials live there until someone logs in at the desk)"
@@ -287,7 +309,7 @@ for l in "${LOOPS[@]}"; do IFS=$'\t' read -r h p cwd sid cmd <<<"$l"
   say "$h" "$p" "$cmd" && ok "$h $p ${cwd##*/}: $cmd (working)" || attn "$h $p ${cwd##*/}: not working after $cmd (look at it)"
 done
 "$here/kuma-maint" off fleet-reboot || attn "Kuma window not ended: it ends by itself 4 h after it began"
-rm -f "$STATE"; rm -f ~/.local/state/fleet-reboot; for h in "${HOSTS[@]}"; do r "$h" "rm -f ~/.local/state/fleet-reboot"; done
+rm -f "$STATE" "$GQSTATE"; rm -f ~/.local/state/fleet-reboot; for h in "${HOSTS[@]}"; do r "$h" "rm -f ~/.local/state/fleet-reboot"; done
 
 step "CI left red since $START (rerun what the reboot killed)"
 for l in "${LOOPS[@]}"; do IFS=$'\t' read -r h p cwd sid cmd <<<"$l"

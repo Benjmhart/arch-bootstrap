@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# tests/fleet-reboot-run -- tools/fleet-reboot's real (not --dry-run) path end to end, then --resume, against stub hosts
+# h1 h2 (h3 down for the resume). ssh, herdr, sudo, unix_chkpwd, curl and sleep are stubs; tools/unlock and kuma-maint
+# too. Each run is under a time limit: the bare `wait` after the reboot (2026-12-13 00:12) hung on ops.sh's sudo
+# keepalive and only the real run reached it. Never touches the real HOME, sudo or another machine.
+set -u
+src=$(cd "$(dirname "$0")/.." && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/ab/tools" "$t/ab/lib" "$t/bin" "$t/home" "$t/ops" "$t/s"
+cp "$src/tools/fleet-reboot" "$t/ab/tools/"; cp "$src/lib/ops.sh" "$t/ab/lib/"
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+stub() { printf '#!/usr/bin/env bash\nS=%q\n%s\n' "$t/s" "$2" >"$1"; chmod +x "$1"; }
+
+stub "$t/ab/tools/kuma-maint" 'echo "kuma $*" >>"$S/calls"'
+stub "$t/ab/tools/unlock" 'echo "unlock $1" >>"$S/calls"; rm -f "$S/down.$1"'
+stub "$t/bin/sudo" 'exit 0'
+stub "$t/bin/unix_chkpwd" 'cat >/dev/null'
+stub "$t/bin/curl" 'exit 1'
+stub "$t/bin/sleep" 'exec /usr/bin/sleep 0.05'
+# herdr: one Claude agent per host (pane p1, /x/proj); a prompt makes it "working" for one status read, then idle.
+stub "$t/bin/herdr" 'h=$2; case $4 in
+  list) printf "{\"result\":{\"agents\":[{\"agent\":\"claude\",\"agent_session\":{\"value\":\"sid\"},\"pane_id\":\"p1\",\"cwd\":\"/x/proj\",\"agent_status\":\"idle\"}]}}" ;;
+  get) [ -e "$S/working.$h" ] && { rm "$S/working.$h"; s=working; } || s=idle; printf "{\"result\":{\"agent\":{\"agent_status\":\"%s\"}}}" $s ;;
+  prompt) printf "prompt %s %s %s\n" "$h" "$5" "${6:0:40}" >>"$S/calls"; touch "$S/working.$h" ;;
+  read) echo "PAUSED: will go on" ;;
+esac'
+# ssh: drop the -o options; the command decides. Anything unknown is logged and fails the test.
+stub "$t/bin/ssh" 'while [ "$1" = -o ]; do shift 2; done; h=$1; shift; c="$*"
+case $c in
+  true) [ ! -e "$S/down.$h" ] ;;
+  *kernel-modules-hook*) echo "kernel-modules-hook 1-1"; echo READY ;;
+  *reboot-to-unlock*) echo "reboot $h" >>"$S/calls"; touch "$S/down.$h"; rm -f "$S/condor-off.$h" ;;
+  "echo \"running"*) echo "running 1, installed 1" ;;
+  *"> ~/.local/state/fleet-reboot") touch "$S/flag.$h" ;;
+  "rm -f ~/.local/state/fleet-reboot") rm -f "$S/flag.$h" ;;
+  *DBUS_SESSION*) cat >/dev/null; echo "keyring $h" >>"$S/calls" ;;
+  *LOOPS*|*glob.glob*) cat >/dev/null; printf "p1\t/x/proj\tsid\t/loop /work\n" ;;
+  "test -x /opt/condor"*) [ "$h" = h1 ] ;;
+  *condor_off*) cat >/dev/null; echo "condor_off $h" >>"$S/calls"; touch "$S/condor-off.$h" ;;
+  *condor_on*) cat >/dev/null; echo "condor_on $h" >>"$S/calls"; rm -f "$S/condor-off.$h" ;;
+  "condor_status -startd -af Machine State") ;;
+  "condor_status -startd -af Machine") [ -e "$S/condor-off.h1" ] || echo h1 ;;
+  *ci_jobs*) ;;
+  *list-units*) ;;
+  *"guest-quiet status") [ "$h" = h2 ] && echo "on until $(date -d "+3 hours" "+%F %T")" ;;
+  "guest-quiet on "*) echo "gq $h $c" >>"$S/calls" ;;
+  "k=\$(pacman"*) echo "kernel 1 (installed 1): OK" ;;
+  *busctl*) echo true ;;
+  *"remote get-url"*) echo https://github.com/o/r ;;
+  *"gh run list"*) ;;
+  *) echo "UNKNOWN $h: ${c:0:60}" >>"$S/calls" ;;
+esac'
+
+# Its own PID namespace: the gate reads /proc for a running fpush, and tests/fleet runs one (where unshare works).
+ns=(unshare -rpf --mount-proc --kill-child); "${ns[@]}" true 2>/dev/null || ns=()
+run() { : >"$t/s/calls"; out=$(cd "$t" && env -i PATH="$t/bin:$PATH" HOME="$t/home" USER=t OPS="$t/ops" TERM=dumb \
+  OPS_SECRET_IN=<(echo pw) FLEET_SECRETS="$t/none" CONDOR_CM_HOST=h1 timeout 60 "${ns[@]}" bash "$t/ab/tools/fleet-reboot" "$@" </dev/null 2>&1); rc=$?; }
+calls() { grep -q "$1" "$t/s/calls"; }
+
+run h1 h2
+check "real run finishes (no hang: rc $rc, 124 = timed out)" '(( rc == 0 )) && grep -q "fleet back up" <<<"$out"'
+check "...rebooted, unlocked and unlocked the keyrings of both" 'calls "reboot h1" && calls "reboot h2" && calls "unlock h2" && calls "keyring h1" && calls "keyring h2"'
+check "...paused, then resumed the loop with /clear and its command" 'calls "prompt h1 p1 Fleet reboot" && calls "prompt h1 p1 /clear" && calls "prompt h2 p1 /loop /work"'
+check "...guest-quiet on again, HTCondor off before, Kuma window on and off" 'calls "gq h2 guest-quiet on 3" && calls "condor_off h1" && calls "kuma on" && calls "kuma off"'
+check "...flags and state cleared" '[[ ! -e $t/s/flag.h1 && ! -e $t/home/.local/state/fleet-reboot && ! -e $t/ops/fleet-reboot-loops.tsv ]]'
+check "...no unknown remote command" '! calls UNKNOWN'
+
+# --resume: what a run that stopped after the reboot leaves behind; h1's startd still off, h3 still locked
+printf 'h1\tp1\t/x/proj\tsid\t/loop /work\nh3\tp1\t/x/other\tsid\t/loop /three\n' >"$t/ops/fleet-reboot-loops.tsv"
+printf 'h2\t2\n' >"$t/ops/fleet-reboot-gq.tsv"
+mkdir -p "$t/home/.local/state"; touch "$t/home/.local/state/fleet-reboot" "$t/s/flag.h1" "$t/s/flag.h2" "$t/s/condor-off.h1" "$t/s/down.h3"
+run --resume h1 h2 h3
+check "--resume finishes (rc $rc)" '(( rc == 0 )) && grep -q "fleet back up" <<<"$out"'
+check "...no reboot, no unlock, no pause" '! calls "^reboot " && ! calls "^unlock " && ! calls "Fleet reboot"'
+check "...keyrings, guest-quiet, loop resumed, HTCondor back on, Kuma off" 'calls "keyring h1" && calls "gq h2 guest-quiet on 2" && calls "prompt h1 p1 /loop /work" && calls "condor_on h1" && calls "kuma off"'
+check "...h3 (down) skipped, its loop named for by hand" 'grep -q "h3: not up" <<<"$out" && grep -q "by hand: /loop /three" <<<"$out" && ! calls "prompt h3"'
+check "...flags and state cleared" '[[ ! -e $t/s/flag.h1 && ! -e $t/s/flag.h2 && ! -e $t/home/.local/state/fleet-reboot && ! -e $t/ops/fleet-reboot-loops.tsv && ! -e $t/ops/fleet-reboot-gq.tsv ]]'
+check "...no unknown remote command" '! calls UNKNOWN'
+(( fail )) && { [[ -n ${DEBUG:-} ]] && { echo "$out" | tail -40; cat "$t/s/calls"; }; }
+echo "$pass passed, $fail failed"; (( fail == 0 ))
