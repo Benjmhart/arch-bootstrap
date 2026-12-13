@@ -2083,6 +2083,7 @@ stage_toolchains() {
   install_microsandbox
   install_lean
   install_srt_pinned
+  install_activitywatch
   install_claude
   install_herdr_integrations
   report_unmanaged_binaries
@@ -2942,6 +2943,28 @@ install_microsandbox() {
   fi
   rm -rf "$tmp"
 }
+install_activitywatch() {   # SR&ED time records (Ben 2026-12-13; station-maintenance fleet 87). Units in dotfiles.
+  [[ $HOSTNAME_SHORT == beast-arch || $HOSTNAME_SHORT == carbon ]] && [[ $(uname -m) == x86_64 ]] || return 0
+  local ver=0.14.3 sum=bbe6604aa3db4b18af546b3ec5f57314d193fa4ecc3f05404351f05d6dd2c351 tmp   # = GitHub's asset digest
+  local url="https://github.com/ActivityWatch/activitywatch/releases/download/v$ver/activitywatch-v$ver-linux-x86_64.zip"
+  local dir=$HOME/.local/share/activitywatch
+  if [[ -x $dir/$ver/aw-server-rust/aw-server-rust && $(readlink "$dir/current") == "$ver" ]]; then ok "ActivityWatch $ver"; return 0; fi
+  if (( DRY_RUN )); then
+    printf '%s  would run:%s install ActivityWatch %s into %s (pinned sha256)\n' "$C_DIM" "$C_RESET" "$ver" "$dir"
+    return 0
+  fi
+  tmp=$(mktemp -d)
+  if curl -fsSL -o "$tmp/aw.zip" "$url" && echo "$sum  $tmp/aw.zip" | sha256sum -c --quiet \
+     && unzip -q "$tmp/aw.zip" -d "$tmp" && rm -rf "${dir:?}/$ver" && mkdir -p "$dir" && mv "$tmp/activitywatch" "$dir/$ver" \
+     && ln -sfn "$ver" "$dir/current"; then
+    ok "ActivityWatch $ver installed"
+    systemctl --user daemon-reload 2>/dev/null; systemctl --user restart aw-server.service 2>/dev/null || true
+  else
+    warn "ActivityWatch $ver: download failed or checksum mismatch"
+  fi
+  rm -rf "$tmp"
+}
+
 install_nono() {
   [[ $HOSTNAME_SHORT == beast-arch && $(uname -m) == x86_64 ]] || return 0
   local ver=0.83.0 sum=e3e659589a8cfc7676d228c7e0657288f86c8cee83dce3947c7debeccce45aab tmp
@@ -7814,6 +7837,7 @@ stage_services() {
   install_microsandbox
   install_lean
   install_srt_pinned
+  install_activitywatch
   install_herdr_integrations
   # Here, not in toolchains: fpush runs this stage by default, so plugins follow their releases (beast-arch 118/119).
   install_tui_plugins
