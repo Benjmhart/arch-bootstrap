@@ -97,7 +97,7 @@ say() {
 }
 
 step "gate: no fpush running, and each machine can reboot without a password"
-for p in /proc/[0-9]*; do c=$(tr '\0' ' ' <"$p/cmdline" 2>/dev/null) || continue
+for p in /proc/[0-9]*; do c=$( { tr '\0' ' ' <"$p/cmdline"; } 2>/dev/null) || continue
   [[ $c == *"tools/fleet push"* || $c == *"tools/fleet-apply apply"* ]] && fail "an fpush is still running (pid ${p#/proc/})"
 done
 for h in "${HOSTS[@]}"; do
