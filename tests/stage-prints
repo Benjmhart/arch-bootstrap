@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# tests/stage-prints -- `bootstrap.sh --changed` (fleet 39, 2026-12-13): a done stage counts as changed when its code,
+# a function it calls, or a repo file it names as $SCRIPT_DIR/<path> differs from the print recorded at its last run.
+# Run: tests/stage-prints
+set -uo pipefail
+src=$(cd "$(dirname "$0")/.." && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+cp "$src/bootstrap.sh" "$t/"; cp "$src/pkglist-userspace.txt" "$t/"
+export XDG_STATE_HOME=$t/state; st=$t/state/arch-bootstrap; mkdir -p "$st"
+b() { "$t/bootstrap.sh" "$@" </dev/null 2>/dev/null; }
+bad=0
+check() { if eval "$2"; then echo "pass  $1"; else echo "FAIL  $1"; bad=$((bad+1)); fi; }
+
+printf 'ssh\nsecrets\nservices\n' > "$st/completed-stages"
+check "no print recorded: done stages are changed, ssh never" '[[ $(b --changed | tr "\n" " ") == "secrets services " ]]'
+check "a stage not done is not listed"                         '! grep -qx packages <<<"$(b --changed)"'
+printf 'secrets %s\nservices %s\n' "$(b --print secrets)" "$(b --print services)" > "$st/stage-prints"
+check "prints recorded: nothing changed"                       '[[ -z $(b --changed) ]]'
+sed -i 's/^clone_secrets() {$/&\n  : changed/' "$t/bootstrap.sh"
+check "a called function changed: its stage is listed"         'grep -qx secrets <<<"$(b --changed)"'
+printf 'secrets %s\nservices %s\n' "$(b --print secrets)" "$(b --print services)" > "$st/stage-prints"
+p0=$(b --print packages); echo extra-pkg >> "$t/pkglist-userspace.txt"
+check "a \$SCRIPT_DIR file changed: the print changes"         '[[ $(b --print packages) != "$p0" ]]'
+exit $(( bad > 0 ))

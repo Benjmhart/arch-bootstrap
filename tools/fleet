@@ -880,6 +880,11 @@ ab_tests() {
   for f in $(gitr ab ls-tree --name-only "$1" condor/ | grep '\.sh$'); do gitr ab show "$1:$f" > "$d/$f"; done
   if gitr ab show "$1:tests/stage-steps" > "$d/tests/stage-steps" 2>/dev/null; then bash "$d/tests/stage-steps" || rc=1; fi
   if gitr ab show "$1:tests/aur-built" > "$d/tests/aur-built" 2>/dev/null; then bash "$d/tests/aur-built" >/dev/null || { echo "bootstrap.sh aur_build_pinned fails its test (tests/aur-built)"; rc=1; }; fi
+  # changed-stage fingerprints (fleet 39, 2026-12-13): fleet-apply reruns what `bootstrap.sh --changed` lists
+  if gitr ab show "$1:tests/stage-prints" > "$d/tests/stage-prints" 2>/dev/null; then
+    gitr ab show "$1:pkglist-userspace.txt" > "$d/pkglist-userspace.txt"
+    bash "$d/tests/stage-prints" >/dev/null || { echo "bootstrap.sh --changed fails its test (tests/stage-prints)"; rc=1; }
+  fi
   if gitr ab show "$1:tests/grub-menu" > "$d/tests/grub-menu" 2>/dev/null; then
     bash "$d/tests/grub-menu" | grep -v '^pass' || true
     bash "$d/tests/grub-menu" >/dev/null || { echo "the GRUB menu would not parse"; rc=1; }

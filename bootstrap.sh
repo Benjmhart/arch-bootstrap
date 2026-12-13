@@ -20,6 +20,7 @@
 #
 # Usage:
 #   ./bootstrap.sh --list                 show stages and their completion state
+#   ./bootstrap.sh --changed              done stages whose code changed since they last ran (fleet-apply runs them)
 #   ./bootstrap.sh                        run every incomplete stage in order
 #   ./bootstrap.sh --resume               same, but silently skip completed stages
 #   ./bootstrap.sh --only dotfiles,xmonad run just those (ignores completion state)
@@ -489,6 +490,47 @@ state_mark() {
   (( DRY_RUN )) && return 0
   mkdir -p "$STATE_DIR"
   state_done "$1" || printf '%s\n' "$1" >> "$STATE_FILE"
+  print_mark "$1"
+}
+
+# A stage's fingerprint (fleet 39, Ben 2026-12-13 "fix this"): its code, every function it calls (transitively) and
+# the repo files those name as $SCRIPT_DIR/<path>. An fpush runs only fleet-apply's default stages, so a fix to any other
+# stage reached only fresh installs (db8c6d9's chmod never reached micro). `--changed` lists the done stages whose
+# fingerprint differs from the one recorded when they last completed; fleet-apply runs those too. No record yet
+# counts as changed. ponytail: files named through another variable ($here/x, a glob) are not in the print.
+PRINTS_FILE="$STATE_DIR/stage-prints"
+stage_print() {
+  local -A seen=() ; local todo=("stage_$1") f g body out="" path
+  while (( ${#todo[@]} )); do
+    f=${todo[0]}; todo=("${todo[@]:1}")
+    [[ -n ${seen[$f]:-} ]] && continue
+    seen[$f]=1
+    body=$(declare -f "$f") || continue
+    out+=$body
+    for g in $(grep -oE '[A-Za-z_][A-Za-z0-9_]*' <<<"$body" | sort -u); do
+      [[ -z ${seen[$g]:-} ]] && declare -F "$g" >/dev/null && todo+=("$g")
+    done
+    for path in $(grep -oE '\$SCRIPT_DIR/[A-Za-z0-9_./-]+' <<<"$body" | sort -u); do
+      path=$SCRIPT_DIR/${path#\$SCRIPT_DIR/}
+      [[ -e $path ]] && out+=$(find "$path" -type f -print0 | sort -z | xargs -0 -r sha256sum)
+    done
+  done
+  sha256sum <<<"$out" | cut -c1-16
+}
+print_mark() {
+  local p; p=$(stage_print "$1")
+  { grep -v "^$1 " "$PRINTS_FILE" 2>/dev/null || true; echo "$1 $p"; } > "$PRINTS_FILE.new" && mv "$PRINTS_FILE.new" "$PRINTS_FILE"
+}
+changed_stages() {
+  local s
+  for s in "${STAGES[@]}"; do
+    # Install-time gates, never unattended: preflight, ssh (GitHub key registration / device code; dies with no
+    # key, and carbon, media-center and surfboard push with deploy keys only), manual (the checklist).
+    [[ $s == preflight || $s == ssh || $s == manual ]] && continue
+    state_done "$s" || continue
+    [[ $(awk -v s="$s" '$1 == s {print $2}' "$PRINTS_FILE" 2>/dev/null) == "$(stage_print "$s")" ]] || echo "$s"
+  done
+  return 0
 }
 state_clear() {
   [[ -f $STATE_FILE ]] || return 0
@@ -8101,6 +8143,8 @@ main() {
       --redo)        REDO="${2:?--redo needs a stage list}"; shift ;;
       --reset-state) rm -f "$STATE_FILE"; ok "cleared $STATE_FILE"; exit 0 ;;
       --list)        list_stages; exit 0 ;;
+      --changed)     changed_stages; exit 0 ;;   # done stages whose code changed since they last ran (fleet-apply)
+      --print)       stage_print "${2:?--print needs a stage}"; exit 0 ;;
       -h|--help)     usage 0 ;;
       *)             printf 'unknown argument: %s\n\n' "$1" >&2; usage 1 ;;
     esac

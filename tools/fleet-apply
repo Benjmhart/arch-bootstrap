@@ -281,10 +281,10 @@ for s in "$ab" "$dot" "$sec"; do
   [[ $s =~ ^[0-9a-f]{40}$ ]] || die "apply needs three full commit ids (arch-bootstrap dotfiles secrets): '$s'"
 done
 stages=("${req[@]:4}")
-keys_only=0
+keys_only=0 default_run=0
 if [[ ${stages[*]:-} == keys ]]; then keys_only=1; stages=()
 else
-  (( ${#stages[@]} )) || read -r -a stages <<<"$DEFAULT"
+  default_run=0; (( ${#stages[@]} )) || { read -r -a stages <<<"$DEFAULT"; default_run=1; }
   for s in "${stages[@]}"; do [[ " $ALLOWED " == *" $s "* ]] || die "stage not allowed here: $s (allowed: $ALLOWED, or keys)"; done
 fi
 if [[ -f $HOLD ]] && (( ${#stages[@]} )); then
@@ -398,6 +398,17 @@ chmod 700 "$SECRETS"
 # 2. Who may log in: only from the reviewed secrets commit (the weekly sync timer is gone).
 if [[ -x $REPO/tools/authorized-keys && -f $SECRETS/ssh/authorized_keys/$HOST ]]; then
   SECRETS_DIR=$SECRETS AK_HOST=$HOST "$REPO/tools/authorized-keys" enable --yes || die "authorized_keys not installed"
+fi
+
+# 2b. A default run also takes every done stage whose code changed since this machine last ran it (`bootstrap.sh
+# --changed`, from the arch-bootstrap just moved to): otherwise a fix to a stage outside DEFAULT reached only fresh
+# installs (fleet 39, Ben 2026-12-13 "fix this"). The hold file still applies.
+if (( default_run )); then
+  for s in $(cd "$REPO" && ./bootstrap.sh --changed </dev/null); do
+    [[ " ${stages[*]} " == *" $s "* ]] && continue
+    reason=$([[ -f $HOLD ]] && awk -v s="$s" -F': *' '$1 == s { sub(/^[^:]*: */, ""); print; exit }' "$HOLD")
+    if [[ -n $reason ]]; then echo "hold  $s (changed): $reason"; else stages+=("$s"); echo "stage $s: its code changed since it last ran here"; fi
+  done
 fi
 
 # 3. Stages, in one pty so sudo's ticket covers the whole run.

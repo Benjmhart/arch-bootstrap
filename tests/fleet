@@ -24,6 +24,7 @@ cat > "$t/ab-seed/bootstrap.sh" <<'EOF'
 #!/bin/sh
 # stub: record how it was run, and use sudo the way run() does; fail on demand
 setup_nomad() { :; }   # what pre-flight reads as managed: setup_nomad, /etc/nomad.d/nomad.hcl, /etc/nomad.d/tls/
+[ "${1:-}" = --changed ] && { cat "$HOME/bootstrap.changed" 2>/dev/null; exit 0; }   # stages whose code changed (fleet 39)
 { echo "args: $*"; echo "ignore: ${PACMAN_IGNORE:-}"; [ -t 0 ] && echo "tty: yes" || echo "tty: no"; sudo -n true && echo "sudo: cached" || echo "sudo: NOT cached"; } >> "$HOME/bootstrap.calls"
 [ -e "$HOME/bootstrap.sleep" ] && { date +%s.%N > "$HOME/bootstrap.start"; sleep 4; date +%s.%N > "$HOME/bootstrap.end"; }
 [ -e "$HOME/bootstrap.aur" ] && { mkdir -p "$HOME/.cache/aur-pin/built/pkg-a@2222"; echo built > "$HOME/.cache/aur-pin/built/pkg-a@2222/pkg-a-2-1-x86_64.pkg.tar.zst"; }
@@ -144,6 +145,14 @@ check "hold ignore-pkgs: packages stage runs, PACMAN_IGNORE passed" 'grep -qx "a
 echo "ignore-pkgs: linux;rm -rf /" > "$H/.config/fleet/hold"
 check "...a malformed ignore-pkgs is refused"                '! echo pw-ok | fa self apply "$ab2" "$dot2" "$sec2" >/dev/null 2>&1'
 rm "$H/.config/fleet/hold"
+# changed stages (fleet 39, 2026-12-13): a default run adds what `bootstrap.sh --changed` lists; held ones stay out
+printf 'tailnet\nsecrets\n' > "$H/bootstrap.changed"; echo "secrets: not tonight" > "$H/.config/fleet/hold"; rm -f "$t/ticket" "$H/bootstrap.calls"
+out=$(echo pw-ok | fa self apply "$ab2" "$dot2" "$sec2" 2>&1)
+check "changed stages join a default run, holds apply"       'grep -qx "args: --only packages,aur,services,xmonad,verify,tailnet" "$H/bootstrap.calls" && grep -q "stage tailnet: its code changed" <<<"$out" && grep -q "hold  secrets (changed): not tonight" <<<"$out"'
+rm -f "$t/ticket" "$H/bootstrap.calls"
+out=$(echo pw-ok | fa self apply "$ab2" "$dot2" "$sec2" services 2>&1)
+check "...but not a run that names its stages"               'grep -qx "args: --only services" "$H/bootstrap.calls"'
+rm -f "$H/.config/fleet/hold" "$H/bootstrap.changed"
 rm -f "$t/ticket" "$H/bootstrap.calls" "$t/sudo.fail"
 out=$(echo wrong | fa self apply "$ab2" "$dot2" "$sec2" 2>&1); rc=$?
 check "wrong password: nonzero, bootstrap never ran, one sudo attempt" '(( rc != 0 )) && [[ ! -e $H/bootstrap.calls ]] && [[ $(wc -l < "$t/sudo.fail") == 1 ]]'
