@@ -18,6 +18,8 @@
 #            below that. Cumulative counter per boot: the delta comes from the last report's "(psi BOOT_ID US)".
 #   NOTE     (fleet 81) explicitly installed packages no pkglist wants on that host (pkg-installer: what install.sh
 #            puts there). Ben 2026-12-12: each is adopted into the lists or deleted (pkglist-remove.txt)
+#   PROBLEM  (fleet 39) service-backup: a volume whose newest ~/service-backups tarball is 26 h old or more (the job
+#            failed, skipped a stale dump, or did not run)
 #   NEWS     Arch news newer than the fleet's pinned repo-date: manual interventions are announced there, so read
 #            them before the next fpush moves the date (Ben 2026-11-10: "put it in the fleet health report")
 set -uo pipefail
@@ -41,6 +43,10 @@ for u in '' --user; do
 done
 df -P -x tmpfs -x devtmpfs -x efivarfs -x squashfs -x overlay 2>/dev/null | awk 'NR>1 {sub("%","",$5); if ($5+0 >= 90) print "disk-full " $6 " " $5 "%"}'
 since=$(date -d '-1 day' +%Y-%m-%dT%H:%M)
+for v in $(ls ~/service-backups 2>/dev/null | sed -n 's/^\(.*\)-[0-9]\{8\}-[0-9]\{4\}\.tar\.gz$/\1/p' | sort -u); do
+  n=$(ls -t ~/service-backups/"$v"-*.tar.gz | head -1); a=$(( ($(date +%s) - $(stat -c %Y "$n")) / 3600 ))
+  [ "$a" -ge 26 ] && echo "backup-stale $v $a"
+done
 [ -f "$ops/$h-cpu-temp.log" ] && echo "temp-max $(awk -v s="$since" '$1 >= s && $2 ~ /^[0-9]+$/ { if ($2 > m) m = $2 } END { print m+0 }' "$ops/$h-cpu-temp.log")"
 # Seconds throttled for heat in the last day: the sum of rises in the cumulative counter (it restarts at boot).
 [ -f "$ops/$h-cpu-temp.log" ] && echo "throttle-s $(awk -v s="$since" '$5 ~ /^[0-9]+$/ { if ($1 >= s && p != "" && $5 >= p) t += $5 - p; p = $5 } END { print int(t / 1000) }' "$ops/$h-cpu-temp.log")"
@@ -135,6 +141,7 @@ for h in $hosts; do
       no-smartd)      echo "PROBLEM $h: SMART not watched (smartd not running)" ;;
       smart)          (( ${v%% *} > 0 )) && echo "PROBLEM $h: smartd warnings in the last day: ${v#* }" ;;
       chore-failing)  set -- $v; echo "PROBLEM $h: chore $1 failed its last $2 runs (last ok: ${3%%T*} ${3:11:5})" ;;
+      backup-stale)   set -- $v; echo "PROBLEM $h: service-backup: $1 last copied $2 h ago (nightly 23:15; job service-backup)" ;;
       chore-stale)    set -- $v; echo "PROBLEM $h: chore $1 has not succeeded in $2 h (allowed $3 h)" ;;
       chore-long)     set -- $v; echo "PROBLEM $h: chore $1 running for $2 h" ;;
       pkg-unlisted)   [[ -n $v ]] && echo "NOTE    $h: installed but in no pkglist (a rebuild loses them): $v" ;;

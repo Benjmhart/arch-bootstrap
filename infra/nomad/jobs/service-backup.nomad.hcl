@@ -78,6 +78,11 @@ job "service-backup" {
           os.umask(0o077)
           for vol in sorted(os.listdir(src)):
               try:
+                  if vol.endswith("-dumps"):  # the jobs' hourly pg_dump sidecars: a stalled one must not ship old dumps quietly
+                      for f in os.listdir(os.path.join(src, vol)):
+                          age = (time.time() - os.path.getmtime(os.path.join(src, vol, f))) / 3600
+                          if f.endswith(".dump") and age > 2:
+                              raise RuntimeError(f"{f} is {age:.0f} h old: its pg-dump task is stuck (no copy made, fleet-health flags it)")
                   with tempfile.TemporaryDirectory() as tmp:  # not in out: a killed run leaves nothing there
                       dst = os.path.join(tmp, vol)
                       shutil.copytree(os.path.join(src, vol), dst, symlinks=True,
