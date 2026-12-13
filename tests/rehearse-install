@@ -32,7 +32,7 @@ ISO: $ISO, default the newest verified one in the rescue-usb chore's cache.
 INSTALL_URL: default main on GitHub, i.e. what is pushed, not the working tree. Empty: the
 install.sh the ISO carries. With a rescue ISO built by `fleet stick` (it carries approved
 snapshots), PICK answers snapshot-pick's "start from?" ("" = newest approved, "2" = roll back one,
-"N1" = a newer GitHub commit) and EXPECT_AB makes the boot phase check the result (task 86).
+"N1" = a newer GitHub commit; its fingerprint and UNSIGNED prompts are answered as the install loop says) and EXPECT_AB makes the boot phase check the result (task 86).
 INSTALL_URL=local: the working tree's install.sh, served over local HTTP. ROLLBACK=1 (boot, a btrfs
 root): pacman -S tree, tools/root-rollback (working tree) to snap-pac's pre snapshot, power off,
 boot again (ROLLBACK=after), check tree is gone (beast-arch 76).
@@ -252,13 +252,39 @@ if PHASE == "install":
     # INSTALL_URL= (empty): use the install.sh a rescue ISO carries on PATH.
     step("fetch install.sh",
          run(f"curl -fsSL -o install.sh {HOST + '/install.sh' if URL == 'local' else URL}" if URL else "cp /usr/local/bin/install.sh ."))
+    # snapshot-pick (fleet 70 step 5) asks for the first 8 characters of micro's key fingerprint: answered from the key
+    # in the ISO's own arch-bootstrap copy (micro-signers), read here in the guest, never a fixed value. UNSIGNED is
+    # answered only where the install really is unsigned: PICK=N<k> (a newer GitHub commit) or an ISO with no
+    # fleet-snapshots.sig (the weekly rescue-usb ISO, or a `fleet stick` ISO from before the signatures). Anywhere else
+    # an UNSIGNED prompt is a FAIL and snapshot-pick is stopped (q).
+    send("fp=$(tar -xOf /usr/local/share/arch-bootstrap.tar arch-bootstrap/micro-signers 2>/dev/null"
+         " | grep -om1 'ssh-ed25519 [A-Za-z0-9+/=]*' | ssh-keygen -lf /dev/stdin 2>/dev/null | awk '{print $2}');"
+         " s=0; [ -s /usr/local/share/fleet-snapshots.sig ] && s=1; echo \"__FP_${fp#SHA256:}_SIG_${s}__\"")
+    m = expect(r"__FP_([A-Za-z0-9+/]*)_SIG_([01])__", 30)
+    FP8 = m.group(1).decode()[:8]
+    UNSIGNED_OK = PICK.upper().startswith("N") or m.group(2) == b"0"
+    print(f"     micro-signers fingerprint on the ISO: {FP8 or '(none)'}; unsigned expected: {UNSIGNED_OK}", flush=True)
     send(f"LUKS_PASSWORD={PW} USER_PASSWORD={PW} bash install.sh {INSTALL_ARGS} --disk {GUEST_DISK} rehearsal ben; echo __RC_$?__")
     expect(r"Type WIPE to continue", 300); send("WIPE")
-    while True:   # a rescue ISO from `fleet stick` asks which snapshot to start from (snapshot-pick)
-        m = expect(r"start from\?[^\n]*:\s*$|__RC_(\d+)__", 3600)
-        if m.group(1) is not None:
-            rc = step("install.sh", int(m.group(1))); break
-        print(f"     snapshot-pick asked; answering {PICK!r}", flush=True); send(PICK)
+    stop, fp_sent = False, False
+    while True:   # a rescue ISO asks which snapshot to start from (snapshot-pick), then for the key, or for UNSIGNED
+        m = expect(r"(start from)\?[^\n]*:\s*$|(signing key): type[^\n]*:\s*$|(Type UNSIGNED)[^\n]*:\s*$|__RC_(\d+)__", 3600)
+        if m.group(4) is not None:
+            rc = step("install.sh", int(m.group(4))); break
+        if m.group(1):
+            ans = "q" if stop else PICK
+        elif m.group(2):   # asked again = the key on the ISO did not take its own fingerprint: stop
+            if fp_sent or not FP8:
+                LAST = "snapshot-pick did not accept the fingerprint of the ISO's own micro-signers key"
+                step("micro's key fingerprint", 1); stop = True
+            ans, fp_sent = ("q" if stop else FP8), True
+        elif UNSIGNED_OK:
+            ans = "UNSIGNED"
+        else:
+            LAST = "snapshot-pick: the chosen snapshot is not signed by the key on the ISO"
+            step("snapshot signed by micro", 1); stop, ans = True, ""
+        print(f"     snapshot-pick asked ({(m.group(1) or m.group(2) or m.group(3)).decode()}); answering {ans!r}", flush=True)
+        send(ans)
     run(f"grep -E '^GRUB_CMDLINE_LINUX=' /mnt/etc/default/grub; cat /mnt/etc/crypttab; lsblk -f {GUEST_DISK}")
     if rc == 0 and SHAPE == "beast-arch":
         step("reshape into beast-arch's layout (UKI, cmdline, HOOKS, /home by passphrase)",
