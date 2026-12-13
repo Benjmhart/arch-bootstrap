@@ -75,6 +75,9 @@ job "homepage" {
               - Grocy:
                   href: https://grocy.tail3f0ec6.ts.net
                   description: groceries and household stock
+              - Navidrome:
+                  href: https://music.tail3f0ec6.ts.net
+                  description: music (trial)
         YAML
       }
       resources {

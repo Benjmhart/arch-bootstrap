@@ -71,6 +71,11 @@ job "service-backup" {
           source = "grocy"
           target = "/src/grocy"
         }
+        mount {
+          type   = "volume"
+          source = "navidrome-data"
+          target = "/src/navidrome-data"
+        }
         volumes      = ["/home/ben/service-backups:/out"] # docker creates it if missing
         security_opt = ["no-new-privileges"]
       }
