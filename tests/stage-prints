@@ -7,7 +7,7 @@ src=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 cp "$src/bootstrap.sh" "$t/"; cp "$src/pkglist-userspace.txt" "$t/"
 export XDG_STATE_HOME=$t/state; st=$t/state/arch-bootstrap; mkdir -p "$st"
-b() { "$t/bootstrap.sh" "$@" </dev/null 2>/dev/null; }
+b() { bash "$t/bootstrap.sh" "$@" </dev/null 2>/dev/null; }
 bad=0
 check() { if eval "$2"; then echo "pass  $1"; else echo "FAIL  $1"; bad=$((bad+1)); fi; }
 
