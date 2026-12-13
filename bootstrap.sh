@@ -2035,6 +2035,7 @@ stage_toolchains() {
   install_self_distributed_binaries
   install_devvm
   install_nono
+  install_srt_pinned
   install_claude
   install_herdr_integrations
   report_unmanaged_binaries
@@ -2664,6 +2665,34 @@ install_pi_pinned() {
     did "the unpinned global pi removed (it came first on PATH)"
   fi
   for d in "$HOME"/.local/share/pi/*/; do [[ ${d%/} == "$dir" ]] || run rm -rf "${d%/}"; done
+}
+
+# srt (@anthropic-ai/sandbox-runtime, Apache-2.0): bwrap + a domain-allowlist proxy, the agy benches' sandbox
+# (station-maintenance beast-arch 161). beast-arch only. From its lockfile (npm/srt: 5 packages, every one from the
+# registry with an sha512 integrity, checked 2026-12-13); bump by regenerating it (npm install --package-lock-only).
+# Needs socat (pkglist, beast-arch) and bubblewrap.
+install_srt_pinned() {
+  [[ $HOSTNAME_SHORT == beast-arch ]] || return 0
+  local src=$SCRIPT_DIR/npm/srt v dir
+  [[ -f $src/package-lock.json ]] || return 0
+  have npm || { warn "npm not on PATH -- srt not installed"; return 0; }
+  v=$(jq -r '.packages[""].dependencies["@anthropic-ai/sandbox-runtime"]' "$src/package-lock.json")
+  dir=$HOME/.local/share/srt/$v
+  if [[ -x $dir/node_modules/.bin/srt ]] && cmp -s "$src/package-lock.json" "$dir/package-lock.json"; then
+    ok "srt $v (pinned) already installed"
+  else
+    run rm -rf "$dir.new"
+    run mkdir -p "$dir.new"
+    run cp "$src/package.json" "$src/package-lock.json" "$dir.new/"
+    if ! (cd "$dir.new" && run npm ci --ignore-scripts --omit=dev --no-fund --no-audit); then
+      warn "srt $v: npm ci failed"; return 0
+    fi
+    run rm -rf "$dir"
+    run mv "$dir.new" "$dir"
+    did "srt $v installed from its lockfile"
+  fi
+  run mkdir -p "$HOME/.local/bin"
+  run ln -sfn "$dir/node_modules/.bin/srt" "$HOME/.local/bin/srt"
 }
 
 # Tools that are neither pacman, AUR, cargo nor npm: single binaries published by
@@ -7660,6 +7689,7 @@ stage_services() {
   install_self_distributed_binaries
   install_devvm
   install_nono
+  install_srt_pinned
   install_herdr_integrations
   # Here, not in toolchains: fpush runs this stage by default, so plugins follow their releases (beast-arch 118/119).
   install_tui_plugins
