@@ -110,6 +110,9 @@ declare -A SECRET_NAMES=(
   [openrouter]="OpenRouter API key 'bench free-llm' (beast-arch free-llm workbench, opencode)"
   [cloudflare_ai]="Cloudflare API token, template Workers AI (beast-arch free-llm workbench, opencode)"
   [groq]="Groq API key 'bench free-llm' (beast-arch free-llm workbench, opencode; free tier)"
+  [nvidia]="NVIDIA build.nvidia.com API key (beast-arch free-llm workbench, opencode; sign-up credits)"
+  [mistral]="Mistral La Plateforme API key, free Experiment tier (beast-arch free-llm workbench, opencode)"
+  [gemini]="Google AI Studio Gemini API key (beast-arch free-llm workbench, opencode; free tier)"
 )
 declare -A _SECRET=()
 
