@@ -2873,16 +2873,18 @@ install_gvisor() {
   [[ $HOSTNAME_SHORT == beast-arch && $(uname -m) == x86_64 ]] || return 0
   local ver=20261207.4 sum=bbec3ad65c71044ef77c5af01a6e963c8800ef9f3898c7310e59353f39c02959 tmp
   local url="https://github.com/google/gvisor/releases/download/release-$ver/gvisor-x86_64.tar.zstd"
-  local stamp=$HOME/.local/share/gvisor/version
-  if [[ -x $HOME/.local/bin/runsc && $(cat "$stamp" 2>/dev/null) == "$ver" ]]; then ok "gVisor runsc $ver"; return 0; fi
+  local stamp=$HOME/.local/share/gvisor/version dir=$HOME/.local/share/gvisor/$ver
+  # runsc runs its sentry from gvisor-bin/ beside its own (symlink-resolved) path: both go in $dir (2026-12-13: runsc
+  # alone failed with sidecar "gvisor_sentry" not usable).
+  if [[ -x $dir/gvisor-bin/gvisor_sentry && $(readlink "$HOME/.local/bin/runsc") == "$dir/runsc" ]]; then ok "gVisor runsc $ver"; return 0; fi
   if (( DRY_RUN )); then
-    printf '%s  would run:%s install gVisor runsc %s into ~/.local/bin (pinned sha256)\n' "$C_DIM" "$C_RESET" "$ver"
+    printf '%s  would run:%s install gVisor runsc %s into ~/.local/share/gvisor (pinned sha256)\n' "$C_DIM" "$C_RESET" "$ver"
     return 0
   fi
   tmp=$(mktemp -d)
   if curl -fsSL -o "$tmp/gvisor.tar.zstd" "$url" && echo "$sum  $tmp/gvisor.tar.zstd" | sha256sum -c --quiet \
-     && tar --zstd -xf "$tmp/gvisor.tar.zstd" -C "$tmp" runsc && install -m755 "$tmp/runsc" "$HOME/.local/bin/runsc" \
-     && mkdir -p "${stamp%/*}" && echo "$ver" > "$stamp"; then
+     && rm -rf "$dir" && mkdir -p "$dir" && tar --zstd -xf "$tmp/gvisor.tar.zstd" -C "$dir" runsc gvisor-bin \
+     && ln -sfn "$dir/runsc" "$HOME/.local/bin/runsc" && echo "$ver" > "$stamp"; then
     ok "gVisor runsc $ver installed"
   else
     warn "gVisor runsc $ver: download failed or checksum mismatch"
