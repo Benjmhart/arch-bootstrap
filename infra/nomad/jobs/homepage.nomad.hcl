@@ -69,6 +69,9 @@ job "homepage" {
               - Stirling PDF:
                   href: https://pdf.tail3f0ec6.ts.net
                   description: PDF tools: merge, split, OCR, convert
+              - Audiobookshelf:
+                  href: https://audiobooks.tail3f0ec6.ts.net
+                  description: audiobooks
         YAML
       }
       resources {

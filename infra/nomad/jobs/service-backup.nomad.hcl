@@ -61,6 +61,11 @@ job "service-backup" {
           source = "umami-dumps" # umami's hourly pg_dump (the job "umami")
           target = "/src/umami-dumps"
         }
+        mount {
+          type   = "volume"
+          source = "audiobookshelf-config"
+          target = "/src/audiobookshelf-config"
+        }
         volumes      = ["/home/ben/service-backups:/out"] # docker creates it if missing
         security_opt = ["no-new-privileges"]
       }
