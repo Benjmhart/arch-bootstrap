@@ -2077,6 +2077,7 @@ stage_toolchains() {
   install_self_distributed_binaries
   install_devvm
   install_nono
+  install_gvisor
   install_srt_pinned
   install_claude
   install_herdr_integrations
@@ -2863,6 +2864,29 @@ install_devvm() {
 # nono (nolabs-ai/nono, Apache-2.0): Landlock + seccomp sandbox with a phantom-token proxy: the pi-deepseek bench
 # (beast-arch 161). Pin checked 2026-12-13: sha256 = SHA256SUMS.txt, and `gh attestation verify --repo nolabs-ai/nono`
 # passed (built by .github/workflows/release.yml at refs/tags/v0.83.0). Bump both lines after the same checks.
+# install_gvisor: gVisor's runsc for the free-llm bench (rootless podman --runtime; station-maintenance beast-arch 161).
+# Release 20261207.4: the tarball's sha256 is the same in the GitHub release's SHA256SUMS and Google's release bucket;
+# upstream publishes no signature or attestation for it. A stamp file says what is installed (runsc not run here).
+install_gvisor() {
+  [[ $HOSTNAME_SHORT == beast-arch && $(uname -m) == x86_64 ]] || return 0
+  local ver=20261207.4 sum=bbec3ad65c71044ef77c5af01a6e963c8800ef9f3898c7310e59353f39c02959 tmp
+  local url="https://github.com/google/gvisor/releases/download/release-$ver/gvisor-x86_64.tar.zstd"
+  local stamp=$HOME/.local/share/gvisor/version
+  if [[ -x $HOME/.local/bin/runsc && $(cat "$stamp" 2>/dev/null) == "$ver" ]]; then ok "gVisor runsc $ver"; return 0; fi
+  if (( DRY_RUN )); then
+    printf '%s  would run:%s install gVisor runsc %s into ~/.local/bin (pinned sha256)\n' "$C_DIM" "$C_RESET" "$ver"
+    return 0
+  fi
+  tmp=$(mktemp -d)
+  if curl -fsSL -o "$tmp/gvisor.tar.zstd" "$url" && echo "$sum  $tmp/gvisor.tar.zstd" | sha256sum -c --quiet \
+     && tar --zstd -xf "$tmp/gvisor.tar.zstd" -C "$tmp" runsc && install -m755 "$tmp/runsc" "$HOME/.local/bin/runsc" \
+     && mkdir -p "${stamp%/*}" && echo "$ver" > "$stamp"; then
+    ok "gVisor runsc $ver installed"
+  else
+    warn "gVisor runsc $ver: download failed or checksum mismatch"
+  fi
+  rm -rf "$tmp"
+}
 install_nono() {
   [[ $HOSTNAME_SHORT == beast-arch && $(uname -m) == x86_64 ]] || return 0
   local ver=0.83.0 sum=e3e659589a8cfc7676d228c7e0657288f86c8cee83dce3947c7debeccce45aab tmp
@@ -7731,6 +7755,7 @@ stage_services() {
   install_self_distributed_binaries
   install_devvm
   install_nono
+  install_gvisor
   install_srt_pinned
   install_herdr_integrations
   # Here, not in toolchains: fpush runs this stage by default, so plugins follow their releases (beast-arch 118/119).
