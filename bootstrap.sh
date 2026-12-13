@@ -5832,6 +5832,13 @@ table inet hostfw {
     udp sport 67 udp dport 68 accept
     udp sport 547 udp dport 546 accept$extra
   }
+  # Forwarded TCP (containers, VMs) asks for an MSS that fits the route out: through media-center's cryptostorm
+  # WireGuard (MTU 1420) a container's 1460 MSS blackholed ntfy.sh's TLS replies, so Kuma's alerts never left
+  # (fleet 81, 2026-12-13). Accept policy: it only rewrites SYNs, it filters nothing.
+  chain forward {
+    type filter hook forward priority mangle; policy accept;
+    tcp flags syn tcp option maxseg size set rt mtu
+  }
 }"
   # Syntax-check before it goes near /etc: a private user+net namespace gives nft
   # the capability it needs for -c without sudo.
