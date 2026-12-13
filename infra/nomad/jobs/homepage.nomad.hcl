@@ -72,6 +72,9 @@ job "homepage" {
               - Audiobookshelf:
                   href: https://audiobooks.tail3f0ec6.ts.net
                   description: audiobooks
+              - Grocy:
+                  href: https://grocy.tail3f0ec6.ts.net
+                  description: groceries and household stock
         YAML
       }
       resources {

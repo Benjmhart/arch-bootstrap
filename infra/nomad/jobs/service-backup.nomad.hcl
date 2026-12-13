@@ -66,6 +66,11 @@ job "service-backup" {
           source = "audiobookshelf-config"
           target = "/src/audiobookshelf-config"
         }
+        mount {
+          type   = "volume"
+          source = "grocy"
+          target = "/src/grocy"
+        }
         volumes      = ["/home/ben/service-backups:/out"] # docker creates it if missing
         security_opt = ["no-new-privileges"]
       }
