@@ -419,9 +419,9 @@ if (( ${#stages[@]} )); then
   only=$(IFS=,; echo "${stages[*]}")
   exec 3<<<"$pw"
   unset pw
-  # Then, as root in the same pty, what still runs replaced code (report only: its ATTENTION lines reach fpush's
+  # Then, as root in the same pty, restart what still runs replaced code (its NEVER list stays; what fails reaches fpush's
   # "needs you" list; fleet 30). The stages' exit code stays the run's.
-  script -qfec "sudo -S -p '' -v <&3 && exec 3<&- && cd '$REPO' && PACMAN_IGNORE='$ignore' BOOTSTRAP_UNATTENDED=1 ./bootstrap.sh --only $only; r=\$?; [ -x tools/restart-check ] && sudo -n tools/restart-check; exit \$r" \
+  script -qfec "sudo -S -p '' -v <&3 && exec 3<&- && cd '$REPO' && PACMAN_IGNORE='$ignore' BOOTSTRAP_UNATTENDED=1 ./bootstrap.sh --only $only; r=\$?; [ -x tools/restart-check ] && sudo -n tools/restart-check --restart; exit \$r" \
     "$STATE/last.log" </dev/null || rc=$?
   exec 3<&-
 else

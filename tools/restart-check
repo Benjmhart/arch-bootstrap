@@ -8,7 +8,8 @@
 #                               left alone: it picks the new code up at the next login or reboot (a note, no alarm)
 # and the running kernel against the installed one: "reboot pending", batched by tools/fleet-reboot (the
 # kernel-modules-hook keeps the running kernel's modules, so waiting is safe).
-# Report-only by default. fleet-apply runs it as root after an fpush's stages, so the report reaches fpush's
+# Report-only by default. fleet-apply runs it as root with --restart after an fpush's stages (Ben 2026-12-13: "this should
+# be automated in the fpush"); what it could not restart reaches fpush's
 # "needs you" list (ATTENTION lines). Not root: only this user's processes are read.
 set -uo pipefail
 shopt -s extglob
