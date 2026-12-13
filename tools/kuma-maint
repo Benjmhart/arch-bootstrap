@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# kuma-maint on|off [TITLE] [HOURS] -- an Uptime Kuma maintenance window over every monitor, so planned fleet work
+# (tools/fleet-reboot, fpush's Nomad restarts) does not page Ben's phone through ntfy (fleet 39, audit 2026-12-12: 16
+# monitors, maxretries 0-1, no window ever). "on" replaces any window of the same TITLE (default "fleet maintenance")
+# with one that ends by itself after HOURS (default 2): a run that dies cannot silence the alerts for long. "off" ends it.
+# Talks to Kuma's socket API from inside its container (node + its own socket.io-client) with AutoKuma's login from
+# the Nomad variable nomad/jobs; script and login go over stdin, never argv. Exit 1 when Kuma did not take it.
+set -euo pipefail
+mode=${1:-}; title=${2:-fleet maintenance}; hours=${3:-2}
+[[ $mode == @(on|off) && $hours =~ ^[0-9]+$ ]] || { echo "usage: kuma-maint on|off [TITLE] [HOURS]" >&2; exit 2; }
+SECRETS=${FLEET_SECRETS:-${SECRETS_DIR:-$HOME/secrets}}
+nq() { local s; for s in $(sed -n 's/^NOMAD_SERVERS="\(.*\)".*/\1/p' "$SECRETS/arch-bootstrap/bootstrap.conf" 2>/dev/null); do
+  curl -sf -m8 --cacert "$SECRETS/nomad/ca.pem" -H @<(printf 'X-Nomad-Token: %s\n' "$(< "$SECRETS/nomad/micro.token")") \
+    "https://$s:4646/v1/$1" && return; done; return 1; }
+args=$(nq var/nomad/jobs | jq -ce --arg m "$mode" --arg t "$title" --argjson h "$hours" \
+  '{u: .Items.kuma_user, p: .Items.kuma_password, mode: $m, title: $t, hours: $h} | select(.u and .p)') ||
+  { echo "kuma-maint: no Kuma login in Nomad variable nomad/jobs" >&2; exit 1; }
+{ printf 'const A = %s;\n' "$args"; cat <<'JS'
+const io = require("/app/node_modules/socket.io-client");
+const s = io("http://127.0.0.1:3001", { transports: ["websocket"], reconnection: false });
+const done = (msg, rc) => { console.log("kuma-maint: " + msg); s.close(); process.exit(rc); };
+setTimeout(() => done("no answer from Kuma in 20 s", 1), 20000);
+const em = (...a) => new Promise(res => s.emit(...a, res));
+let monitors = null, maints = null, started = false;
+s.on("monitorList", l => { monitors = Object.values(l); go(); });
+s.on("maintenanceList", l => { maints = Object.values(l); go(); });
+s.on("connect", () => s.emit("login", { username: A.u, password: A.p, token: "" }, r => { if (!r.ok) done("login failed: " + r.msg, 1); }));
+// The window's dates in UTC, with timezone "UTC" (not SAME_AS_SERVER: Kuma's setting is America/Toronto while its
+// container clock is UTC, so a "now" read in the server zone started 5 h late; found 2026-12-12).
+const fmt = d => d.toISOString().slice(0, 19).replace("T", " ");
+async function go() {
+  if (started || monitors === null || maints === null) return;
+  started = true;
+  for (const m of maints.filter(m => m.title === A.title)) {
+    const r = await em("deleteMaintenance", m.id); if (!r.ok) done("delete failed: " + r.msg, 1);
+  }
+  if (A.mode === "off") done(`off: ${A.title}`, 0);
+  const now = new Date(), end = new Date(now.getTime() + A.hours * 3600000);
+  const r = await em("addMaintenance", { title: A.title, description: "tools/kuma-maint: planned fleet work (fleet 39)",
+    strategy: "single", active: true, intervalDay: 1, timezoneOption: "UTC", dateRange: [fmt(now), fmt(end)],
+    timeRange: [{ hours: 0, minutes: 0 }, { hours: 0, minutes: 0 }], weekdays: [], daysOfMonth: [], cron: "", durationMinutes: 60 });
+  if (!r.ok) done("add failed: " + r.msg, 1);
+  const r2 = await em("addMonitorMaintenance", r.maintenanceID, monitors.map(m => ({ id: m.id })));
+  done(r2.ok ? `on: ${A.title}, ${monitors.length} monitors, until ${fmt(end)} UTC` : "monitors not added: " + r2.msg, r2.ok ? 0 : 1);
+}
+JS
+} | ssh -o BatchMode=yes -o ConnectTimeout=6 "${KUMA_HOST:-media-center}" \
+  'c=$(docker ps --format "{{.Names}}" | grep -m1 "^uptime-kuma-") && exec docker exec -i "$c" node -'

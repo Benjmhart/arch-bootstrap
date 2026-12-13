@@ -13,7 +13,7 @@
 # or a host running service jobs asks first; after it, the running allocations are compared with before.
 # While it runs, ~/.local/state/fleet-reboot on micro and each host holds dotfiles agent-prompt (chores' nudges would wake
 # paused loops) and chores/host-down (4 h at most, so a run that died frees them). guest-quiet on media-center is carried
-# over the reboot (its flag lives in /run). verify also checks /srv/store where crypttab opens it.
+# over the reboot (its flag lives in /run). A Kuma maintenance window (tools/kuma-maint, 4 h) keeps ntfy quiet meanwhile. verify also checks /srv/store where crypttab opens it.
 # Passwords (lib/ops.sh): login, asked once (sudo for the CI check where docker needs root; the keyrings after boot).
 set -uo pipefail
 shopt -s extglob
@@ -128,7 +128,8 @@ else
 fi
 
 FLAG='mkdir -p ~/.local/state && date -Iseconds > ~/.local/state/fleet-reboot'
-if (( ! DRY )); then bash -c "$FLAG"; for h in "${HOSTS[@]}"; do r "$h" "$FLAG"; done; fi
+if (( ! DRY )); then bash -c "$FLAG"; for h in "${HOSTS[@]}"; do r "$h" "$FLAG"; done
+  "$here/kuma-maint" on fleet-reboot 4 || attn "no Kuma maintenance window: expect ntfy alerts while hosts are down"; fi
 step "loops: the /loop agents on each machine (from their transcripts)"
 declare -A BEFORE=()
 : >"$STATE.new"
@@ -284,6 +285,7 @@ for l in "${LOOPS[@]}"; do IFS=$'\t' read -r h p cwd sid cmd <<<"$l"
   say "$h" "$p" "/clear"; sleep 5
   say "$h" "$p" "$cmd" && ok "$h $p ${cwd##*/}: $cmd (working)" || attn "$h $p ${cwd##*/}: not working after $cmd (look at it)"
 done
+"$here/kuma-maint" off fleet-reboot || attn "Kuma window not ended: it ends by itself 4 h after it began"
 rm -f "$STATE"; rm -f ~/.local/state/fleet-reboot; for h in "${HOSTS[@]}"; do r "$h" "rm -f ~/.local/state/fleet-reboot"; done
 
 step "CI left red since $START (rerun what the reboot killed)"
