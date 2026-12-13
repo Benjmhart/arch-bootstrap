@@ -738,7 +738,7 @@ sign_pending() {
 # fleet 77): only parse each file, warn on any that does not. The token goes in a header file, never in argv (ps).
 nomad_jobs() {
   local dir=${1:-$(dirname "$here")/infra/nomad/jobs} mode=${2:-deploy} tok=$SECRETS/nomad/micro.token ca=$SECRETS/nomad/ca.pem
-  local f s api= j id d out n=0 msg bad=0 v st i wait=${FLEET_NOMAD_WAIT:-600}; local -a pending=()
+  local f s api= j id d out n=0 msg bad=0 v st i wait=${FLEET_NOMAD_WAIT:-600}; local -a pending=() restart=()
   [[ -d $dir ]] || { [[ $mode == check ]] || echo "nomad: no job directory $dir: nothing to deploy"; return 0; }
   [[ -s $tok && -s $ca ]] || { echo "nomad: no $tok or $ca: job files not ${mode}ed"; return 0; }
   for s in $(sed -n 's/^NOMAD_SERVERS="\(.*\)".*/\1/p' "$SECRETS/arch-bootstrap/bootstrap.conf"); do
@@ -756,7 +756,10 @@ nomad_jobs() {
       else printf '%-18s ❌ %s\n' "$(basename "$f" .nomad.hcl)" "${msg#* }"; bad=1; fi
       continue
     fi
-    [[ $mode == check ]] && { n=$((n+1)); continue; }
+    # check: the plan (read-only) names the jobs this push restarts (fleet 39, 2026-12-12: found by hand before).
+    if [[ $mode == check ]]; then n=$((n+1))
+      d=$(jq '{Job: ., Diff: true}' <<<"$j" | nq "job/$id/plan" x | jq -r '[.Annotations.DesiredTGUpdates // {} | .[] | .DestructiveUpdate] | add // 0' 2>/dev/null)
+      (( ${d:-0} > 0 )) && restart+=("$id"); continue; fi
     d=$(jq '{Job: ., Diff: true}' <<<"$j" | nq "job/$id/plan" x | jq -r '.Diff.Type // "error"' 2>/dev/null)
     case $d in
       None) printf '%-18s ✅ unchanged\n' "$id" ;;
@@ -769,6 +772,7 @@ nomad_jobs() {
     esac
   done
   [[ $mode == check ]] && (( n )) && ok "nomad: $n job file(s) parse"
+  [[ $mode == check ]] && (( ${#restart[@]} )) && note "nomad: this push restarts ${restart[*]} (new containers; data on volumes stays)"
   # A job with a tailnet name and no AutoKuma monitor file (fleet 39, 2026-12-12): add one to uptime-kuma.nomad.hcl.
   if [[ $mode == check ]] && grep -q 'task "autokuma"' "$dir/uptime-kuma.nomad.hcl" 2>/dev/null; then
     for f in $(sed -n 's/^ *TS_HOSTNAME *= *"\([^"]*\)".*/\1/p' "$dir"/*.nomad.hcl); do
@@ -1273,6 +1277,11 @@ rollback)
        targets=("$SELF"); for h in "${hosts[@]}"; do result[$h]="not touched (rollback micro)"; done; fi
   started=$(date -Iseconds)
   apply_all "$ab" "$dot" "$sec" "${targets[@]}"
+  # all: the Nomad jobs go back too (fleet 39, 2026-12-12). A job added since stays; a database migration does not
+  # go back (restore its *-dumps volume for that).
+  if [[ $scope == all ]]; then nd=$(mktemp -d)
+    gitr ab archive "$ab" infra/nomad/jobs 2>/dev/null | tar -x -C "$nd" 2>/dev/null && nomad_jobs "$nd/infra/nomad/jobs"
+    rm -rf "$nd"; fi
   record_deploy "rollback-$scope" "$started" "$ab" "$dot" "$sec"
   [[ ${result[$SELF]} == ok ]] && echo "$(date -Iseconds) $ab $dot $sec rollback-of-$(tail -1 "$SNAPS" | cut -d' ' -f1)" >> "$SNAPS"
   unset pw; forget_secrets

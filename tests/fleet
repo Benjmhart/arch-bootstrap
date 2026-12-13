@@ -616,7 +616,8 @@ case \$url in
   */job/svcbad/deployment) echo '{"JobVersion":2,"Status":"failed","StatusDescription":"Failed due to unhealthy allocations"}' ;;
   */job/svcslow/deployment) echo '{"JobVersion":1,"Status":"successful","StatusDescription":"the old version"}' ;;
   */job/svcok|*/job/svcbad|*/job/svcslow) echo '{"Version":2}' ;;
-  */job/same/plan) echo '{"Diff":{"Type":"None"}}' ;;
+  */job/same/plan) echo '{"Diff":{"Type":"None"},"Annotations":{"DesiredTGUpdates":{"g":{"DestructiveUpdate":0}}}}' ;;
+  */job/changed/plan) echo '{"Diff":{"Type":"Edited"},"Annotations":{"DesiredTGUpdates":{"g":{"DestructiveUpdate":1}}}}' ;;
   */job/planfail/plan) echo 'Permission denied' ;;
   */plan) echo '{"Diff":{"Type":"Edited"}}' ;;
   */jobs) id=\$(jq -r .Job.ID); echo "\$id" >> "$N/submitted"; [[ \$id == subfail ]] && echo 'Permission denied' || echo '{"EvalID":"e1"}' ;;
@@ -632,7 +633,8 @@ check "...plan, submit and parse failures each reported, and the run fails"  '((
 check "...the token goes in a header file, never in argv"  '[[ -e $N/hdr ]] && ! grep -q tok-SECRET "$N/argv"'
 rm -f "$N/submitted"
 out=$(nf check 2>&1); rc=$?
-check "nomad check: parse errors warned, nothing planned or submitted"  '(( rc == 0 )) && grep -q "ATTENTION: nomad: broken does not parse" <<<"$out" && grep -q "4 job file(s) parse" <<<"$out" && [[ ! -e $N/submitted ]] && [[ $(grep -c /plan "$N/argv") == 4 ]]'
+check "nomad check: parse errors warned, planned but nothing submitted"  '(( rc == 0 )) && grep -q "ATTENTION: nomad: broken does not parse" <<<"$out" && grep -q "4 job file(s) parse" <<<"$out" && [[ ! -e $N/submitted ]] && [[ $(grep -c /plan "$N/argv") == 8 ]]'
+check "...names the jobs the push restarts (destructive update), only those"  'grep -q "this push restarts changed (new" <<<"$out"'
 printf '    task "autokuma" {\n      destination = "local/monitors/a.json"\n' > "$N/jobs/uptime-kuma.nomad.hcl"
 printf '  TS_HOSTNAME = "a"\n' >> "$N/jobs/same.nomad.hcl"; printf '        TS_HOSTNAME     = "b"\n' >> "$N/jobs/changed.nomad.hcl"
 out=$(nf check 2>&1)

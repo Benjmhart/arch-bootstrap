@@ -4,6 +4,8 @@
 # `tailscale status --json`. Exit 75 (chore-run notifies) only when the set of down machines changes, a machine coming
 # back included; quiet otherwise (quiet-ok). ALWAYS_ON_HOSTS (bootstrap.conf) overrides the list.
 set -euo pipefail
+# A planned tools/fleet-reboot (its flag, fresh for 4 h): hosts are meant to be down; quiet, and the set stays as before.
+[[ -n $(find "${XDG_STATE_HOME:-$HOME/.local/state}/fleet-reboot" -mmin -240 2>/dev/null) ]] && { echo "fleet-reboot running: not checked"; exit 0; }
 hosts=${ALWAYS_ON_HOSTS:-beast-arch media-center surfboard}
 last=${XDG_STATE_HOME:-$HOME/.local/state}/chores/host-down.last
 down=$(tailscale status --json | jq -r --arg h "$hosts" '
