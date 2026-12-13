@@ -3361,7 +3361,7 @@ zen_containers() {
   put_etc_file /etc/zen/policies/policies.json "$(jq '.policies.Containers = {Default: [
     {name: "MLabs", icon: "fingerprint", color: "gray"},
     {name: "Personal", icon: "fingerprint", color: "blue"},
-    {name: "Proda", icon: "fingerprint", color: "yellow"}]}' "$dist")" "Zen policies: the package's + default containers MLabs, Personal, Proda"
+    {name: "Proda", icon: "fingerprint", color: "yellow"}]}' "$dist")" "Zen policies: the package's + default containers MLabs, Personal, Proda"  || true   # 1 = already in place
   return 0
 }
 
