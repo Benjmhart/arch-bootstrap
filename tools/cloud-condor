@@ -28,6 +28,10 @@ node() { ssh -o BatchMode=yes -i ~/.ssh/id_ed25519_sk_nt_38672389 "ben@$name" "$
 
 case $cmd in
 user-data)
+  # CLOUD_CONDOR_AUTHKEY: a key made by hand in the admin console (Settings > Keys: one-off, pre-approved, tag:ci), or a
+  # placeholder to fill in later: the OAuth client may not assign tag:ci ("requested tags [tag:ci] are invalid or not
+  # permitted", 2026-12-13: it was made before tag:ci).
+  if [[ -n ${CLOUD_CONDOR_AUTHKEY:-} ]]; then key=$CLOUD_CONDOR_AUTHKEY; else
   mapfile -t o < ~/.config/tailscale/terraform-oauth
   t=$(curl -fsS -m20 -d "client_id=${o[0]}" --data-urlencode "client_secret=${o[1]}" https://api.tailscale.com/api/v2/oauth/token | jq -er .access_token) ||
     die "no Tailscale API token (OAuth client)"
@@ -36,7 +40,8 @@ user-data)
     curl -fsS -m20 -H @<(printf 'Authorization: Bearer %s\n' "$t") -H 'Content-Type: application/json' --data-binary @- \
       https://api.tailscale.com/api/v2/tailnet/-/keys | jq -er .key) ||
     die "the API made no auth key (the OAuth client needs the auth_keys scope and tag:ci): make one in the admin console
-      (Settings > Keys: one-off, pre-approved, tag:ci) and put it in place of the key line by hand"
+      (Settings > Keys: one-off, pre-approved, tag:ci) and run again with CLOUD_CONDOR_AUTHKEY=<it>"
+  fi
   mkdir -p ~/.cache/cloud-condor; f=~/.cache/cloud-condor/$name.yaml; umask 077
   keys=$(cat ~/.ssh/id_ed25519_sk_nt_*.pub | sed 's/^/      - /')
   cat > "$f" <<EOF
@@ -59,7 +64,8 @@ runcmd:
   - [sh, -c, 'systemctl enable --now firewalld && firewall-cmd --permanent --zone=trusted --add-interface=tailscale0 && firewall-cmd --permanent --zone=public --remove-service=ssh && firewall-cmd --permanent --zone=public --remove-service=cockpit; firewall-cmd --reload']
 EOF
   echo "$f: paste into the provider's user data (Azure: Advanced > Custom data), create the VM, then delete the file."
-  echo "The key in it expires at $(date -d '+1 hour' +%H:%M). Then: fleet sign $name; cloud-condor setup $name; cloud-condor token $name" ;;
+  [[ -n ${CLOUD_CONDOR_AUTHKEY:-} ]] || echo "The key in it expires at $(date -d '+1 hour' +%H:%M)."
+  echo "Then: fleet sign $name; cloud-condor setup $name; cloud-condor token $name" ;;
 setup)
   tar -C "$here" -cz bootstrap.sh condor ci | node 'rm -rf ~/ab-condor && mkdir ~/ab-condor && tar -xz -C ~/ab-condor'
   # bootstrap.sh's own setup_condor, so the node gets exactly the release checks every host does; its helpers stubbed
