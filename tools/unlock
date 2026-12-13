@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# unlock <host> -- type <host>'s disk passphrase from here while it boots, at home or away (station-maintenance
+# unlock <host> [host...] -- type <host>'s disk passphrase from here while it boots, at home or away (station-maintenance
 # surfboard 04). Its initramfs joins the tailnet as "<host>-boot" and runs sshd (dracut/90remote-unlock); only YubiKey
 # (sk) keys may log in, and all they can run is the passphrase prompt: touch the key when it blinks. Works from micro,
 # carbon and beast-arch (tag:unlock's grant). Waits up to $UNLOCK_WAIT seconds (default 180) for the boot node, so it can
@@ -10,7 +10,9 @@
 # For tools/cloud-box create (the box's first boot, before its record exists): UNLOCK_ADDR, UNLOCK_KNOWN_HOSTS,
 # UNLOCK_DISK (the passphrase, typed for you), UNLOCK_KEY (one more key, for a test box only).
 set -euo pipefail
-host=${1:?usage: unlock <host>}
+# Several hosts: one after another (Ben 2026-12-13); a failed one doesn't stop the rest, and the exit says so.
+if (( $# > 1 )); then rc=0; for h; do "$0" "$h" || { echo "unlock $h FAILED"; rc=1; }; done; exit $rc; fi
+host=${1:?usage: unlock <host> [host...]}
 cbrec=${SECRETS_DIR:-$HOME/secrets}/cloud-box/$host
 keys=()
 for k in "$HOME"/.ssh/id_ed25519_sk_peer_* "$HOME"/.ssh/id_ed25519_sk_unlock_* ${UNLOCK_KEY:-}; do
