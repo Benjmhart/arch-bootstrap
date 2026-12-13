@@ -113,6 +113,7 @@ declare -A SECRET_NAMES=(
   [nvidia]="NVIDIA build.nvidia.com API key (beast-arch free-llm workbench, opencode; sign-up credits)"
   [mistral]="Mistral La Plateforme API key, free Experiment tier (beast-arch free-llm workbench, opencode)"
   [gemini]="Google AI Studio Gemini API key (beast-arch free-llm workbench, opencode; free tier)"
+  [pve]="Proxmox VE bench root password (web UI https://127.0.0.1:8006, user root, realm Linux PAM; beast-arch hermes bench)"
 )
 declare -A _SECRET=()
 
