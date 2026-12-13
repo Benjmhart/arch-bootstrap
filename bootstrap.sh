@@ -2034,6 +2034,7 @@ stage_toolchains() {
 
   install_self_distributed_binaries
   install_devvm
+  install_nono
   install_claude
   install_herdr_integrations
   report_unmanaged_binaries
@@ -2784,6 +2785,28 @@ install_devvm() {
     else
       warn "devvm $devvm_ver: download failed or checksum mismatch"
     fi
+  fi
+  rm -rf "$tmp"
+}
+
+# nono (nolabs-ai/nono, Apache-2.0): Landlock + seccomp sandbox with a phantom-token proxy: the pi-deepseek bench
+# (beast-arch 161). Pin checked 2026-12-13: sha256 = SHA256SUMS.txt, and `gh attestation verify --repo nolabs-ai/nono`
+# passed (built by .github/workflows/release.yml at refs/tags/v0.83.0). Bump both lines after the same checks.
+install_nono() {
+  [[ $HOSTNAME_SHORT == beast-arch && $(uname -m) == x86_64 ]] || return 0
+  local ver=0.83.0 sum=e3e659589a8cfc7676d228c7e0657288f86c8cee83dce3947c7debeccce45aab tmp
+  local url="https://github.com/nolabs-ai/nono/releases/download/v$ver/nono-v$ver-x86_64-unknown-linux-gnu.tar.gz"
+  if [[ $("$HOME/.local/bin/nono" --version 2>/dev/null) == "nono $ver" ]]; then ok "nono $ver"; return 0; fi
+  if (( DRY_RUN )); then
+    printf '%s  would run:%s install nono %s into ~/.local/bin (pinned sha256)\n' "$C_DIM" "$C_RESET" "$ver"
+    return 0
+  fi
+  tmp=$(mktemp -d)
+  if curl -fsSL -o "$tmp/nono.tgz" "$url" && echo "$sum  $tmp/nono.tgz" | sha256sum -c --quiet \
+     && tar -xzf "$tmp/nono.tgz" -C "$tmp" nono && install -m755 "$tmp/nono" "$HOME/.local/bin/nono"; then
+    ok "nono $ver installed"
+  else
+    warn "nono $ver: download failed or checksum mismatch"
   fi
   rm -rf "$tmp"
 }
@@ -7636,6 +7659,7 @@ stage_services() {
   # plugins, which may need the newer herdr. Both are idempotent, so a full bootstrap running them twice only says ok.
   install_self_distributed_binaries
   install_devvm
+  install_nono
   install_herdr_integrations
   # Here, not in toolchains: fpush runs this stage by default, so plugins follow their releases (beast-arch 118/119).
   install_tui_plugins
