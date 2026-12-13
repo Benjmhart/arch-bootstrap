@@ -6,7 +6,8 @@
 # bridge), the tailscale sidecar (node "cal", tag:public: reaches nothing on the tailnet) serves cal's port over HTTPS.
 # Funnel was on 2026-12-12 (after Ben made the admin and signups were disabled: feature flag disable-signup) until the
 # tunnel replaced it the same day. Needs: the Nomad variable nomad/jobs ts_public_key (Ben made it) and nomad/jobs/cal
-# (db_password, nextauth_secret, encryption_key, cron_api_key; written by micro). Data: docker volume cal-postgres; an
+# (db_password, nextauth_secret, encryption_key, cron_api_key; written by micro; optional google_api_credentials,
+# the OAuth web client JSON, turns on Google Calendar via seed-app-store). Data: docker volume cal-postgres; an
 # hourly pg_dump into volume cal-dumps, which service-backup carries (the raw cluster files are not backed up).
 job "cal" {
   datacenters = ["home"]
@@ -82,6 +83,7 @@ job "cal" {
           NEXTAUTH_SECRET={{ .nextauth_secret }}
           CALENDSO_ENCRYPTION_KEY={{ .encryption_key }}
           CRON_API_KEY={{ .cron_api_key }}
+          {{ with .google_api_credentials }}GOOGLE_API_CREDENTIALS='{{ . }}'{{ end }}
           {{ end }}
         ENV
         destination = "secrets/cal.env"
