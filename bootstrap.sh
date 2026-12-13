@@ -2079,6 +2079,7 @@ stage_toolchains() {
   install_nono
   install_gvisor
   install_microsandbox
+  install_lean
   install_srt_pinned
   install_claude
   install_herdr_integrations
@@ -2888,6 +2889,30 @@ install_gvisor() {
   fi
   rm -rf "$tmp"
 }
+# install_lean: one Lean 4 toolchain for the bsh-spec bench (station-maintenance beast-arch 161; orchestrator 12-13,
+# Benjmhart/bsh-spec 7b62f8f). The release tarball (lean, lake), sha256 from GitHub's asset digest; no elan: the bench
+# can't install or update toolchains, so `lake` runs this one directly (read-only inside the bench). Lake fetches
+# Batteries from github.com at build time (the bench's srt allowlist).
+install_lean() {
+  [[ $HOSTNAME_SHORT == beast-arch && $(uname -m) == x86_64 ]] || return 0
+  local ver=4.36.0 sum=2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb tmp d=$HOME/.local/share/lean
+  local url="https://github.com/leanprover/lean4/releases/download/v$ver/lean-$ver-linux.tar.zst"
+  if [[ -x $d/lean-$ver-linux/bin/lake ]]; then ok "Lean $ver"; return 0; fi
+  if (( DRY_RUN )); then
+    printf '%s  would run:%s install Lean %s into ~/.local/share/lean (pinned sha256)\n' "$C_DIM" "$C_RESET" "$ver"
+    return 0
+  fi
+  tmp=$(mktemp -d)
+  if curl -fsSL -o "$tmp/lean.tar.zst" "$url" && echo "$sum  $tmp/lean.tar.zst" | sha256sum -c --quiet \
+     && mkdir -p "$d" && tar --zstd -xf "$tmp/lean.tar.zst" -C "$tmp" && [[ -x $tmp/lean-$ver-linux/bin/lake ]] \
+     && rm -rf "$d/lean-$ver-linux" && mv "$tmp/lean-$ver-linux" "$d/" && ln -sfn "lean-$ver-linux" "$d/current"; then
+    ok "Lean $ver installed"
+  else
+    warn "Lean $ver: download failed or checksum mismatch"
+  fi
+  rm -rf "$tmp"
+}
+
 # install_microsandbox: msb (libkrun microVMs) for the `other` bench (station-maintenance beast-arch 161). v0.8.5: bundle
 # sha256 from the release's checksums.sha256; no upstream signature or attestation. Laid out as upstream's install.sh
 # does it (its curl|bash is not run): ~/.microsandbox/{bin/msb,lib/libkrunfw.so*} (0700 root), msb linked in ~/.local/bin.
@@ -7783,6 +7808,7 @@ stage_services() {
   install_nono
   install_gvisor
   install_microsandbox
+  install_lean
   install_srt_pinned
   install_herdr_integrations
   # Here, not in toolchains: fpush runs this stage by default, so plugins follow their releases (beast-arch 118/119).
