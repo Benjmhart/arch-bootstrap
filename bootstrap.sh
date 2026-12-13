@@ -2033,6 +2033,7 @@ stage_toolchains() {
   fi
 
   install_self_distributed_binaries
+  install_devvm
   install_claude
   install_herdr_integrations
   report_unmanaged_binaries
@@ -2743,6 +2744,48 @@ install_self_distributed_binaries() {
     *":$HOME/.local/bin:"*) : ;;
     *) todo "~/.local/bin is not on PATH -- herdr will not be found until it is" ;;
   esac
+}
+
+# devvm (devvm.dev, MIT) over Lima: the pi-local bench's VM sandbox (station-maintenance beast-arch 161, orchestrator
+# briefs/bench-sandboxes-2026-12-13.md). beast-arch only. Pins checked 2026-12-13: devvm's SHA256SUMS against its
+# minisign key RWSjzFsn7ETaijKJ2y7F4DtZobXmyv+LmdclJwZP/KmAkLUwOCzWF/2b, Lima's SHA256SUMS.asc against Akihiro
+# Suda's GPG key C020EA876CE4E06C7AB95AEF49524C6F9F638F1A (Lima isn't in the Arch repos). The sha256s below are the
+# integrity check at install; bump version and sum together, after checking the signatures again. Lima goes in
+# ~/.local (bin/ + share/lima, as devvm's own installer does). qemu-system-x86 + qemu-img come from pkglist.
+install_devvm() {
+  [[ $HOSTNAME_SHORT == beast-arch && $(uname -m) == x86_64 ]] || return 0
+  local lima_ver=2.3.1 lima_sum=7689effbf7725295236084c620d8f6c53e3a5a8d262f14c92fd2e19459e51f13
+  local devvm_ver=0.1.0 devvm_sum=fc939a651614917404766c8bf1c7f64aed8c136605e133e0602c55101a82284c
+  local lima_url="https://github.com/lima-vm/lima/releases/download/v$lima_ver/lima-$lima_ver-Linux-x86_64.tar.gz"
+  local devvm_url="https://github.com/devvmhq/devvm/releases/download/v$devvm_ver/devvm-$devvm_ver-linux-amd64.tar.gz"
+  local have_lima=0 have_devvm=0
+  [[ $("$HOME/.local/bin/limactl" --version 2>/dev/null) == "limactl version $lima_ver" ]] && have_lima=1
+  [[ $("$HOME/.local/bin/devvm" --version 2>/dev/null) == "$devvm_ver" ]] && have_devvm=1
+  if (( have_lima && have_devvm )); then ok "devvm $devvm_ver, Lima $lima_ver"; return 0; fi
+  if (( DRY_RUN )); then
+    printf '%s  would run:%s install Lima %s and devvm %s into ~/.local (pinned sha256)\n' "$C_DIM" "$C_RESET" "$lima_ver" "$devvm_ver"
+    return 0
+  fi
+  local tmp; tmp=$(mktemp -d)
+  mkdir -p "$HOME/.local/bin"
+  if (( ! have_lima )); then
+    if curl -fsSL -o "$tmp/lima.tgz" "$lima_url" && echo "$lima_sum  $tmp/lima.tgz" | sha256sum -c --quiet \
+       && tar -xzf "$tmp/lima.tgz" -C "$HOME/.local" ./bin/limactl ./bin/lima ./share/lima; then
+      ok "Lima $lima_ver installed"
+    else
+      warn "Lima $lima_ver: download failed or checksum mismatch: devvm left out"; rm -rf "$tmp"; return 0
+    fi
+  fi
+  if (( ! have_devvm )); then
+    if curl -fsSL -o "$tmp/devvm.tgz" "$devvm_url" && echo "$devvm_sum  $tmp/devvm.tgz" | sha256sum -c --quiet \
+       && tar -xzf "$tmp/devvm.tgz" -C "$tmp" "devvm-$devvm_ver-linux-amd64/devvm" \
+       && install -m755 "$tmp/devvm-$devvm_ver-linux-amd64/devvm" "$HOME/.local/bin/devvm"; then
+      ok "devvm $devvm_ver installed"
+    else
+      warn "devvm $devvm_ver: download failed or checksum mismatch"
+    fi
+  fi
+  rm -rf "$tmp"
 }
 
 # --------------------------------------------------------------------------- 30
@@ -7592,6 +7635,7 @@ stage_services() {
   # not an fpush stage and the 0.9.5 update would never have reached a host (station-maintenance fleet 26). Before the
   # plugins, which may need the newer herdr. Both are idempotent, so a full bootstrap running them twice only says ok.
   install_self_distributed_binaries
+  install_devvm
   install_herdr_integrations
   # Here, not in toolchains: fpush runs this stage by default, so plugins follow their releases (beast-arch 118/119).
   install_tui_plugins

@@ -380,6 +380,7 @@ qemu-desktop          # only: beast-arch
 swtpm                 # only: beast-arch
 virt-install          # only: beast-arch
 virt-viewer           # only: beast-arch
+qemu-img              # only: beast-arch   # devvm/Lima, pi-local bench (station-maintenance beast-arch 161)
 dnsmasq               # only: beast-arch   # libvirt's default network
 deluge                # only: media-center   # deluged + deluge-web run there
 exfatprogs            # only: media-center   # external media drives
