@@ -152,6 +152,9 @@ check "changed stages join a default run, holds apply"       'grep -qx "args: --
 rm -f "$t/ticket" "$H/bootstrap.calls"
 out=$(echo pw-ok | fa self apply "$ab2" "$dot2" "$sec2" services 2>&1)
 check "...but not a run that names its stages"               'grep -qx "args: --only services" "$H/bootstrap.calls"'
+rm -f "$H/.config/fleet/hold" "$t/ticket" "$H/bootstrap.calls"   # no hold file at all (micro, 2026-12-13 11:43: set -e killed the apply)
+out=$(echo pw-ok | fa self apply "$ab2" "$dot2" "$sec2" 2>&1)
+check "changed stages with no hold file: they run"            'grep -qx "args: --only packages,aur,services,xmonad,verify,tailnet,secrets" "$H/bootstrap.calls"'
 rm -f "$H/.config/fleet/hold" "$H/bootstrap.changed"
 rm -f "$t/ticket" "$H/bootstrap.calls" "$t/sudo.fail"
 out=$(echo wrong | fa self apply "$ab2" "$dot2" "$sec2" 2>&1); rc=$?
