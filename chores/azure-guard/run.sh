@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# azure-guard -- hourly on micro: Azure is pay-as-you-go since 2026-12-13 (fleet-control decisions.md, Ben: "Upgrade now,
+# alerts"), so nothing stops charges by itself once the $200 sign-up credit is spent or expires. This deletes resource
+# group condor (az1 and every cloud-condor VM, disks, IPs) when the cost since the credit started comes within
+# AZ_MARGIN of the credit (Cost Management data lags up to a day) or one day before the credit expires. Notifies (exit 75)
+# once at AZ_WARN of the credit, on a deletion, and every run while it cannot check (no credentials: the guard is off).
+# Credentials: ~/.config/azure-guard/sp.json (600) {tenant, appId, password, subscription}: a service principal with
+# Contributor on RG condor and Cost Management Reader on the subscription (fleet 82).
+set -euo pipefail
+sp=${AZ_SP:-$HOME/.config/azure-guard/sp.json}
+start=${AZ_CREDIT_START:-2026-12-13} end=${AZ_CREDIT_END:-2027-01-12} credit=${AZ_CREDIT:-200}
+margin=${AZ_MARGIN:-30} warn=${AZ_WARN:-150} rg=${AZ_RG:-condor}
+st=${XDG_STATE_HOME:-$HOME/.local/state}/chores/azure-guard.warned
+[[ -r $sp ]] || { echo "GUARD OFF: no $sp: Azure can bill the card unchecked (fleet 82)"; exit 75; }
+j() { jq -er "$1" "$sp"; }
+tok=$(curl -fsS -m30 https://login.microsoftonline.com/"$(j .tenant)"/oauth2/v2.0/token \
+  -d grant_type=client_credentials -d scope=https://management.azure.com/.default \
+  --data-urlencode client_id="$(j .appId)" --data-urlencode client_secret="$(j .password)" | jq -er .access_token) \
+  || { echo "GUARD OFF: no Azure token (secret expired? rotate the service principal)"; exit 75; }
+arm() { curl -fsS -m60 -H @<(printf 'Authorization: Bearer %s\n' "$tok") -H 'Content-Type: application/json' "$@"; }
+sub=https://management.azure.com/subscriptions/$(j .subscription)
+today=$(date +%F)
+cost=$(jq -n --arg f "$start" --arg t "$today" '{type: "ActualCost", timeframe: "Custom", timePeriod: {from: $f, to: $t},
+    dataset: {granularity: "None", aggregation: {c: {name: "Cost", function: "Sum"}}}}' |
+  arm -X POST --data-binary @- "$sub/providers/Microsoft.CostManagement/query?api-version=2023-11-01" |
+  jq -r '.properties.rows[0][0] // 0') || { echo "GUARD OFF: cost query failed"; exit 75; }
+left=$(jq -n "$credit - $cost")
+if jq -ne "$cost >= $credit - $margin" >/dev/null || [[ ! $today < $(date -d "$end -1 day" +%F) ]]; then
+  code=$(arm -o /dev/null -w '%{http_code}' -X DELETE "$sub/resourceGroups/$rg?api-version=2021-04-01" || true)
+  case $code in 202|200) echo "DELETED resource group $rg: cost \$$cost of \$$credit, credit ends $end"; exit 75 ;;
+                404) echo "nothing to guard: $rg gone; cost \$$cost of \$$credit"; exit 0 ;;
+                *) echo "DELETE $rg FAILED (HTTP $code): delete it in the portal NOW; cost \$$cost of \$$credit"; exit 75 ;; esac
+fi
+if jq -ne "$cost >= $warn" >/dev/null && [[ ! -e $st ]]; then
+  touch "$st"; echo "cost \$$cost of the \$$credit credit (\$$left left; deleted at \$$((credit - margin)) or $end)"; exit 75
+fi
+echo "ok: cost \$$cost of \$$credit since $start (\$$left left), credit ends $end"

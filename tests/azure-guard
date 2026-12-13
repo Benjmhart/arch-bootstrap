@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# tests/azure-guard -- chores/azure-guard: ok under the warning line, one warning at AZ_WARN, deletes RG condor within
+# AZ_MARGIN of the credit or a day before it expires, loud when it has no credentials. Fake curl; nothing reaches Azure.
+# Run: tests/azure-guard
+set -uo pipefail
+r=$(cd "$(dirname "$0")/.." && pwd)/chores/azure-guard/run.sh
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/bin" "$t/st/chores"
+echo '{"tenant":"t","appId":"a","password":"p","subscription":"s"}' > "$t/sp.json"
+cat > "$t/bin/curl" <<'C'
+#!/bin/bash
+case "$*" in *oauth2*) echo '{"access_token":"x"}' ;;
+  *CostManagement*) cat >/dev/null; echo "{\"properties\":{\"rows\":[[$COST,\"CAD\"]]}}" ;;
+  *DELETE*) echo deleted >> "$T/calls"; printf 202 ;; esac
+C
+chmod +x "$t/bin/curl"
+export T=$t XDG_STATE_HOME=$t/st AZ_SP=$t/sp.json PATH=$t/bin:$PATH
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+run() { rm -f "$t/calls"; out=$(env "$@" bash "$r"); rc=$?; }
+run COST=12.5;  check "ok under the line"      '[[ $rc == 0 && ! -e $t/calls && $out == ok:* ]]'
+run COST=160;   check "warns once at 150"      '[[ $rc == 75 && $out == *"\$40 left"* ]]'
+run COST=165;   check "warns only once"        '[[ $rc == 0 ]]'
+run COST=171;   check "deletes within margin"  '[[ $rc == 75 && -e $t/calls && $out == DELETED* ]]'
+run COST=5 AZ_CREDIT_END="$(date -d tomorrow +%F)"; check "deletes a day before expiry" '[[ $rc == 75 && -e $t/calls ]]'
+run COST=5 AZ_SP=/nonexistent; check "loud without credentials" '[[ $rc == 75 && $out == "GUARD OFF"* ]]'
+echo "$pass passed, $fail failed"; (( fail == 0 ))

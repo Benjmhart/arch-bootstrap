@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly on micro: delete the Azure condor VMs before the credit ends (arch-bootstrap chores/azure-guard)
+
+[Timer]
+OnBootSec=5min
+OnCalendar=*:35
+RandomizedDelaySec=60s
+Unit=chore@azure-guard.service
+
+[Install]
+WantedBy=timers.target
