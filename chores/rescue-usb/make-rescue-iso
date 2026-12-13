@@ -71,6 +71,9 @@ fi
 if [[ -n ${FLEET_SNAPSHOTS:-} && -s $FLEET_SNAPSHOTS ]]; then
   cp "$FLEET_SNAPSHOTS" "$tmp/snapshots"
   pseudo+=(-p "usr/local/share/fleet-snapshots f 644 0 0 cat $tmp/snapshots")
+  # micro's signatures over them (fleet stick writes FLEET_SNAPSHOTS.sig): snapshot-pick installs only a signed one.
+  if [[ -s $FLEET_SNAPSHOTS.sig ]]; then cp "$FLEET_SNAPSHOTS.sig" "$tmp/snapshots.sig"
+    pseudo+=(-p "usr/local/share/fleet-snapshots.sig f 644 0 0 cat $tmp/snapshots.sig"); fi
   read -r st sab _ < <(tail -1 "$tmp/snapshots")
   snap_line="Built on $(uname -n) from the approved snapshot of $(date -d "$st" '+%F %H:%M') (arch-bootstrap ${sab:0:7}); install.sh offers it first"
 else

@@ -11,6 +11,14 @@
 #               time and files (risky ones marked). Only listed when the network works. Picking Nk
 #               takes everything up to Nk.
 #   q           stop: nothing is changed.
+# micro's signature (fleet 70 step 5): `fleet stick` signs every approved snapshot into [snapshots file].sig, one
+# line "<ab> <dot> <sec> <base64 of the ssh-keygen -Y sign armor>", with micro's key, namespace fleet-snapshot (the
+# message fleet-apply checks). A pick installs only if its signature verifies against the key in this copy's
+# micro-signers, AND Ben first types the start of that key's fingerprint as micro shows it (`fleet status`): a stick
+# written elsewhere can carry any signers file. Anything else (a newer GitHub commit, a stick with no snapshots, a bad
+# signature) is refused unless Ben types UNSIGNED.
+# ponytail: this checks the stick's DATA, not its code: a stick whose tools were replaced can skip the check. Only a
+# stick written on micro and not written since is trusted; the fingerprint stops a swapped key or log on an honest one.
 # The copy is checked out at the choice (branch main). [out] gets "<ab> <dot> <sec>" of the snapshot,
 # which bootstrap.sh uses to pin its fresh dotfiles and secrets clones to the same snapshot.
 # Answers come from /dev/tty (SNAPSHOT_PICK_INPUT for tests).
@@ -18,11 +26,37 @@ set -euo pipefail
 export GIT_PAGER=cat PAGER=cat
 repo=${1:?usage: snapshot-pick <arch-bootstrap dir> [snapshots file] [out file]}
 snaps=${2:-} out=${3:-}
+sigs=${snaps:+$snaps.sig}
 g=(git -C "$repo")
 die() { echo "FAIL  $*" >&2; exit 1; }
 "${g[@]}" rev-parse -q --verify HEAD >/dev/null || die "$repo is not a git checkout"
 risk() { case $1 in bootstrap.sh|install.sh|tools/*|chores/*|pkglist*) echo "runs as root" ;; esac; }
 when() { date -d "$1" '+%F %H:%M' 2>/dev/null || echo "$1"; }
+
+# The key to check against, read before the checkout moves the tree; Ben confirms it (confirm_key) before it counts.
+key=$(grep -om1 'ssh-ed25519 [A-Za-z0-9+/=]*' "$repo/micro-signers" 2>/dev/null) || key=
+confirmed=
+confirm_key() {
+  [[ -n $confirmed ]] && return 0
+  local fp a; fp=$(ssh-keygen -lf /dev/stdin <<<"$key" | awk '{print $2}'); fp=${fp#SHA256:}
+  while :; do
+    printf "\nmicro's signing key: type the first 8 characters after SHA256: of the 'signing key' line of 'fleet status' ON MICRO (q = stop): "
+    IFS= read -r a <&3 || die "no answer"
+    [[ $a == [qQ] ]] && die "stopped: nothing changed"
+    [[ ${#a} -ge 8 && $fp == "$a"* ]] && { confirmed=1; echo "ok    the key on this stick is the one micro shows"; return 0; }
+    echo "  that does not match the key on this stick: check micro's screen again (q if it still differs: do not install)"
+  done
+}
+signed() {  # signed <ab> <dot> <sec>: micro's signature over exactly these three verifies against the confirmed key
+  local s d rc
+  [[ -n $key && -n $sigs && -s $sigs ]] || return 1
+  s=$(awk -v t="$1 $2 $3" '$1" "$2" "$3 == t { print $4; exit }' "$sigs"); [[ -n $s ]] || return 1
+  confirm_key
+  d=$(mktemp -d); printf 'micro namespaces="fleet-snapshot" %s\n' "$key" > "$d/signers"
+  base64 -d <<<"$s" > "$d/sig" 2>/dev/null
+  printf 'fleet-snapshot %s %s %s\n' "$1" "$2" "$3" | ssh-keygen -q -Y verify -f "$d/signers" -I micro -n fleet-snapshot -s "$d/sig" >/dev/null 2>&1
+  rc=$?; rm -rf "$d"; return $rc
+}
 
 lines=()
 [[ -n $snaps && -s $snaps ]] && mapfile -t lines < <(tac "$snaps")
@@ -70,14 +104,18 @@ while :; do
         line=${lines[ans-1]}; read -r _ pick _ <<<"$line"
         "${g[@]}" cat-file -e "$pick^{commit}" 2>/dev/null || { echo "  snapshot $ans's commit is not in this copy"; continue; } ;;
   esac
-  break
+  read -r _ _ dot sec _ <<<"${line:-x x x x}"
+  if [[ -n $line ]] && signed "$pick" "$dot" "$sec"; then echo "ok    snapshot ${pick:0:7} ${dot:0:7} ${sec:0:7} signed by micro"; break; fi
+  printf '\n!!! NOT SIGNED BY MICRO: arch-bootstrap %s. Nothing shows micro approved it; this stick or GitHub may be\n' "${pick:0:7}"
+  printf '!!! someone else'"'"'s. Install it anyway only if you know why. Type UNSIGNED to go on, anything else to choose again: '
+  IFS= read -r a <&3 || die "no answer"
+  [[ $a == UNSIGNED ]] && { echo "!!! installing an UNSIGNED snapshot (Ben typed UNSIGNED)"; break; }
 done
 
 "${g[@]}" checkout -q -B main "$pick" || die "cannot check out ${pick:0:7}"
 "${g[@]}" rev-parse -q --verify origin/main >/dev/null && "${g[@]}" branch -q --set-upstream-to=origin/main main
 echo "ok    arch-bootstrap at $("${g[@]}" log -1 --format='%h %s' HEAD)"
 if [[ -n $out && -n $line ]]; then
-  read -r _ _ dot sec _ <<<"$line"
   mkdir -p "$(dirname "$out")"; echo "$pick $dot $sec" > "$out"
   echo "ok    dotfiles ${dot:0:7} and secrets ${sec:0:7} will be pinned by bootstrap.sh ($out)"
 fi

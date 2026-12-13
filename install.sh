@@ -410,10 +410,11 @@ if [[ -f $bundle ]]; then
   arch-chroot /mnt chown -R "$user:$user" "/home/$user/projects"
   if pick=$(command -v snapshot-pick); then
     install -m 755 "$pick" /mnt/var/tmp/snapshot-pick
-    [[ -f /usr/local/share/fleet-snapshots ]] && install -m 644 /usr/local/share/fleet-snapshots /mnt/var/tmp/fleet-snapshots
+    for f in fleet-snapshots fleet-snapshots.sig; do   # .sig: micro's signatures, which snapshot-pick checks
+      if [[ -f /usr/local/share/$f ]]; then install -m 644 "/usr/local/share/$f" "/mnt/var/tmp/$f"; fi; done
     arch-chroot /mnt runuser -u "$user" -- /var/tmp/snapshot-pick "/home/$user/projects/arch-bootstrap" \
       /var/tmp/fleet-snapshots "/home/$user/.config/fleet/install-snapshot" || die "no starting commit chosen"
-    rm -f /mnt/var/tmp/snapshot-pick /mnt/var/tmp/fleet-snapshots
+    rm -f /mnt/var/tmp/snapshot-pick /mnt/var/tmp/fleet-snapshots /mnt/var/tmp/fleet-snapshots.sig
   fi
 fi
 

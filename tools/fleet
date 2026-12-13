@@ -1159,6 +1159,7 @@ status)
     printf '%-14s %s\n' "$h" "$st"
   done
   if [[ -s $SNAPS ]]; then read -r t a d s _ < <(tail -1 "$SNAPS"); echo "approved       ${a:0:7} ${d:0:7} ${s:0:7} $t"; else echo "approved       none yet"; fi
+  echo "signing key    $(ssh-keygen -lf "$SIGNKEY.pub" 2>/dev/null | awk '{print $2}')   (the rescue installer asks for its start)"
   repos_report
   ;;
 preflight)
@@ -1318,6 +1319,12 @@ stick)
     [[ $a == ERASE ]] || die "left $disk alone"
     sudo ventoy -i "$disk" || die "ventoy install failed on $disk"
   fi
+  # Every approved snapshot signed for the stick (fleet 70 step 5): snapshot-pick installs only a signed one, against the
+  # key whose fingerprint Ben confirms from `fleet status`.
+  while read -r _ a d s _; do printf '%s %s %s %s\n' "$a" "$d" "$s" "$(snap_sign "$a" "$d" "$s" | base64 -w0)"; done < "$SNAPS" > "$SNAPS.sig.new" \
+    && ! grep -qv '^[0-9a-f]\{40\} [0-9a-f]\{40\} [0-9a-f]\{40\} [A-Za-z0-9+/=]\{100,\}$' "$SNAPS.sig.new" \
+    && mv "$SNAPS.sig.new" "$SNAPS.sig" || die "could not sign the snapshots with $SIGNKEY"
+  echo "the installer will ask for micro's key: $(ssh-keygen -lf "$SIGNKEY.pub" | awk '{print $2}') (also in fleet status)"
   echo "making the rescue stick on $SELF from the snapshot approved $t (arch-bootstrap ${ab:0:7}) on $disk"
   # Build from a throwaway worktree AT the approved commit, never from the live checkout: on
   # 2026-10-08 a commit made in micro's checkout mid-build put an unreviewed install.sh onto the
