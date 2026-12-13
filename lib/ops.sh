@@ -107,6 +107,9 @@ declare -A SECRET_NAMES=(
   [gitlab_ci]="GitLab token ci-condor (personal access token, scope read_api only; beast-arch)"
   [gh_mlabs]="GitHub token ci-condor for mlabs-haskell (confluence-consist: Actions read, Administration read/write)"
   [kuma]="Uptime Kuma password (user admin, https://status.tail3f0ec6.ts.net; AutoKuma logs in with it)"
+  [openrouter]="OpenRouter API key 'bench free-llm' (beast-arch free-llm workbench, opencode)"
+  [cloudflare_ai]="Cloudflare API token, template Workers AI (beast-arch free-llm workbench, opencode)"
+  [groq]="Groq API key 'bench free-llm' (beast-arch free-llm workbench, opencode; free tier)"
 )
 declare -A _SECRET=()
 
