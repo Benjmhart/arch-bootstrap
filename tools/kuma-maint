@@ -15,6 +15,9 @@ nq() { local s; for s in $(sed -n 's/^NOMAD_SERVERS="\(.*\)".*/\1/p' "$SECRETS/a
 args=$(nq var/nomad/jobs | jq -ce --arg m "$mode" --arg t "$title" --argjson h "$hours" \
   '{u: .Items.kuma_user, p: .Items.kuma_password, mode: $m, title: $t, hours: $h} | select(.u and .p)') ||
   { echo "kuma-maint: no Kuma login in Nomad variable nomad/jobs" >&2; exit 1; }
+# One retry: 2026-12-13 00:11 Kuma took the socket but never saw the login (fleet-reboot ran with no window); "on"
+# deletes its own title first, so a second run is safe.
+kuma() {
 { printf 'const A = %s;\n' "$args"; cat <<'JS'
 const io = require("/app/node_modules/socket.io-client");
 const s = io("http://127.0.0.1:3001", { transports: ["websocket"], reconnection: false });
@@ -46,3 +49,5 @@ async function go() {
 JS
 } | ssh -o BatchMode=yes -o ConnectTimeout=6 "${KUMA_HOST:-media-center}" \
   'c=$(docker ps --format "{{.Names}}" | grep -m1 "^uptime-kuma-") && exec docker exec -i "$c" node -'
+}
+kuma || { echo "kuma-maint: trying once more" >&2; sleep 5; kuma; }
