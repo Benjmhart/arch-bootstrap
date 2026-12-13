@@ -150,6 +150,22 @@ job "uptime-kuma" {
         destination = "local/monitors/umami.json"
       }
       template {
+        # Public route (Cloudflare Tunnel, fleet 77): no proxy, so it checks the path visitors take.
+        data        = <<-JSON
+          {"type": "http", "name": "cal.devproductive.dev", "url": "https://cal.devproductive.dev", "interval": 60,
+           "notification_id_list": {"1": true} }
+        JSON
+        destination = "local/monitors/cal-public.json"
+      }
+      template {
+        # Public route (Cloudflare Tunnel, fleet 77): no proxy, so it checks the path visitors take.
+        data        = <<-JSON
+          {"type": "http", "name": "stats.devproductive.dev", "url": "https://stats.devproductive.dev", "interval": 60,
+           "notification_id_list": {"1": true} }
+        JSON
+        destination = "local/monitors/stats-public.json"
+      }
+      template {
         data        = <<-JSON
           {"type": "http", "name": "status.tail3f0ec6.ts.net", "url": "https://status.tail3f0ec6.ts.net", "interval": 60,
            "proxy_id": 1, "notification_id_list": {"1": true} }

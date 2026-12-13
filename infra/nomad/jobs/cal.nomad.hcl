@@ -1,10 +1,11 @@
-# cal (fleet 77, Ben 2026-12-10: "i'd like a self-hosted cal.diy at a minimum"): cal.diy at https://cal.tail3f0ec6.ts.net.
+# cal (fleet 77, Ben 2026-12-10: "i'd like a self-hosted cal.diy at a minimum"): cal.diy at https://cal.devproductive.dev
+# (Cloudflare Tunnel, cloudflared sidecar) and, tailnet-only, https://cal.tail3f0ec6.ts.net.
 # Image: ghcr.io/benjmhart/cal.diy, built and patched by github.com/Benjmhart/cal-diy-image (upstream ae027bb + the open
 # upstream security PRs; boot-tested and Trivy-gated in its CI), pinned by digest.
 # One network namespace, owned by the postgres task: postgres and cal listen on 127.0.0.1 only (not on the docker
 # bridge), the tailscale sidecar (node "cal", tag:public: reaches nothing on the tailnet) serves cal's port over HTTPS.
-# Funnel (the internet) is ON since 2026-12-12, after Ben made the admin account (/auth/setup) and signups were
-# disabled (feature flag disable-signup). Needs: the Nomad variable nomad/jobs ts_public_key (Ben made it) and nomad/jobs/cal
+# Funnel was on 2026-12-12 (after Ben made the admin and signups were disabled: feature flag disable-signup) until the
+# tunnel replaced it the same day. Needs: the Nomad variable nomad/jobs ts_public_key (Ben made it) and nomad/jobs/cal
 # (db_password, nextauth_secret, encryption_key, cron_api_key; written by micro). Data: docker volume cal-postgres; an
 # hourly pg_dump into volume cal-dumps, which service-backup carries (the raw cluster files are not backed up).
 job "cal" {
@@ -66,10 +67,10 @@ job "cal" {
         HOSTNAME                  = "127.0.0.1" # Next's server binds here: only this namespace (the sidecar) reaches it
         PORT                      = "3000"
         DATABASE_HOST             = "127.0.0.1:5432"
-        NEXT_PUBLIC_WEBAPP_URL    = "https://cal.tail3f0ec6.ts.net"
-        NEXT_PUBLIC_WEBSITE_URL   = "https://cal.tail3f0ec6.ts.net"
-        NEXTAUTH_URL              = "https://cal.tail3f0ec6.ts.net"
-        ALLOWED_HOSTNAMES         = "\"cal.tail3f0ec6.ts.net\""
+        NEXT_PUBLIC_WEBAPP_URL    = "https://cal.devproductive.dev"
+        NEXT_PUBLIC_WEBSITE_URL   = "https://cal.devproductive.dev"
+        NEXTAUTH_URL              = "https://cal.devproductive.dev"
+        ALLOWED_HOSTNAMES         = "\"cal.devproductive.dev\",\"cal.tail3f0ec6.ts.net\""
         CALCOM_TELEMETRY_DISABLED = "1"
         NODE_OPTIONS              = "--max-old-space-size=1024"
       }
@@ -117,6 +118,33 @@ job "cal" {
         memory = 128
       }
     }
+    task "cloudflared" {
+      # Public route (fleet 77, Ben 2026-12-12: subdomains approved): Cloudflare Tunnel cal 1a763426, remotely managed (ingress
+      # cal.devproductive.dev -> http://127.0.0.1:3000, set by micro over the API). Connects out only; reaches only this namespace.
+      driver = "docker"
+      lifecycle {
+        hook    = "poststart"
+        sidecar = true
+      }
+      config {
+        image           = "cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254"
+        args            = ["tunnel", "--no-autoupdate", "run"]
+        network_mode    = "container:postgres-${NOMAD_ALLOC_ID}"
+        readonly_rootfs = true
+        cap_drop        = ["ALL"]
+        security_opt    = ["no-new-privileges"]
+        pids_limit      = 64
+      }
+      template {
+        data        = "{{ with nomadVar \"nomad/jobs/cal\" }}TUNNEL_TOKEN={{ .cf_tunnel_token }}{{ end }}"
+        destination = "secrets/cf.env"
+        env         = true
+      }
+      resources {
+        cpu    = 100
+        memory = 128
+      }
+    }
     task "tailscale" {
       driver = "docker"
       lifecycle {
@@ -144,11 +172,10 @@ job "cal" {
         env         = true
       }
       template {
-        # Funnel on (Ben 2026-12-12 errand 7383: admin made; disable-signup on: POST /api/auth/signup answers 403 "Signup is disabled", checked from micro; the /signup page still draws its form).
+        # Tailnet only: Funnel off since the tunnel (2026-12-12). disable-signup on: POST /api/auth/signup -> 403.
         data        = <<-JSON
           {"TCP": {"443": {"HTTPS": true}},
-           "Web": {"$${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}},
-           "AllowFunnel": {"$${TS_CERT_DOMAIN}:443": true}}
+           "Web": {"$${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}}
         JSON
         destination = "local/serve.json"
       }
