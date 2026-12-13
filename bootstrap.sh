@@ -6510,8 +6510,20 @@ data_dir = \"/var/lib/castiron\"
   local started=0
   if ! systemctl is-enabled --quiet castiron 2>/dev/null; then
     run sudo systemctl enable --now castiron && did "castiron enabled and started"; started=1
-  elif (( changed )) || ! systemctl is-active --quiet castiron; then
+  elif ! systemctl is-active --quiet castiron; then
     run sudo systemctl restart castiron && did "castiron restarted"; started=1
+  elif (( changed )); then
+    # Never restart under a viewer (castiron owner rule, as tools/castiron-deploy's busy()): when something is playing,
+    # a transient unit restarts castiron once nothing is (10 s poll, 12 h cap), and this fpush goes on.
+    local a=${listen%% *} busy
+    busy="$bin --server http://$a:8420 --token-file $HOME/.castiron-token --json playback list 2>/dev/null | grep -Eq '\"state\":\"(starting|playing|paused)\"'"
+    if [[ -r $HOME/.castiron-token ]] && bash -c "$busy"; then
+      run sudo systemd-run --unit=castiron-restart-when-idle --collect /bin/bash -c \
+        "w=0; while $busy && (( w < 43200 )); do sleep 10; w=\$((w + 10)); done; systemctl restart castiron" \
+        && warn "castiron: something is playing -- restart deferred until idle (castiron-restart-when-idle.service)"
+    else
+      run sudo systemctl restart castiron && did "castiron restarted"; started=1
+    fi
   else
     ok "castiron ${pin:0:7} running (listen: $listen)"
   fi
