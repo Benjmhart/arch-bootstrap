@@ -18,7 +18,7 @@
 # micro reaches it (ssh). The user-data carries one secret: a one-off, pre-approved tag:ci auth key, valid 1 h, made
 # here through the Tailscale API (the OAuth client in ~/.config/tailscale/terraform-oauth). Provider metadata keeps
 # user-data readable inside the VM for its life; the key is spent at the first `tailscale up`.
-# Login: ben, by micro's no-touch YubiKey keys (the ones fpush uses); sudo without a password (no password exists;
+# Login: ben, by micro's no-touch YubiKey keys (the ones fpush uses; no-touch-required, else sshd refuses them); sudo without a password (no password exists;
 # ssh is key-only). Public ssh closes once the node is on the tailnet (firewalld: tailscale0 trusted, public zone
 # without ssh). A node is deleted at the provider; then `tailscale` admin: remove the machine.
 set -euo pipefail
@@ -27,7 +27,8 @@ CM=100.111.215.53   # beast-arch, the central manager (bootstrap.conf CONDOR_CM)
 die() { echo "cloud-condor: $*" >&2; exit 1; }
 cmd=${1:-} name=${2:-}
 [[ $name =~ ^[a-z][a-z0-9-]{1,30}$ ]] || die "usage: cloud-condor user-data|run-command|setup|token NAME (lowercase tailnet name)"
-node() { ssh -o BatchMode=yes -i ~/.ssh/id_ed25519_sk_nt_38672389 "ben@$name" "$@"; }
+# accept-new: a new node has no known_hosts entry yet; the tailnet (signed by Ben) already vouches for who answers.
+node() { ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -i ~/.ssh/id_ed25519_sk_nt_38672389 "ben@$name" "$@"; }
 
 # The node's first-boot steps (cloud-config runcmd, or run-command's script), one shell line each, no single quotes.
 # /etc/condor/cloud-node: condor/desk-busy reads it (no desk here, never busy).
@@ -62,15 +63,15 @@ user-data|run-command)
       echo 'id ben >/dev/null 2>&1 || useradd -m -s /bin/bash ben; passwd -l ben >/dev/null'
       echo 'echo "ben ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/90-ben && chmod 440 /etc/sudoers.d/90-ben'
       echo 'install -d -m 700 -o ben -g ben ~ben/.ssh && cat > ~ben/.ssh/authorized_keys <<KEYS'
-      cat ~/.ssh/id_ed25519_sk_nt_*.pub; echo KEYS
-      echo 'chown ben:ben ~ben/.ssh/authorized_keys && chmod 600 ~ben/.ssh/authorized_keys'
+      sed 's/^/no-touch-required /' ~/.ssh/id_ed25519_sk_nt_*.pub; echo KEYS
+      echo 'chown ben:ben ~ben/.ssh/authorized_keys && chmod 600 ~ben/.ssh/authorized_keys && restorecon -R ~ben/.ssh'   # SELinux: sshd reads only ssh_home_t
       steps
       # shellcheck disable=SC2016 # expands on the node
       echo 'echo "cloud-condor: $(hostname) on the tailnet as $(tailscale ip -4)"'
     } > "$f"
     echo "$f: run it as root on the VM (Azure: Run command > RunShellScript), then delete the file."
   else f=~/.cache/cloud-condor/$name.yaml
-  keys=$(cat ~/.ssh/id_ed25519_sk_nt_*.pub | sed 's/^/      - /')
+  keys=$(cat ~/.ssh/id_ed25519_sk_nt_*.pub | sed 's/^/      - no-touch-required /')
   cat > "$f" <<EOF
 #cloud-config
 # cloud-condor user-data for $name (arch-bootstrap tools/cloud-condor). Holds a one-off tailnet key: do not keep it.
