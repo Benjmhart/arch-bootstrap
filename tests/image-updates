@@ -20,7 +20,7 @@ check("digest pin", iu.split("ghcr.io/o/r:1.2@sha256:ab12") == ("ghcr.io", "o/r"
 
 d = tempfile.mkdtemp()
 open(os.path.join(d, "a.nomad.hcl"), "w").write('task "x" {\n  config {\n    image = "ghcr.io/o/app:1.2.0"\n  }\n}\n')
-open(os.path.join(d, "b.nomad.hcl"), "w").write('    image        = "u/kuma:2.0.0-alpine"\n    image = "gone/img:1.0"\n')
+open(os.path.join(d, "b.nomad.hcl"), "w").write('    image        = "u/kuma:2.0.0-alpine@sha256:old"\n    image = "gone/img:1.0"\n')
 def get(url, token=None):
     if "ghcr.io/token" in url: return {"token": "t"}, ""
     if "tags/list" in url and "last=" not in url: return {"tags": ["1.2.0", "1.3.0"]}, '</v2/o/app/tags/list?last=1.3.0&n=1000>; rel="next"'
@@ -28,15 +28,17 @@ def get(url, token=None):
     if "u/kuma/tags" in url: return {"results": [{"name": "2.0.1-alpine"}, {"name": "2.0.1"}]}, ""
     if "releases/tags/v1.4.0" in url: return {"html_url": "https://github.com/o/app/releases/tag/v1.4.0", "body": "Fixes CVE-2026-1234 in the parser"}, ""
     raise OSError("404")
+iu.digest = lambda host, path, tag: f"sha256:new-{path}-{tag}"
 iu.get, iu.JOBS, iu.REPORT = get, d, os.path.join(d, "out/image-updates.md")
 rc = iu.main(); r = open(iu.REPORT).read()
-check("report: count, both bumps, all ghcr pages read", rc == 0 and r.startswith("# Image updates: 2 ") and "- a.nomad.hcl: ghcr.io/o/app:1.2.0 -> 1.4.0  notes: https://github.com/o/app/releases/tag/v1.4.0" in r and "u/kuma:2.0.0-alpine -> 2.0.1-alpine" in r)
+check("report: count, both bumps, all ghcr pages read", rc == 0 and r.startswith("# Image updates: 2 ") and "- a.nomad.hcl: ghcr.io/o/app:1.2.0 -> 1.4.0  notes: https://github.com/o/app/releases/tag/v1.4.0" in r and "u/kuma:2.0.0-alpine@sha256:old -> 2.0.1-alpine" in r)
 check("...a security mention quoted", "SECURITY: ...Fixes CVE-2026-1234" in r)
 check("...no release on GitHub: the registry's tag page", "notes: https://hub.docker.com/r/u/kuma/tags?name=2.0.1-alpine" in r)
 check("...an image that cannot be checked: listed, not fatal", "- gone/img:1.0: not checked" in r)
 sys.argv.append("--bump"); iu.main(); sys.argv.remove("--bump")
 a = open(os.path.join(d, "a.nomad.hcl")).read()
 check("--bump: the newer tag written, the rest of the file kept", '"ghcr.io/o/app:1.4.0"' in a and "1.2.0" not in a and len(a) > 40)
+check("--bump: a digest pin gets the new tag's digest", '"u/kuma:2.0.1-alpine@sha256:new-u/kuma-2.0.1-alpine"' in open(os.path.join(d, "b.nomad.hcl")).read())
 check("--bump: then nothing left to bump", iu.main() == 0 and open(iu.REPORT).read().startswith("# Image updates: 0 "))
 iu.get = lambda *a, **k: (_ for _ in ()).throw(OSError("offline"))
 check("every image unreachable: exit 1", iu.main() == 1)

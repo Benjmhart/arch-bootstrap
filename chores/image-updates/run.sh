@@ -64,6 +64,17 @@ def tags(host, path):
     raise ValueError(f"registry {host} not supported")
 
 
+def digest(host, path, tag):
+    """The manifest digest the registry serves for tag (the multi-arch index where there is one)."""
+    reg, auth = ("registry-1.docker.io", f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{path}:pull") \
+        if host == "docker.io" else (host, f"https://{host}/token?scope=repository:{path}:pull")
+    req = urllib.request.Request(f"https://{reg}/v2/{path}/manifests/{tag}", method="HEAD", headers={
+        "Authorization": f"Bearer {get(auth)[0]['token']}", "Accept": ", ".join(f"application/vnd.{t}+json" for t in (
+            "oci.image.index.v1", "docker.distribution.manifest.list.v2", "oci.image.manifest.v1", "docker.distribution.manifest.v2"))})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.headers["Docker-Content-Digest"]
+
+
 def notes(host, path, tag):
     """(link, security mention) from the GitHub release named like the tag, guessing the repo from the image path."""
     if path.startswith("library/"):
@@ -89,6 +100,8 @@ def main():
         try:
             host, path, cur = split(ref)
             new = newest(cur, tags(host, path), major=path.rsplit("/", 1)[-1] in ("postgres", "mariadb", "mysql"))
+            # a digest pin (tag@sha256:...) stays pinned: the new tag with its own digest (2026-12-13: was the old digest cut short)
+            bumped = new and ref.split("@")[0][:-len(cur)] + new + ("@" + digest(host, path, new) if "@" in ref and "--bump" in sys.argv else "")
         except Exception as e:
             errors.append(f"- {ref}: not checked ({e})")
             continue
@@ -97,7 +110,7 @@ def main():
                 for f in files:
                     p = os.path.join(JOBS, f)
                     text = open(p).read()   # read before open(p, "w") truncates it
-                    open(p, "w").write(text.replace(f'"{ref}"', f'"{ref[:-len(cur)]}{new}"'))
+                    open(p, "w").write(text.replace(f'"{ref}"', f'"{bumped}"'))
             link, sec = notes(host, path, new)
             lines.append(f"- {', '.join(files)}: {ref} -> {new}  notes: {link}" + (f"\n  SECURITY: ...{sec}..." if sec else ""))
     n = len(lines)
