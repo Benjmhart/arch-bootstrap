@@ -11,7 +11,7 @@ cat > "$t/bin/curl" <<'C'
 #!/bin/bash
 case "$*" in *oauth2*) echo '{"access_token":"x"}' ;;
   *CostManagement*) cat >/dev/null; echo "{\"properties\":{\"rows\":[[$COST,\"CAD\"]]}}" ;;
-  *DELETE*) echo deleted >> "$T/calls"; printf 202 ;; esac
+  *DELETE*) echo "$*" >> "$T/calls"; printf 202 ;; esac
 C
 chmod +x "$t/bin/curl"
 export T=$t XDG_STATE_HOME=$t/st AZ_SP=$t/sp.json PATH=$t/bin:$PATH
@@ -23,5 +23,8 @@ run COST=160;   check "warns once at 150"      '[[ $rc == 75 && $out == *"\$40 l
 run COST=165;   check "warns only once"        '[[ $rc == 0 ]]'
 run COST=171;   check "deletes within margin"  '[[ $rc == 75 && -e $t/calls && $out == DELETED* ]]'
 run COST=5 AZ_CREDIT_END="$(date -d tomorrow +%F)"; check "deletes a day before expiry" '[[ $rc == 75 && -e $t/calls ]]'
+run COST=171; check "deletes RG condor by default" 'grep -q resourceGroups/condor? "$t/calls"'
+jq '.rg = "az1-rg"' "$t/sp.json" > "$t/sp2.json"
+run COST=171 AZ_SP="$t/sp2.json"; check "deletes the RG named in sp.json" 'grep -q resourceGroups/az1-rg? "$t/calls"'
 run COST=5 AZ_SP=/nonexistent; check "loud without credentials" '[[ $rc == 75 && $out == "GUARD OFF"* ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))
