@@ -13,7 +13,7 @@ cbonsai                              6a643ecb56b91b3ef5f54f4fbfd69c9745b8437c   
 dracula-gtk-theme                    3f4c6f263e23a97a63e5be911474541053946456
 eww                                  756d212e04e2909b7408f33a8fee16e186d38aa5   # only: micro,beast-arch,carbon,media-center   # the dashboard (fleet 28, Ben 2026-11-14); PKGBUILD read: signed upstream commit (validpgpkeys, verified) + b2sums
 espanso-x11                          f66257bbb59116dea6d002ab486be930c06c6d19 espanso
-google-chrome                        7c25632cb82024cfbd1ded27afb7794ca88d6e88   # not: media-center
+google-chrome                        43e5959787a0282ed0cf9eaba5f4338aca029902   # not: media-center
 google-cloud-cli                     bc1fadc9de32d2f5f21dd94df021e85970542170   # only: beast-arch   # gcloud for the GCP credits (fleet 82, Ben 2026-12-13 "get it on the bootstrap"); PKGBUILD read: Google's tarball + sha256, system python; the split's gke-auth-plugin half runs `gcloud components install` at build (Google's server, HTTPS, not checksummed here; not installed)
 handy-bin                            f7d6f29052701da5aeb52c9586463b2117fabecd
 # surfboard's Quadro M600M (Maxwell): the 580xx legacy driver, utils before the DKMS module and lib32 (both depend
@@ -52,7 +52,7 @@ rtk-bin                              8f81609ce67b2a267cef67546f796514cd0a3fe3   
 python-sqlite-fts4                   5d1cb7398ac1b34b58922afb6c678246c7577e64   # only: beast-arch
 python-click-default-group           2b3f6b3b813a9400adc36f1664f65cecdd5c4c4b   # only: beast-arch
 python-condense-json                 3338d465eda89d918846d471bb3847b242055435   # only: beast-arch
-sqlite-utils                         8fdfb02444f754c3be499bd06b9b972c564f5d19   # only: beast-arch
+sqlite-utils                         695fa0a01b3bb337428391402af1ad257bdc828d   # only: beast-arch
 python-llm                           45ad2494efbe3fbe7ae240924260c8a9155d4ac3   # only: beast-arch
 python-ollama                        22d82a0b8937f2f78a121e7091f576ac66c7b7c9   # only: beast-arch
 python-llm-ollama                    1d556ff6846a8f8df2e75f53a8910bb279b07381   # only: beast-arch
@@ -82,7 +82,7 @@ taisei                               0d962abac0d81077b00c1e4189891f8089a4439d   
 # the dotfiles' pdf-text Read hook OCRs a scanned PDF and hands the agent pdftotext's text. PyPI sdist + sha256; its
 # install hook only echoes. python-fpdf2 (its one AUR dependency): PyPI sdist + sha256, no hooks. Where agents run.
 python-fpdf2                         b9d3b8f9c50f183ed4006f12b4e8ae47c53fa0f7   # only: beast-arch,carbon,micro
-ocrmypdf                             e516dfdec187629aa0891edfeacbc449be542518   # only: beast-arch,carbon,micro
+ocrmypdf                             b808e6c290a1cd3d5c8bd3cb455bb48906673af6   # only: beast-arch,carbon,micro
 # Tales of Maj'Eyal 1.7.6 (Ben 2026-11-28: a roguelike with auto-explore, after Brogue). te4.org's source tarball +
 # sha256; two build-only patches (premake defines, C23 bool); a launcher script, no install hooks. Container build OK.
 tome4                                26de10f03f01532cfa4baddbb9c42d97422e7a22   # not: media-center
@@ -104,7 +104,7 @@ powder-toy                           dbfee5bad4268d48293355f34004017f47be5e6f   
 beszel-agent-bin                     89480b6c22f64a99fe1f3378307c59fabdfc86ec   # Beszel agent (Ben 2026-12-10, fleet 39); PKGBUILD read 2026-12-11: GitHub release tarball, sha256-pinned; unit hardened by setup_beszel_agent
 # Zen browser 1.25.1b (Ben 2026-12-12, fleet 67: replaces Rambox; "lets just enable firefox sync in zen browser then"):
 # PKGBUILD read 2026-12-07 (beast-arch $OPS zen-trial): GitHub release tarball, sha256-pinned; DisableAppUpdate policy.
-zen-browser-bin                      b7697508f96d13d1f0c177d3704701b4fe271f2e   # only: beast-arch,carbon
+zen-browser-bin                      98764ca9b1d194993dcb81fbfc22fd3d16a33bce   # only: beast-arch,carbon
 # Workbench tools (orchestrator briefs/workbenches-2026-12-13.md; run sandboxed by dotfiles `bench`, bwrap). PKGBUILDs
 # read 2026-12-13: vendor tarballs from the vendor's own download host (prod.download.cli.kiro.dev, downloads.cursor.com),
 # sha256/b2 pinned. cursor-cli's patch only blocks self-update. Pins are the newest past the 3-day cooldown.
