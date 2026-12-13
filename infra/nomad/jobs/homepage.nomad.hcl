@@ -66,6 +66,9 @@ job "homepage" {
               - Umami:
                   href: https://umami.tail3f0ec6.ts.net
                   description: site analytics
+              - Stirling PDF:
+                  href: https://pdf.tail3f0ec6.ts.net
+                  description: PDF tools: merge, split, OCR, convert
         YAML
       }
       resources {
