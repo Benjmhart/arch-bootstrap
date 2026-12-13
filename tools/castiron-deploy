@@ -19,7 +19,7 @@ REPO=git@github-castiron:Benjmhart/castiron.git
 BIN=/usr/local/bin/castiron
 CONF=/etc/castiron/castiron.toml
 DATA=/var/lib/castiron
-HEALTH=http://192.168.1.90:8420/api/v1/status
+HEALTH=http://192.168.1.90:8420/api/v1/health
 LOG=/var/log/castiron-deploy.log
 as_ben() { runuser -u ben -- env -i HOME=/home/ben USER=ben LOGNAME=ben PATH=/usr/local/bin:/usr/bin:/bin "$@"; }
 
@@ -57,7 +57,7 @@ as_ben "$new" --version
 TOKEN=/home/ben/.castiron-token
 busy() {
   [[ -r $TOKEN ]] || return 1
-  as_ben "$BIN" --server "${HEALTH%/api/v1/status}" --token-file "$TOKEN" --json playback list 2>/dev/null \
+  as_ben "$BIN" --server "${HEALTH%/api/v1/health}" --token-file "$TOKEN" --json playback list 2>/dev/null \
     | grep -Eq '"state":"(starting|playing|paused)"'
 }
 waited=0

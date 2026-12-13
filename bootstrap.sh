@@ -6490,6 +6490,11 @@ ExecStartPre=/usr/bin/timeout 60 /bin/sh -c 'for a in $listen; do until ip -o ad
 listen = [$(printf '"%s", ' $listen | sed 's/, $//')]
 port = 8420
 
+[auth]
+# Reads need a token too (castiron decide, Ben 2026-12-13); tokenless: GET /api/v1/health, GET /api/v1/access,
+# POST /api/v1/access/session; /stream/ URLs carry their own token. Health checks here use /api/v1/health.
+reads = \"token\"
+
 [paths]
 data_dir = \"/var/lib/castiron\"
 
@@ -6514,7 +6519,7 @@ data_dir = \"/var/lib/castiron\"
   # 16:14 fpush's verify ran inside that window and failed both API checks on a healthy server. Wait for the API here.
   if (( started && ! DRY_RUN )); then
     local a=${listen%% *} t0=$SECONDS
-    if timeout 120 bash -c "until curl -fsS -m 2 http://$a:8420/api/v1/status >/dev/null 2>&1; do sleep 1; done"; then
+    if timeout 120 bash -c "until curl -fsS -m 2 http://$a:8420/api/v1/health >/dev/null 2>&1; do sleep 1; done"; then
       ok "castiron answering on $a:8420 after $(( SECONDS - t0 ))s"
     else
       warn "castiron did not answer on $a:8420 within 120 s -- see: journalctl -u castiron"
@@ -8083,7 +8088,7 @@ stage_verify() {
   if castiron_here; then   # media-center 7: the service, the API on the LAN, and H14 (nothing on 8420 but these)
     local ca; ca=$(castiron_listen) || true
     check "castiron service active"                       "systemctl is-active --quiet castiron"
-    check "castiron answers GET /api/v1/status on ${ca%% *}" "curl -fsS -m 5 http://${ca%% *}:8420/api/v1/status"
+    check "castiron answers GET /api/v1/health on ${ca%% *}" "curl -fsS -m 5 http://${ca%% *}:8420/api/v1/health"
     check "castiron listens on exactly: ${ca:-?} (H14)" \
       "[ -n '$ca' ] && [ \"\$(ss -Htln 'sport = :8420' | awk '{ sub(/:8420\$/, \"\", \$4); print \$4 }' | sort | xargs)\" = \"\$(printf '%s\n' $ca | sort | xargs)\" ]"
   fi
