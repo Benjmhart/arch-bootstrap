@@ -112,6 +112,9 @@ sed 's#^RELEASE_DIR *=.*#RELEASE_DIR = /opt/condor/usr#; s#^LOCAL_CONFIG_DIR *=.
   # CI jobs at once (each asks 4 CPUs, 8 GB): beast-arch (16 CPUs) ran three repo runners side by side before HTCondor;
   # one slot made every repo's jobs queue behind each other (2026-12-04, fleet 64). The laptops: one.
   echo "MACHINE_RESOURCE_CiSlots = $ncis"
+  # The RX 580 for queued GPU jobs (fleet-run --gpu: request_Rx580 = 1), only while nobody is at the desk: it drives
+  # Ben's screens (fleet 82, Ben 2026-12-13). /dev/dri/renderD128 is 0666, so a job as ben or nobody can open it.
+  [ "$h" = beast-arch ] && echo "MACHINE_RESOURCE_Rx580 = 1"
   [ -n "$cimem" ] && echo "MEMORY = $cimem"
   echo "STARTD_ATTRS = \$(STARTD_ATTRS) FleetHost HasKVM HasTestVMs HasCI"
   cat <<'POL'
@@ -121,17 +124,20 @@ STARTD_CRON_DESK_ARGS = /run/condor-desk/busy
 STARTD_CRON_DESK_PERIOD = 5s
 STARTD_CRON_DESK_MODE = periodic
 FleetTimer = (time() - EnteredCurrentActivity)
-WANT_SUSPEND = (TARGET.IsCI =!= True)
+# A GPU job (request_Rx580) starts only with the desk idle and is vacated, not suspended, the moment it is not: a
+# stopped process would keep its VRAM while Ben games (fleet 82, Ben 2026-12-13). Vacated = back to the queue.
+FleetGpuJob = ((TARGET.RequestRx580 > 0) =?= True)
+WANT_SUSPEND = (TARGET.IsCI =!= True) && ($(FleetGpuJob) =!= True)
 WANT_VACATE = True
 # At the desk (soft busy): CI starts only while no other CI job runs here (TotalSlotCiSlots - CiSlots = in use), so a
 # present Ben shares the machine with one CI job, not three (fleet 39, Ben 2026-12-07; beast-arch load 377 at 21:17).
 # Agents' builds and tests (fleet-run, +FleetRun) start at the desk too, as CI does, and suspend only for a hard reason (a
 # game): they run in ci.slice under the same memory budget and yield the CPU to Ben (fleet 64, Ben 2026-12-07: "let's
 # get this working": agents' heavy work goes through HTCondor, so it waits for the desk no more than CI does).
-START = (DeskBusy =!= True) || ((DeskHard =!= True) && ((TARGET.FleetRun =?= True) || ((TARGET.IsCI =?= True) && ((TotalSlotCiSlots - CiSlots) < 1))))
+START = ((DeskBusy =!= True) || ((DeskHard =!= True) && ((TARGET.FleetRun =?= True) || ((TARGET.IsCI =?= True) && ((TotalSlotCiSlots - CiSlots) < 1))))) && ((DeskBusy =!= True) || ($(FleetGpuJob) =!= True))
 SUSPEND = (DeskBusy =?= True) && (TARGET.IsCI =!= True) && ((TARGET.FleetRun =!= True) || (DeskHard =?= True))
 CONTINUE = (DeskBusy =!= True) && ($(FleetTimer) > 300)
-PREEMPT = (Activity == "Suspended") && ($(FleetTimer) > 1800)
+PREEMPT = ((Activity == "Suspended") && ($(FleetTimer) > 1800)) || ((DeskBusy =?= True) && $(FleetGpuJob))
 KILL = (Activity == "Vacating") && ($(FleetTimer) > 600)
 MAXJOBRETIREMENTTIME = ifThenElse(TARGET.IsCI =?= True, 7200, 0)
 POL
