@@ -32,3 +32,7 @@
 # install_pi_pinned), because from 1.4 a global install no longer pins pi's dependencies. Entries here can be pinned
 # as name@version (Ben 2026-11-14: "pin the versions"); pi-web-search has no dependencies, so its pin is complete.
 @ollama/pi-web-search@0.0.5
+
+# freebuff (Codebuff's free, ad-supported agent; Ben 2026-12-13 via orchestrator 31483b2: "we leave the ads in") for
+# the free-llm workbench, run under dotfiles `bench`. Published by Codebuff's own npm maintainers.
+freebuff@0.2.39   # only: beast-arch

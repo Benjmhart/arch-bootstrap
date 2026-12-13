@@ -12,6 +12,7 @@ brightnessctl         # the laptop brightness keys (dotfiles bin/brightness; Ben
 btop
 bubblewrap
 bun                   # only: beast-arch
+opencode              # only: beast-arch   # free-llm workbench (orchestrator briefs/workbenches-2026-12-13.md), run under dotfiles `bench`
 chromium   # not: media-center
 clamav
 clang

@@ -2588,7 +2588,7 @@ install_npm_globals() {
   [[ -f $list ]] || return 0
 
   local -a all=() want=() missing=()
-  mapfile -t all < <(grep -vE '^[[:space:]]*(#|$)' "$list")
+  mapfile -t all < <(host_pkgs "$list")   # "# only:" / "# not:" lines, as in the pacman lists
   (( ${#all[@]} )) || { info "npm: nothing listed"; return 0; }
 
   partition_by_exclusion "${all[@]}"
