@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# cloud-condor -- a cloud VM as an HTCondor execute node (fleet 82, Ben 2026-12-13: "let's do what we can with azure";
+# tag:ci "Yes"). Stock AlmaLinux 10 (HTCondor's tarball is the AlmaLinux 10 build), any provider: no image upload.
+#
+#   cloud-condor user-data NAME   (micro) writes ~/.cache/cloud-condor/NAME.yaml (600): paste it into the provider's
+#                                 "custom data" / "user data" / cloud-init field when creating the VM, then delete it
+#   fleet sign NAME               (micro, Ben) Tailnet Lock: sign the new node once it asks
+#   cloud-condor setup NAME       (micro) over the tailnet: HTCondor execute + the Actions runner, by bootstrap.sh's own
+#                                 setup_condor (same signature and checksum checks), run on the node
+#   cloud-condor token NAME       (micro, Ben: root on beast-arch) the node's pool token, scoped to an execute host
+#                                 (ADVERTISE_STARTD/MASTER, READ), straight from beast-arch's condor_token_create into
+#                                 the node's /etc/condor/tokens.d/fleet-pool; the token touches no disk on micro
+#
+# The tailnet (secrets tailnet_access.json, tag:ci): the node reaches beast-arch and media-center on 9618 only; only
+# micro reaches it (ssh). The user-data carries one secret: a one-off, pre-approved tag:ci auth key, valid 1 h, made
+# here through the Tailscale API (the OAuth client in ~/.config/tailscale/terraform-oauth). Provider metadata keeps
+# user-data readable inside the VM for its life; the key is spent at the first `tailscale up`.
+# Login: ben, by micro's no-touch YubiKey keys (the ones fpush uses); sudo without a password (no password exists;
+# ssh is key-only). Public ssh closes once the node is on the tailnet (firewalld: tailscale0 trusted, public zone
+# without ssh). A node is deleted at the provider; then `tailscale` admin: remove the machine.
+set -euo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd)
+CM=100.111.215.53   # beast-arch, the central manager (bootstrap.conf CONDOR_CM)
+die() { echo "cloud-condor: $*" >&2; exit 1; }
+cmd=${1:-} name=${2:-}
+[[ $name =~ ^[a-z][a-z0-9-]{1,30}$ ]] || die "usage: cloud-condor user-data|setup|token NAME (lowercase tailnet name)"
+node() { ssh -o BatchMode=yes -i ~/.ssh/id_ed25519_sk_nt_38672389 "ben@$name" "$@"; }
+
+case $cmd in
+user-data)
+  mapfile -t o < ~/.config/tailscale/terraform-oauth
+  t=$(curl -fsS -m20 -d "client_id=${o[0]}" --data-urlencode "client_secret=${o[1]}" https://api.tailscale.com/api/v2/oauth/token | jq -er .access_token) ||
+    die "no Tailscale API token (OAuth client)"
+  key=$(jq -n --arg d "cloud-condor $name" '{capabilities: {devices: {create: {reusable: false, ephemeral: false,
+      preauthorized: true, tags: ["tag:ci"]}}}, expirySeconds: 3600, description: $d}' |
+    curl -fsS -m20 -H @<(printf 'Authorization: Bearer %s\n' "$t") -H 'Content-Type: application/json' --data-binary @- \
+      https://api.tailscale.com/api/v2/tailnet/-/keys | jq -er .key) ||
+    die "the API made no auth key (the OAuth client needs the auth_keys scope and tag:ci): make one in the admin console
+      (Settings > Keys: one-off, pre-approved, tag:ci) and put it in place of the key line by hand"
+  mkdir -p ~/.cache/cloud-condor; f=~/.cache/cloud-condor/$name.yaml; umask 077
+  keys=$(cat ~/.ssh/id_ed25519_sk_nt_*.pub | sed 's/^/      - /')
+  cat > "$f" <<EOF
+#cloud-config
+# cloud-condor user-data for $name (arch-bootstrap tools/cloud-condor). Holds a one-off tailnet key: do not keep it.
+hostname: $name
+users:
+  - name: ben
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys:
+$keys
+ssh_pwauth: false
+disable_root: true
+runcmd:
+  - [sh, -c, 'mkdir -p /etc/condor && touch /etc/condor/cloud-node']   # condor/desk-busy: no desk here, never busy
+  - [sh, -c, 'dnf config-manager --add-repo https://pkgs.tailscale.com/stable/rhel/10/tailscale.repo && dnf install -y tailscale firewalld tar gzip gnupg2 curl']
+  - [sh, -c, 'systemctl enable --now tailscaled && tailscale up --auth-key=$key --hostname=$name']
+  - [sh, -c, 'systemctl enable --now firewalld && firewall-cmd --permanent --zone=trusted --add-interface=tailscale0 && firewall-cmd --permanent --zone=public --remove-service=ssh && firewall-cmd --permanent --zone=public --remove-service=cockpit; firewall-cmd --reload']
+EOF
+  echo "$f: paste into the provider's user data (Azure: Advanced > Custom data), create the VM, then delete the file."
+  echo "The key in it expires at $(date -d '+1 hour' +%H:%M). Then: fleet sign $name; cloud-condor setup $name; cloud-condor token $name" ;;
+setup)
+  tar -C "$here" -cz bootstrap.sh condor ci | node 'rm -rf ~/ab-condor && mkdir ~/ab-condor && tar -xz -C ~/ab-condor'
+  # bootstrap.sh's own setup_condor, so the node gets exactly the release checks every host does; its helpers stubbed
+  # (warn fails: setup_condor's warnings all mean "skipped").
+  node "bash -s" <<EOF
+set -euo pipefail
+cd ~/ab-condor
+source <(sed -n '/^CONDOR_FPR=/p; /^RUNNER_VERSION=/p; /^setup_condor() {/,/^}/p' bootstrap.sh)
+info() { echo "\$*"; }; warn() { echo "cloud-condor: \$*" >&2; exit 1; }; run() { "\$@"; }
+DRY_RUN=0 SCRIPT_DIR=\$PWD CONDOR_ROLE=execute CONDOR_CM=$CM CONDOR_CI=yes CI_CONDOR_REPOS= setup_condor
+EOF
+  echo "set up; it joins the pool once it has a token: cloud-condor token $name" ;;
+token)
+  # shellcheck source=/dev/null
+  source ~/.local/lib/ops.sh
+  export OPS_FROM=${HERDR_PANE_ID:-micro}; ops_log "micro-cloud-condor-token-$name-$(date +%Y%m%d)"
+  ops_root_on beast-arch "/opt/condor/usr/bin/condor_token_create -identity condor@$CM -authz ADVERTISE_STARTD -authz ADVERTISE_MASTER -authz READ" |
+    node 'sudo install -m 600 /dev/stdin /etc/condor/tokens.d/fleet-pool && sudo systemctl restart condor'
+  sleep 20
+  if grep -q "^$name\b" <<<"$(ssh -o BatchMode=yes beast-arch "condor_status -af Machine")"; then ok "$name is in the pool"
+  else attn "$name not in condor_status yet: look at /var/log/condor/MasterLog on it"; fi
+  finish "token for $name" ;;
+*) die "usage: cloud-condor user-data|setup|token NAME" ;;
+esac
