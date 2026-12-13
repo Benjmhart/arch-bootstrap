@@ -2078,6 +2078,7 @@ stage_toolchains() {
   install_devvm
   install_nono
   install_gvisor
+  install_microsandbox
   install_srt_pinned
   install_claude
   install_herdr_integrations
@@ -2884,6 +2885,31 @@ install_gvisor() {
     ok "gVisor runsc $ver installed"
   else
     warn "gVisor runsc $ver: download failed or checksum mismatch"
+  fi
+  rm -rf "$tmp"
+}
+# install_microsandbox: msb (libkrun microVMs) for the `other` bench (station-maintenance beast-arch 161). v0.8.5: bundle
+# sha256 from the release's checksums.sha256; no upstream signature or attestation. Laid out as upstream's install.sh
+# does it (its curl|bash is not run): ~/.microsandbox/{bin/msb,lib/libkrunfw.so*} (0700 root), msb linked in ~/.local/bin.
+install_microsandbox() {
+  [[ $HOSTNAME_SHORT == beast-arch && $(uname -m) == x86_64 ]] || return 0
+  local ver=0.8.5 sum=2c1148cdc22d158a12e825fa597dda43234cce50d86134ed1f6d6ab23f630a2b tmp lib d=$HOME/.microsandbox
+  local url="https://github.com/superradcompany/microsandbox/releases/download/v$ver/microsandbox-linux-x86_64.tar.gz"
+  if [[ -x $d/bin/msb && $(cat "$d/version" 2>/dev/null) == "$ver" ]]; then ok "microsandbox $ver"; return 0; fi
+  if (( DRY_RUN )); then
+    printf '%s  would run:%s install microsandbox %s into ~/.microsandbox (pinned sha256)\n' "$C_DIM" "$C_RESET" "$ver"
+    return 0
+  fi
+  tmp=$(mktemp -d)
+  if curl -fsSL -o "$tmp/msb.tgz" "$url" && echo "$sum  $tmp/msb.tgz" | sha256sum -c --quiet \
+     && tar -xzf "$tmp/msb.tgz" -C "$tmp" && lib=$(cd "$tmp" && ls libkrunfw.so.*.*.*) \
+     && mkdir -p -m700 "$d" && install -D -m755 "$tmp/msb" "$d/bin/msb" && install -D -m644 "$tmp/$lib" "$d/lib/$lib" \
+     && ln -sf "$lib" "$d/lib/libkrunfw.so.$(cut -d. -f3 <<<"$lib")" \
+     && ln -sf "libkrunfw.so.$(cut -d. -f3 <<<"$lib")" "$d/lib/libkrunfw.so" && ln -sf "$d/bin/msb" "$HOME/.local/bin/msb" \
+     && echo "$ver" > "$d/version"; then
+    ok "microsandbox $ver installed"
+  else
+    warn "microsandbox $ver: download failed or checksum mismatch"
   fi
   rm -rf "$tmp"
 }
@@ -7756,6 +7782,7 @@ stage_services() {
   install_devvm
   install_nono
   install_gvisor
+  install_microsandbox
   install_srt_pinned
   install_herdr_integrations
   # Here, not in toolchains: fpush runs this stage by default, so plugins follow their releases (beast-arch 118/119).
