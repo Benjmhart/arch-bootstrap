@@ -68,6 +68,27 @@ fi
 # micro from here. The dirty machines, one at a time over the tunnel. A machine that is off is skipped, not a
 # failure (carbon is often off at night); a reachable one whose backup fails is. Staleness is checked below.
 failed=0 needs=0
+
+# Nomad (Ben 2026-12-10: "Yes, admin token on micro"): a nightly Raft snapshot, the 7 newest kept on micro only. Not in
+# restic: it holds the ACL tokens and variables, and every host's restic key reads micro's snapshots (see excludes).
+# Restore: nomad operator snapshot restore <file>.
+nsnap=$HOME/.local/share/nomad-snapshots ntok=$HOME/secrets/nomad/management.token
+if [[ -s $ntok ]]; then
+  # shellcheck disable=SC2174  # only the last dir needs 700
+  mkdir -p -m 700 "$nsnap"; f=$nsnap/$(date +%F).snap
+  got=
+  for s in ${NOMAD_SERVERS:-media-center beast-arch surfboard}; do
+    curl -sf --max-time 120 --cacert "$HOME/secrets/nomad/ca.pem" -H @<(printf 'X-Nomad-Token: %s\n' "$(<"$ntok")") \
+      "https://$s:4646/v1/operator/snapshot" -o "$f.tmp" && gzip -t "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f" && got=$s && break
+  done
+  rm -f "$f.tmp"
+  if [[ -n $got ]]; then
+    echo "nomad snapshot $(stat -c %s "$f") B from $got"
+    ls -1t "$nsnap"/*.snap | tail -n +8 | xargs -r rm --
+  else
+    echo "FAIL  nomad snapshot: no server answered"; failed=1
+  fi
+fi
 key=${BACKUP_KEY:-$HOME/.ssh/id_ed25519_backup}
 hosts=${BACKUP_HOSTS:-"beast-arch carbon media-center"}
 if [[ ! -f $key ]]; then

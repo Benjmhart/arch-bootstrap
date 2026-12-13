@@ -17,6 +17,7 @@
 /home/*/.config/hcloud
 /home/*/.config/gh
 /home/*/.local/share/keyrings
+/home/*/.local/share/nomad-snapshots
 
 # caches and trash
 /home/*/.cache
