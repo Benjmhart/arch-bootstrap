@@ -28,6 +28,8 @@
 #            full `bootstrap.sh --dry-run` would make
 #   PROBLEM  (fleet 39, same) station-maintenance's for-micro.md holds lines older than 24 h: Ben's decisions waited
 #            there unrecorded for six days (12-07..12-13)
+#   NOTE     (fleet 39, Ben 2026-12-13) what startx printed yesterday/today (dotfiles' zsh wrapper keeps it); PROBLEM an
+#            xauth lock (~/.Xauthority-c/-l) older than 10 min
 #   NEWS     Arch news newer than the fleet's pinned repo-date: manual interventions are announced there, so read
 #            them before the next fpush moves the date (Ben 2026-11-10: "put it in the fleet health report")
 set -uo pipefail
@@ -74,6 +76,11 @@ command -v jq >/dev/null && echo "journal-errors $(grep -c . <<<"$errs") $(sed -
 # Not "its modules folder is gone": kernel-modules-hook (2026-11-14) puts the running kernel's back after every upgrade,
 # so that never fired again. The copy it restores belongs to no package (fleet 79, 2026-12-11).
 pacman -Qqo "/usr/lib/modules/$(uname -r)/vmlinuz" >/dev/null 2>&1 || echo "reboot-pending $(uname -r)"
+# startx's own messages, kept by the zsh startx wrapper (dotfiles; Ben 2026-12-13 "errors when i run startx"), and
+# an xauth lock left behind (~/.Xauthority-c/-l): every later xauth, startx's included, then times out
+s=$(for d in $(date -d yesterday +%F) $(date +%F); do f=~/.local/state/startx/$d.log; [ -f "$f" ] && grep -vE '^=== (exit 0$|[0-9-]+ [0-9:]+ startx)' "$f"; done)
+[ -n "$s" ] && echo "startx-msgs $(grep -c . <<<"$s") $(head -3 <<<"$s" | paste -sd ';' | cut -c1-240)"
+l=$(find ~ -maxdepth 1 -name '.Xauthority-[cl]' -mmin +10 2>/dev/null | head -1); [ -n "$l" ] && echo "xauth-lock $l"
 [ -f ~/.local/state/fleet/applied ] && echo "applied $(cut -d' ' -f4,5 ~/.local/state/fleet/applied)"
 [ -f "$ops/$h-tailnet-paths.log" ] && echo "tailnet $(grep '^== ' "$ops/$h-tailnet-paths.log" | tail -1 | sed 's/^== //')"
 # smartd logs a failing disk (health, pending/reallocated sectors, self-test errors) at warning or worse (fleet 17)
@@ -170,6 +177,8 @@ for h in $hosts; do
                       # ponytail: fixed 300 s; fleet 64's swap storm (load 360) stalled the desk for hours
                       (( t >= 300 )) && l=PROBLEM || l='NOTE   '
                       echo "$l $h: desk (user.slice) fully stalled on memory $t s $span (psi $1 $2)" ;;
+      startx-msgs)    read -r n top <<<"$v"; echo "NOTE    $h: startx printed $n lines (yesterday/today, ~/.local/state/startx): $top" ;;
+      xauth-lock)     echo "PROBLEM $h: stale xauth lock $v (10+ min): startx's xauth times out until it is removed" ;;
       reboot-pending) echo "NOTE    $h: reboot pending (running $v; no longer the installed kernel)" ;;
       applied)        set -- $v
                       [[ $2 == rc=0 ]] || echo "PROBLEM $h: last fpush apply ${2} ($1)"
