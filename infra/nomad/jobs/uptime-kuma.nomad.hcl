@@ -188,6 +188,13 @@ job "uptime-kuma" {
       }
       template {
         data        = <<-JSON
+          {"type": "http", "name": "hindsight.tail3f0ec6.ts.net", "url": "https://hindsight.tail3f0ec6.ts.net", "interval": 60,
+           "proxy_id": 1, "notification_id_list": {"1": true} }
+        JSON
+        destination = "local/monitors/hindsight.json"
+      }
+      template {
+        data        = <<-JSON
           {"type": "http", "name": "music.tail3f0ec6.ts.net", "url": "https://music.tail3f0ec6.ts.net", "interval": 60,
            "proxy_id": 1, "notification_id_list": {"1": true} }
         JSON

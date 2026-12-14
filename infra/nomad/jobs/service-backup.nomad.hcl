@@ -63,6 +63,11 @@ job "service-backup" {
         }
         mount {
           type   = "volume"
+          source = "hindsight-dumps" # hindsight's hourly pg_dump (the job "hindsight")
+          target = "/src/hindsight-dumps"
+        }
+        mount {
+          type   = "volume"
           source = "audiobookshelf-config"
           target = "/src/audiobookshelf-config"
         }
