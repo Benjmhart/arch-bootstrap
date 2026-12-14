@@ -22,7 +22,7 @@ top=$(tar -tzf "$tgz" | awk -F/ 'NR == 1 {print $1}')
 ldconfig -p | grep -q '^[[:space:]]*libselinux\.so\.1 ' \
   || ln -sfn /opt/condor/usr/x86_64/utils/lib/libselinux.so.1 /opt/condor/usr/lib64/condor/libselinux.so.1
 for b in /opt/condor/usr/bin/condor_*; do [ "$(readlink "/usr/local/bin/${b##*/}")" = "$b" ] || ln -sfn "$b" /usr/local/bin/; done
-id condor >/dev/null 2>&1 || { useradd --system --user-group --home-dir /var/lib/condor --shell /usr/bin/nologin condor; said "user condor"; }
+id condor >/dev/null 2>&1 || { useradd --system --user-group --home-dir /var/lib/condor --shell "$(command -v nologin || echo /usr/bin/nologin)" condor; said "user condor"; }
 ex=/var/lib/condor/execute   # surfboard's scratch was on its games HDD (sdb) until that drive failed, 2026-12-07 12:21
 # A /home of its own (beast-arch: / is a 49 GB LV beside a 1.8 TB /home): job scratch and the ci user's caches go there.
 # 2026-12-05 beast-arch's / fell to 4 GB free and every CI job (request_disk 10 GB) stopped matching.
@@ -92,7 +92,7 @@ fi
 # ponytail: media-center's jobs (UID domain media) run as fleetjob too and could leave something in its caches for a
 # later fleet-run job; a separate user per UID domain if that host's jobs ever do more than encodes.
 if [ "$role" != submit ]; then
-  id fleetjob >/dev/null 2>&1 || { useradd --system --create-home --home-dir "$fjh" --shell /usr/bin/nologin fleetjob; said "user fleetjob"; }
+  id fleetjob >/dev/null 2>&1 || { useradd --system --create-home --home-dir "$fjh" --shell "$(command -v nologin || echo /usr/bin/nologin)" fleetjob; said "user fleetjob"; }
   chmod 700 "$fjh"
   command -v rustup >/dev/null && ! runuser -u fleetjob -- rustup default >/dev/null 2>&1 && { runuser -u fleetjob -- rustup -q default stable; said "fleetjob: rust stable"; }
 fi
@@ -119,7 +119,7 @@ sed 's#^RELEASE_DIR *=.*#RELEASE_DIR = /opt/condor/usr#; s#^LOCAL_CONFIG_DIR *=.
   else echo "use role:get_htcondor_execute"; fi
   [ "$role" = submit ] || echo "use FEATURE : PartitionableSlot"
   # Owner is the schedd's, from the submitter's authenticated identity: a job cannot claim "ci" by setting an attribute.
-  [ "$role" = submit ] || { echo 'STARTER_ALLOW_RUNAS_OWNER = (TARGET.Owner =?= "ci")'; echo "SLOT1_USER = fleetjob"; }
+  [ "$role" = submit ] || { echo 'STARTER_ALLOW_RUNAS_OWNER = (TARGET.Owner =?= "ci")'; echo "NOBODY_SLOT_USER = fleetjob"; }   # SLOT1_USER missed dynamic slots: jobs ran as nobody (az1, 2026-12-14)
   echo "FleetHost = \"$h\""; echo "HasKVM = $([ -e /dev/kvm ] && echo True || echo False)"
   echo "HasTestVMs = $([ "$h" = surfboard ] && echo True || echo False)"; echo "HasCI = $([ $ci = yes ] && echo True || echo False)"
   # CI jobs at once (each asks 4 CPUs, 8 GB): beast-arch (16 CPUs) ran three repo runners side by side before HTCondor;
@@ -154,6 +154,10 @@ PREEMPT = ((Activity == "Suspended") && ($(FleetTimer) > 1800)) || ((DeskBusy =?
 KILL = (Activity == "Vacating") && ($(FleetTimer) > 600)
 MAXJOBRETIREMENTTIME = ifThenElse(TARGET.IsCI =?= True, 7200, 0)
 POL
+  # A cloud node (tools/cloud-condor) is a bare AlmaLinux box: no cargo, godot, ffmpeg, git or docker (az1, 2026-12-14).
+  # Nothing reaches it unless asked for by name (fleet-run --host NAME sets FleetHostWanted), or the negotiator, which
+  # prefers hosts with no desk, sends every agent's Rust job there to fail. ponytail: until it gets a toolchain.
+  [ -e /etc/condor/cloud-node ] && echo 'START = ($(START)) && (TARGET.FleetHostWanted =?= FleetHost)'
   # Ben's sessions may remove any job, CI's included, without sudo (fleet 64, Ben 2026-12-07, option a: agents clear a
   # stuck queue themselves instead of waiting for his `sudo condor_rm`).
   # Where a job goes (fleet 79, Ben 2026-12-11: "prefer idle machines, or where there isn't a user actively working"):
