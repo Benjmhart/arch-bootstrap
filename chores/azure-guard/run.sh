@@ -19,7 +19,9 @@ tok=$(curl -fsS -m30 https://login.microsoftonline.com/"$(j .tenant)"/oauth2/v2.
   -d grant_type=client_credentials -d scope=https://management.azure.com/.default \
   --data-urlencode client_id="$(j .appId)" --data-urlencode client_secret="$(j .password)" | jq -er .access_token) \
   || { echo "GUARD OFF: no Azure token (secret expired? rotate the service principal)"; exit 75; }
-arm() { curl -fsS -m60 -H @<(printf 'Authorization: Bearer %s\n' "$tok") -H 'Content-Type: application/json' "$@"; }
+# --retry: Cost Management answers 429 under its throttle (every hourly run 14:35-17:35 on 2026-12-14, GUARD OFF while
+# az1 ran); curl waits out its Retry-After, up to 10 min.
+arm() { curl -fsS -m60 --retry 5 --retry-max-time 600 -H @<(printf 'Authorization: Bearer %s\n' "$tok") -H 'Content-Type: application/json' "$@"; }
 sub=https://management.azure.com/subscriptions/$(j .subscription)
 today=$(date +%F)
 cost=$(jq -n --arg f "$start" --arg t "$today" '{type: "ActualCost", timeframe: "Custom", timePeriod: {from: $f, to: $t},
