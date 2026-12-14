@@ -111,7 +111,6 @@ declare -A SECRET_NAMES=(
   [cloudflare_ai]="Cloudflare API token, template Workers AI (beast-arch free-llm workbench, opencode)"
   [groq]="Groq API key 'bench free-llm' (beast-arch free-llm workbench, opencode; free tier)"
   [nvidia]="NVIDIA build.nvidia.com API key (beast-arch free-llm workbench, opencode; sign-up credits)"
-  [mistral]="Mistral La Plateforme API key, free Experiment tier (beast-arch free-llm workbench, opencode)"
   [gemini]="Google AI Studio Gemini API key (beast-arch free-llm workbench, opencode; free tier)"
   [pve]="Proxmox VE bench root password (web UI https://127.0.0.1:8006, user root, realm Linux PAM; beast-arch hermes bench)"
 )
