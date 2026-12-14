@@ -120,7 +120,7 @@ job "hindsight" {
         sidecar = true
       }
       config {
-        image         = "tailscale/tailscale:v1.106.4"
+        image         = "tailscale/tailscale:v1.106.5"
         # Tailnet Lock: signed once (fpush's sign step, or `fleet sign hindsight`); its key lives on this volume.
         volumes       = ["ts-hindsight:/var/lib/tailscale"]
         volume_driver = "local"
