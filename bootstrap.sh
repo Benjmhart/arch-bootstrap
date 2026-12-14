@@ -2238,6 +2238,20 @@ install_barva() {
   else run uv tool install --quiet barva==0.7.0 && did "barva 0.7.0" || warn "barva: install failed -- next run"; fi
 }
 
+# Free GPU CLIs (station-maintenance fleet 82, 2026-12-14): modal (Modal's $30/month credit), kaggle (~30 GPU h/week),
+# colab (google-colab-cli, Google's own: `colab usage` reads the compute units). PyPI releases via uv, pinned; each needs
+# Ben's one sign-in (modal setup; ~/.kaggle/kaggle.json; colab's OAuth), which bootstrap never does. kaggle 2.2.5 imports
+# six without declaring it (ModuleNotFoundError at start): --with six.
+GPU_CLIS=(modal==1.7.0 kaggle==2.2.5 google-colab-cli==0.8.1)
+install_gpu_clis() {
+  have uv || return 0
+  local p list; list=$(uv tool list 2>/dev/null)
+  for p in "${GPU_CLIS[@]}"; do
+    if grep -q "^${p%%==*} v${p##*==}\$" <<<"$list"; then ok "$p"
+    else run uv tool install --quiet --force $([[ $p == kaggle* ]] && echo --with six) "$p" && did "$p" || warn "$p: install failed -- next run"; fi
+  done
+}
+
 # release_checkout NAME DIR URL: DIR checked out at URL's newest v* tag; non-zero (warned) when it could not be.
 release_checkout() {
   local n=$1 d=$2 url=$3 tag
@@ -7859,6 +7873,7 @@ stage_services() {
   # Here, not in toolchains: fpush runs this stage by default, so plugins follow their releases (beast-arch 118/119).
   install_tui_plugins
   install_barva
+  install_gpu_clis
   [[ -f ${ZSH:-$HOME/.oh-my-zsh}/oh-my-zsh.sh ]] && install_oh_my_zsh   # every run: a new plugin or pin reaches set-up machines (fzf-tab never did, 2026-12-04)
   install_agent_upgrade
   install_agent_refresh
