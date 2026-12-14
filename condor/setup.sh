@@ -99,6 +99,8 @@ if [ "$role" != submit ]; then
   # checked against its published sha256 (fleet 82: az1 had no compiler at all, 2026-12-14).
   if [ -e /etc/condor/cloud-node ] && command -v dnf >/dev/null; then
     rpm -q git gcc clang >/dev/null 2>&1 || { dnf install -y -q git gcc clang >/dev/null; said "cloud: git gcc clang"; }
+    # mold: castiron links with it (.cargo/config.toml); only EPEL has it for AlmaLinux 10
+    rpm -q mold >/dev/null 2>&1 || { dnf install -y -q epel-release >/dev/null && dnf install -y -q mold >/dev/null; said "cloud: mold (EPEL)"; }
     if [ ! -x "$fjh/.cargo/bin/rustup" ]; then
       u=https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init t=$(mktemp -d)
       curl -fsSL -o "$t/rustup-init" "$u" && curl -fsSL "$u.sha256" | awk '{print $1"  rustup-init"}' > "$t/sum" &&
@@ -168,9 +170,10 @@ KILL = (Activity == "Vacating") && ($(FleetTimer) > 600)
 MAXJOBRETIREMENTTIME = ifThenElse(TARGET.IsCI =?= True, 7200, 0)
 POL
   # A cloud node (tools/cloud-condor) is a bare AlmaLinux box: no cargo, godot, ffmpeg, git or docker (az1, 2026-12-14).
-  # Nothing reaches it unless asked for by name (fleet-run --host NAME sets FleetHostWanted), or the negotiator, which
-  # prefers hosts with no desk, sends every agent's Rust job there to fail. ponytail: until it gets a toolchain.
-  [ -e /etc/condor/cloud-node ] && echo 'START = ($(START)) && (TARGET.FleetHostWanted =?= FleetHost)'
+  # It takes jobs asked for by name (fleet-run --host NAME sets FleetHostWanted) and Rust jobs (fleet-run sets FleetRust
+  # for a cargo command in a repo with a Cargo.toml; Ben 2026-12-14, fleet 82: "Rust jobs automatically"). Nothing else:
+  # it has no Godot or ffmpeg, and the negotiator, which prefers hosts with no desk, would send those there to fail.
+  [ -e /etc/condor/cloud-node ] && echo 'START = ($(START)) && ((TARGET.FleetHostWanted =?= FleetHost) || (TARGET.FleetRust =?= true))'
   # Ben's sessions may remove any job, CI's included, without sudo (fleet 64, Ben 2026-12-07, option a: agents clear a
   # stuck queue themselves instead of waiting for his `sudo condor_rm`).
   # Where a job goes (fleet 79, Ben 2026-12-11: "prefer idle machines, or where there isn't a user actively working"):
