@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# tests/backup-slow -- chores/backup caps restic's upload while Ben is at the desk (here, or at micro: "tunnel slow").
+r=$(dirname "$(readlink -f "$0")")/../chores/backup/run.sh
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir "$t/bin"; printf '#!/bin/sh\necho "restic $*" >> %s/calls\n[ "$1" = snapshots ] && echo "[]"\nexit 0\n' "$t" > "$t/bin/restic"
+chmod +x "$t/bin/restic"; echo pw > "$t/pw"
+export PATH=$t/bin:$PATH RESTIC_PASSWORD_FILE=$t/pw BACKUP_HOST=beast-arch BACKUP_DESK_FILE=$t/desk
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+run() { rm -f "$t/calls"; echo "$1" > "$t/desk"; SSH_ORIGINAL_COMMAND=$2 bash "$r" tunnel >/dev/null 2>&1; }
+run 0 tunnel;        check "idle: no cap"            '! grep -q limit-upload "$t/calls"'
+run 1 tunnel;        check "at this desk: capped"    'grep -q "backup --limit-upload 2048" "$t/calls"'
+run 0 "tunnel slow"; check "at micro: capped"        'grep -q "backup --limit-upload 2048" "$t/calls"'
+run 0 "tunnel x";    check "other text: no cap"      '! grep -q limit-upload "$t/calls"'
+echo "$pass passed, $fail failed"; (( fail == 0 ))

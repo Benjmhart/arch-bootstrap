@@ -56,8 +56,18 @@ fi
 # 30 min with no refresh, or this host's with a dead PID; append-only allows it) runs after each backup.
 # ...and before it too: a run killed mid-way (micro suspended, 2026-11-28 00:54) left an exclusive lock that the next
 # runs waited 2 h on and failed, three days running, never reaching the unlock above (station-maintenance fleet 53).
+# People first (Ben 2026-12-14: "the backup should get throttled if i'm using the machine"): 00:36 on 12-14 one
+# unthrottled upload pinned micro (tailscaled 88 %, load 16 on 4 cores) while Ben worked. So uploads are capped while
+# he is at this machine (desk-presence's desk-local) or at micro (micro sends "tunnel slow" to the forced command).
+# ponytail: decided once per run; a run that starts while he works stays capped after he leaves.
+desk() { [[ $(cat "${BACKUP_DESK_FILE:-/run/user/$(id -u)/desk-local}" 2>/dev/null) == 1 ]]; }
+limit=()
+if desk || [[ ${1:-} == tunnel && ${SSH_ORIGINAL_COMMAND:-} == "tunnel slow" ]]; then
+  limit=(--limit-upload "${BACKUP_SLOW_KIB:-2048}")   # KiB/s
+  echo "slow  $host: Ben at the desk, uploads capped at ${limit[1]} KiB/s"
+fi
 restic unlock --quiet
-restic backup --retry-lock 2h --quiet --host "$host" --one-file-system --exclude-caches \
+restic backup "${limit[@]}" --retry-lock 2h --quiet --host "$host" --one-file-system --exclude-caches \
   --exclude-file "$here/excludes" "$HOME"
 restic unlock --quiet
 if [[ ${1:-} == tunnel ]]; then
@@ -105,7 +115,8 @@ else
     # shellcheck disable=SC2086
     ssh -F /dev/null -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 \
         -o ExitOnForwardFailure=yes -o HostKeyAlias="$h" -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-        ${BACKUP_SSH_ARGS:-} -R "127.0.0.1:${BACKUP_TUNNEL_PORT:-$port}:127.0.0.1:$port" "$h${domain:+.$domain}" tunnel || rc=$?
+        ${BACKUP_SSH_ARGS:-} -R "127.0.0.1:${BACKUP_TUNNEL_PORT:-$port}:127.0.0.1:$port" "$h${domain:+.$domain}" \
+        "tunnel$(desk && echo ' slow')" || rc=$?
     case $rc in
       0) ;;
       255) echo "skip  $h: unreachable (off?) or the tunnel was refused" ;;
