@@ -319,6 +319,24 @@ _ops_helpers_stop() {
   done; _OPS_HELPER=()
 }
 
+# ops_requires up:HOST | file:PATH | run:CMD ... -- "why": what must already be true before the script touches anything
+# (fleet 39, Ben 2026-12-14: a script run out of order must stop cleanly, not half-way). Each failed check is named,
+# then it stops with "Nothing done." Call it right after ops_log. up: answers tailscale ping (10 s); file: exists;
+# run: a read-only command that exits 0.
+ops_requires() {
+  local why='' a='' bad=''; local -a reqs=()
+  for a; do [[ $a == -- ]] && { why=1; continue; }; if [[ -n $why ]]; then why=$a; else reqs+=("$a"); fi; done
+  [[ $why == 1 ]] && why=
+  for a in "${reqs[@]}"; do case $a in
+    up:*)   tailscale ping -c 1 --timeout 10s "${a#up:}" >/dev/null 2>&1 || { nogo "${a#up:} is not up"; bad=1; } ;;
+    file:*) [[ -e ${a#file:} ]] || { nogo "missing ${a#file:}"; bad=1; } ;;
+    run:*)  bash -c "${a#run:}" >/dev/null 2>&1 || { nogo "check failed: ${a#run:}"; bad=1; } ;;
+    *)      fail "ops_requires: unknown check $a" ;;
+  esac; done
+  [[ -z $bad ]] || fail "not ready${why:+: $why}. Nothing done."
+  ok "ready: ${reqs[*]}"
+}
+
 # ops_need [root@HOST|login|NAME]...: everything the script will need, asked at its start, then it runs unattended
 # (Ben 2026-12-09, fleet 75: "ask for the rights they need upfront so i don't have to wait on a single pane").
 # root@HOST: the login password, checked on HOST (that also proves ssh reaches it); NAME: that password. After it,

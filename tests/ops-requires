@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# tests/ops-requires -- lib/ops.sh ops_requires (fleet 39): a script stops cleanly when what it needs is not there.
+root=$(cd "$(dirname "$0")/.." && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir "$t/bin"; printf '#!/bin/sh\n[ "$6" = "$(cat %s/up)" ]\n' "$t" > "$t/bin/tailscale"; chmod +x "$t/bin/tailscale"
+echo az1 > "$t/up"; touch "$t/here"
+pass=0 fail=0 rc=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; echo "$out" | tail -3; fi; }
+# shellcheck disable=SC2034  # rc is read inside check's eval
+run() { out=$(PATH=$t/bin:$PATH bash -c "source '$root/lib/ops.sh'; ops_requires $*; echo AFTER" 2>&1); rc=$?; }
+run "up:az1 file:$t/here -- 'az1 first'";  check "all there: goes on"      '[[ $rc == 0 && $out == *AFTER* ]]'
+run "up:carbon -- 'start carbon'";          check "host down: stops"        '[[ $rc != 0 && $out != *AFTER* && $out == *"carbon is not up"* && $out == *"start carbon. Nothing done."* ]]'
+run "file:$t/nope up:az1";                 check "missing file: stops"     '[[ $rc != 0 && $out == *"missing $t/nope"* ]]'
+run "run:false";                            check "failed command: stops"   '[[ $rc != 0 && $out == *"check failed: false"* ]]'
+run "up:carbon file:$t/nope";               check "names every failure"     '[[ $out == *carbon* && $out == *nope* ]]'
+echo "$pass passed, $fail failed"; (( fail == 0 ))
