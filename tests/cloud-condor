@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# tests/cloud-condor -- the node's login lines: micro's no-touch keys need no-touch-required (else sshd refuses the
+# touchless signature: az1 2026-12-13), run-command relabels ~ben/.ssh for SELinux, and both modes share the same steps.
+# Run: tests/cloud-condor (writes nothing outside a temp HOME; no network).
+set -uo pipefail
+cc=$(cd "$(dirname "$0")/.." && pwd)/tools/cloud-condor
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/.ssh"; echo 'sk-ssh-ed25519@openssh.com AAAAtest ben@micro fleet no-touch yubikey 1' > "$t/.ssh/id_ed25519_sk_nt_1.pub"
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+HOME=$t CLOUD_CONDOR_AUTHKEY=tskey-auth-T "$cc" user-data zz1 >/dev/null; y=$t/.cache/cloud-condor/zz1.yaml
+HOME=$t CLOUD_CONDOR_AUTHKEY=tskey-auth-T "$cc" run-command zz1 >/dev/null; s=$t/.cache/cloud-condor/zz1.sh
+check "user-data key has no-touch-required"   'grep -q "^      - no-touch-required sk-ssh" "$y"'
+check "run-command key has no-touch-required" 'grep -q "^no-touch-required sk-ssh" "$s"'
+check "run-command relabels ~ben/.ssh"         'grep -q "restorecon -R ~ben/.ssh" "$s"'
+check "run-command is valid bash"              'bash -n "$s"'
+check "same tailscale up in both"              '[[ $(grep -o "tailscale up[^'"'"']*" "$y") == "$(grep -o "tailscale up.*" "$s")" ]]'
+check "files are private"                      '[[ $(stat -c %a "$y") == 600 && $(stat -c %a "$s") == 600 ]]'
+echo "$pass passed, $fail failed"; (( fail == 0 ))
