@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # azure-guard -- hourly on micro: Azure is pay-as-you-go since 2026-12-13 (fleet-control decisions.md, Ben: "Upgrade now,
-# alerts"), so nothing stops charges by itself once the $200 sign-up credit is spent or expires. This deletes resource
+# alerts"), so nothing stops charges by itself once the CA$286 sign-up credit is spent or expires. This deletes resource
 # group condor (az1 and every cloud-condor VM, disks, IPs) when the cost since the credit started comes within
 # AZ_MARGIN of the credit (Cost Management data lags up to a day) or one day before the credit expires. Notifies (exit 75)
 # once at AZ_WARN of the credit, on a deletion, and every run while it cannot check (no credentials: the guard is off).
@@ -8,8 +8,9 @@
 # service principal with Contributor on that RG and Cost Management Reader on the subscription (fleet 82).
 set -euo pipefail
 sp=${AZ_SP:-$HOME/.config/azure-guard/sp.json}
-start=${AZ_CREDIT_START:-2026-12-13} end=${AZ_CREDIT_END:-2027-01-12} credit=${AZ_CREDIT:-200}
-margin=${AZ_MARGIN:-30} warn=${AZ_WARN:-150}
+# Amounts are in the billing currency, CAD: the credit is CA$286 (CA$285.96 left + CA$0.34 spent, portal 2026-12-14).
+start=${AZ_CREDIT_START:-2026-12-13} end=${AZ_CREDIT_END:-2027-01-12} credit=${AZ_CREDIT:-286}
+margin=${AZ_MARGIN:-30} warn=${AZ_WARN:-220}
 st=${XDG_STATE_HOME:-$HOME/.local/state}/chores/azure-guard.warned
 [[ -r $sp ]] || { echo "GUARD OFF: no $sp: Azure can bill the card unchecked (fleet 82)"; exit 75; }
 j() { jq -er "$1" "$sp"; }

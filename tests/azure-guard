@@ -14,7 +14,7 @@ case "$*" in *oauth2*) echo '{"access_token":"x"}' ;;
   *DELETE*) echo "$*" >> "$T/calls"; printf 202 ;; esac
 C
 chmod +x "$t/bin/curl"
-export T=$t XDG_STATE_HOME=$t/st AZ_SP=$t/sp.json PATH=$t/bin:$PATH
+export AZ_CREDIT=200 AZ_WARN=150 T=$t XDG_STATE_HOME=$t/st AZ_SP=$t/sp.json PATH=$t/bin:$PATH
 pass=0 fail=0
 check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
 run() { rm -f "$t/calls"; out=$(env "$@" bash "$r"); rc=$?; }
