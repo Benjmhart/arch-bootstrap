@@ -65,6 +65,12 @@ done
 [ -f "$ops/$h-cpu-temp.log" ] && echo "temp-max $(awk -v s="$since" '$1 >= s && $2 ~ /^[0-9]+$/ { if ($2 > m) m = $2 } END { print m+0 }' "$ops/$h-cpu-temp.log")"
 # Seconds throttled for heat in the last day: the sum of rises in the cumulative counter (it restarts at boot).
 [ -f "$ops/$h-cpu-temp.log" ] && echo "throttle-s $(awk -v s="$since" '$5 ~ /^[0-9]+$/ { if ($1 >= s && p != "" && $5 >= p) t += $5 - p; p = $5 } END { print int(t / 1000) }' "$ops/$h-cpu-temp.log")"
+# Load held above 2x the cores (fleet 39, Ben 2026-12-14: micro at load 16-20 on 4 cores dropped the agent queue and
+# looked like "agents missing"): the longest run of consecutive 15-min samples over the line in the last day, its peak
+# and when it started. One sample alone is a burst; two or more is sustained.
+[ -f "$ops/$h-cpu-temp.log" ] && echo "load-run $(awk -v s="$since" -v c="$(nproc)" '$1 >= s && $3 ~ /^[0-9.]+$/ {
+  if ($3 > 2 * c) { if (!n) st = $1; n++; if ($3 > pk) pk = $3; if (n > bn) { bn = n; bp = pk; bs = st } } else { n = 0; pk = 0 } }
+  END { print bn + 0, bp + 0, bs ? bs : "-", c }' "$ops/$h-cpu-temp.log")"
 echo "mem-errors $(journalctl -k --since -1d -q --no-pager 2>/dev/null | grep -ciE 'hardware error|machine check events|EDAC.*(error|[^a-z]CE[^a-z]|[^a-z]UE[^a-z])')"
 # Error entries of the last day, one per entry (a multi-line stack trace counts once), less journal-noise (known and
 # harmless), with the three most frequent of the rest: the count means something again (Ben 2026-12-02).
@@ -168,6 +174,8 @@ for h in $hosts; do
       temp-max)       (( v >= 85 )) && echo "PROBLEM $h: CPU peaked at $v C in the last day (hottest 15-min sample, each a 10 s median)" || echo "ok      $h: CPU max $v C" ;;
       throttle-s)     (( v >= 600 )) && echo "PROBLEM $h: CPU throttled for heat $(( v / 60 )) min in the last day" \
                         || { (( v > 0 )) && echo "NOTE    $h: CPU throttled for heat ${v} s in the last day"; } ;;
+      load-run)       read -r n pk st c <<<"$v"
+                      (( n >= 2 )) && echo "PROBLEM $h: load above 2x its $c cores for ~$(( (n - 1) * 15 ))-$(( n * 15 )) min from ${st/T/ } (peak $pk): what ran then?" ;;
       mem-errors)     (( v > 0 )) && echo "PROBLEM $h: $v kernel memory-error lines in the last day (EDAC/MCE)" ;;
       journal-errors) read -r n top <<<"$v"; (( n < 0 )) && echo "PROBLEM $h: journal errors not counted: $top"; (( n > 0 )) && echo "NOTE    $h: $n journal errors in the last day (known noise left out); most: $top" ;;
       desk-psi)       set -- $v
