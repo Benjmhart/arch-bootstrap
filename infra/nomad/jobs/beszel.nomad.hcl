@@ -49,7 +49,7 @@ job "beszel" {
         sidecar = true
       }
       config {
-        image         = "tailscale/tailscale:v1.106.4"
+        image         = "tailscale/tailscale:v1.106.5"
         # Tailnet Lock: signed once on micro (Ben's sign script, decisions.md 2026-12-11); its key lives on this volume.
         volumes       = ["ts-beszel:/var/lib/tailscale"]
         volume_driver = "local"

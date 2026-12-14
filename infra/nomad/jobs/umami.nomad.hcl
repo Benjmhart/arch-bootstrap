@@ -142,7 +142,7 @@ job "umami" {
         sidecar = true
       }
       config {
-        image         = "tailscale/tailscale:v1.106.4"
+        image         = "tailscale/tailscale:v1.106.5"
         # Tailnet Lock: signed once on micro (`fleet sign umami`); its key lives on this volume.
         volumes       = ["ts-umami:/var/lib/tailscale"]
         volume_driver = "local"

@@ -48,7 +48,7 @@ job "grocy" {
         sidecar = true
       }
       config {
-        image         = "tailscale/tailscale:v1.106.4"
+        image         = "tailscale/tailscale:v1.106.5"
         # Tailnet Lock: signed once (fpush's sign step, or `fleet sign grocy`); its key lives on this volume.
         volumes       = ["ts-grocy:/var/lib/tailscale"]
         volume_driver = "local"

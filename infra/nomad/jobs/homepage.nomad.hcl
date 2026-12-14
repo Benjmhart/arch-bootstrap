@@ -23,7 +23,7 @@ job "homepage" {
     task "homepage" {
       driver = "docker"
       config {
-        image        = "ghcr.io/gethomepage/homepage:v2.9.1"
+        image        = "ghcr.io/gethomepage/homepage:v2.10.0"
         volumes      = ["local/config:/app/config"]
         security_opt = ["no-new-privileges"]
         pids_limit   = 256
@@ -92,7 +92,7 @@ job "homepage" {
         sidecar = true
       }
       config {
-        image         = "tailscale/tailscale:v1.106.4"
+        image         = "tailscale/tailscale:v1.106.5"
         # Tailnet Lock: signed once on micro (`fleet sign home`); its key lives on this volume.
         volumes       = ["ts-home:/var/lib/tailscale"]
         volume_driver = "local"

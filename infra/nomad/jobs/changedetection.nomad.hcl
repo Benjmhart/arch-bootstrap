@@ -24,7 +24,7 @@ job "changedetection" {
     task "changedetection" {
       driver = "docker"
       config {
-        image        = "ghcr.io/dgtlmoon/changedetection.io:0.71.2"
+        image        = "ghcr.io/dgtlmoon/changedetection.io:0.71.3"
         volumes      = ["changedetection:/datastore"]
         volume_driver = "local" # a docker named volume; without it Nomad mounts <alloc>/<task>/<name>, lost with the alloc
         security_opt = ["no-new-privileges"]
@@ -67,7 +67,7 @@ job "changedetection" {
         sidecar = true
       }
       config {
-        image        = "tailscale/tailscale:v1.106.4"
+        image        = "tailscale/tailscale:v1.106.5"
         # Tailnet Lock: a node must be signed once (micro: tailscale lock sign); its key lives on this volume so
         # a restart or reschedule on media-center keeps the signed node (not ephemeral).
         volumes      = ["ts-changedetection:/var/lib/tailscale"]

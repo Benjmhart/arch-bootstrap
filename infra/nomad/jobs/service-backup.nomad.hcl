@@ -28,7 +28,7 @@ job "service-backup" {
     task "backup" {
       driver = "docker"
       config {
-        image   = "python:3.13-alpine"
+        image   = "python:3.15-alpine"
         command = "python3"
         args    = ["-I", "/local/backup.py"]
         mount {

@@ -154,7 +154,7 @@ job "cal" {
         sidecar = true
       }
       config {
-        image         = "tailscale/tailscale:v1.106.4"
+        image         = "tailscale/tailscale:v1.106.5"
         # Tailnet Lock: a node must be signed once (micro: tailscale lock sign); its key lives on this volume.
         volumes       = ["ts-cal:/var/lib/tailscale"]
         volume_driver = "local"

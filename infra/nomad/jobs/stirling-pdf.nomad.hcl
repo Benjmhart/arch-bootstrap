@@ -24,7 +24,7 @@ job "stirling-pdf" {
     task "stirling-pdf" {
       driver = "docker"
       config {
-        image         = "stirlingtools/stirling-pdf:3.6.0@sha256:e24e3c603598dd45ca54a50d6e82a8cafb211e7bd3bc1e4530e404d4d8f8d6b1"
+        image         = "stirlingtools/stirling-pdf:3.6.1@sha256:50d14668b3354152f5f8ed50be3daef98225cf6266a9531c131f15f580281055"
         volumes       = ["stirling-pdf:/configs"]
         volume_driver = "local"
         security_opt  = ["no-new-privileges"]
@@ -47,7 +47,7 @@ job "stirling-pdf" {
         sidecar = true
       }
       config {
-        image         = "tailscale/tailscale:v1.106.4"
+        image         = "tailscale/tailscale:v1.106.5"
         # Tailnet Lock: signed once (fpush's sign step, or `fleet sign pdf`); its key lives on this volume.
         volumes       = ["ts-stirling-pdf:/var/lib/tailscale"]
         volume_driver = "local"
