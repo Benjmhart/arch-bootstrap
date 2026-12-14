@@ -95,6 +95,19 @@ if [ "$role" != submit ]; then
   id fleetjob >/dev/null 2>&1 || { useradd --system --create-home --home-dir "$fjh" --shell "$(command -v nologin || echo /usr/bin/nologin)" fleetjob; said "user fleetjob"; }
   chmod 700 "$fjh"
   command -v rustup >/dev/null && ! runuser -u fleetjob -- rustup default >/dev/null 2>&1 && { runuser -u fleetjob -- rustup -q default stable; said "fleetjob: rust stable"; }
+  # A cloud node (AlmaLinux, no rustup package): build tools from dnf, Rust from rustup-init into fleetjob's home,
+  # checked against its published sha256 (fleet 82: az1 had no compiler at all, 2026-12-14).
+  if [ -e /etc/condor/cloud-node ] && command -v dnf >/dev/null; then
+    rpm -q git gcc clang >/dev/null 2>&1 || { dnf install -y -q git gcc clang >/dev/null; said "cloud: git gcc clang"; }
+    if [ ! -x "$fjh/.cargo/bin/rustup" ]; then
+      u=https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init t=$(mktemp -d)
+      curl -fsSL -o "$t/rustup-init" "$u" && curl -fsSL "$u.sha256" | awk '{print $1"  rustup-init"}' > "$t/sum" &&
+        (cd "$t" && sha256sum -c --quiet sum) && chmod 755 "$t" "$t/rustup-init" &&
+        runuser -u fleetjob -- env HOME="$fjh" "$t/rustup-init" -y -q --no-modify-path --profile minimal --default-toolchain stable >/dev/null &&
+        said "fleetjob: rustup + stable (cloud)" || said "fleetjob: rustup-init FAILED (checksum or download): no Rust here"
+      rm -rf "$t"
+    fi
+  fi
 fi
 
 # 3. config. Policy: the person at the machine first (desk-busy). Other jobs suspend at once; CI jobs never do: a stopped
