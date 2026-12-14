@@ -26,9 +26,9 @@ id condor >/dev/null 2>&1 || { useradd --system --user-group --home-dir /var/lib
 ex=/var/lib/condor/execute   # surfboard's scratch was on its games HDD (sdb) until that drive failed, 2026-12-07 12:21
 # A /home of its own (beast-arch: / is a 49 GB LV beside a 1.8 TB /home): job scratch and the ci user's caches go there.
 # 2026-12-05 beast-arch's / fell to 4 GB free and every CI job (request_disk 10 GB) stopped matching.
-cih=/var/lib/ci
+cih=/var/lib/ci fjh=/var/lib/fleetjob
 if [ "$ex" = /var/lib/condor/execute ] && [ "$(stat -f -c %i /home)" != "$(stat -f -c %i /var/lib)" ]; then
-  ex=/home/condor/execute; cih=/home/ci
+  ex=/home/condor/execute; cih=/home/ci fjh=/home/fleetjob
 fi
 install -d -o condor -g condor /var/log/condor /var/lib/condor /var/lib/condor/spool /var/lock/condor "$ex"
 install -d -m 755 /etc/condor/config.d; install -d -m 700 /etc/condor/tokens.d /etc/condor/passwords.d
@@ -86,6 +86,17 @@ if [ -n "$rtgz" ]; then
   command -v rustup >/dev/null && ! runuser -u ci -- rustup default >/dev/null 2>&1 && { runuser -u ci -- rustup -q default stable; said "ci: rust stable"; }
 fi
 
+# 2b. the job user (fleet 85, Ben 2026-12-14: "jobs should be sandboxed, but can keep a cache between runs"): every job
+# but CI's runs as fleetjob, not as its owner, so an agent's fleet-run command cannot reach ben's files (/home/ben is
+# 700). Its home keeps the caches between runs (fleet-run's cargo targets, rustup toolchains). No docker group.
+# ponytail: media-center's jobs (UID domain media) run as fleetjob too and could leave something in its caches for a
+# later fleet-run job; a separate user per UID domain if that host's jobs ever do more than encodes.
+if [ "$role" != submit ]; then
+  id fleetjob >/dev/null 2>&1 || { useradd --system --create-home --home-dir "$fjh" --shell /usr/bin/nologin fleetjob; said "user fleetjob"; }
+  chmod 700 "$fjh"
+  command -v rustup >/dev/null && ! runuser -u fleetjob -- rustup default >/dev/null 2>&1 && { runuser -u fleetjob -- rustup -q default stable; said "fleetjob: rust stable"; }
+fi
+
 # 3. config. Policy: the person at the machine first (desk-busy). Other jobs suspend at once; CI jobs never do: a stopped
 # runner stops heart-beating and GitHub fails the job, so they keep running inside ci.slice, whose hold (game-priority:
 # 2 CPUs, 8G, 10M disk) keeps the desk and games first. One CI job per host (CiSlots), as surfboard's one-at-a-time rule.
@@ -107,6 +118,8 @@ sed 's#^RELEASE_DIR *=.*#RELEASE_DIR = /opt/condor/usr#; s#^LOCAL_CONFIG_DIR *=.
   elif [ "$role" = submit ]; then echo "use role:get_htcondor_submit"
   else echo "use role:get_htcondor_execute"; fi
   [ "$role" = submit ] || echo "use FEATURE : PartitionableSlot"
+  # Owner is the schedd's, from the submitter's authenticated identity: a job cannot claim "ci" by setting an attribute.
+  [ "$role" = submit ] || { echo 'STARTER_ALLOW_RUNAS_OWNER = (TARGET.Owner =?= "ci")'; echo "SLOT1_USER = fleetjob"; }
   echo "FleetHost = \"$h\""; echo "HasKVM = $([ -e /dev/kvm ] && echo True || echo False)"
   echo "HasTestVMs = $([ "$h" = surfboard ] && echo True || echo False)"; echo "HasCI = $([ $ci = yes ] && echo True || echo False)"
   # CI jobs at once (each asks 4 CPUs, 8 GB): beast-arch (16 CPUs) ran three repo runners side by side before HTCondor;
