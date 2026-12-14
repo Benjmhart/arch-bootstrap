@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # tests/ci-idle-wait: lib/ops.sh ci_idle_wait waits while a CI job runs (a stub pgrep prints a Runner.Worker pid for
-# the first 2 checks, a stub docker lists a runner-* container on the 3rd), then returns.
+# the first 2 checks, a stub fleet-docker (through a stub sudo) lists a runner-* container on the 3rd), then returns.
 set -u
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; mkdir "$t/bin"; echo 0 > "$t/n"
 printf '#!/bin/bash\nn=$(<%s/n); echo $((n+1)) > %s/n; ((n < 2)) && echo 4242\n' "$t" "$t" > "$t/bin/pgrep"
 printf '#!/bin/bash\n(( $(<%s/n) == 3 )) && echo abc123; true\n' "$t" > "$t/bin/docker"
-chmod +x "$t/bin/"*
+cp "$t/bin/docker" "$t/bin/fleet-docker"; printf '#!/bin/bash\nshift; exec "$@"\n' > "$t/bin/sudo"   # sudo -n X ...
+chmod +x "$t/bin/"*; export FLEET_DOCKER=$t/bin/fleet-docker
 out=$(PATH=$t/bin:$PATH CI_IDLE_POLL=0 bash -c '. lib/ops.sh; ci_idle_wait' 2>&1); rc=$?
 n=$(<"$t/n")
 [[ $rc == 0 && $n == 4 && $out == *"waiting for it to finish"* && $out == *"no CI job running"* ]] \
   && echo "ok: waited through 3 busy checks, returned on the 4th" || { echo "FAIL: rc=$rc checks=$n"; echo "$out"; exit 1; }
 out=$(PATH=$t/bin:$PATH bash -c '. lib/ops.sh; ci_idle_wait' 2>&1)
 [[ -z $out ]] && echo "ok: idle machine, silent" || { echo "FAIL idle: $out"; exit 1; }
-printf '#!/bin/bash\nexit 1\n' > "$t/bin/docker"
+printf '#!/bin/bash\nexit 1\n' > "$t/bin/fleet-docker"
 out=$(PATH=$t/bin:$PATH bash -c '. lib/ops.sh; ci_idle_wait' 2>&1); rc=$?
 [[ $rc != 0 && $out == *"can't list docker"* ]] && echo "ok: no docker access refuses" || { echo "FAIL no-access: rc=$rc $out"; exit 1; }

@@ -5016,14 +5016,33 @@ enable_system_units() {
     fi
   fi
 
-  # This script does NOT add $USER to the `docker` group, and that omission is a
-  # decision, not an oversight. Membership is root-equivalent: `docker run -v
-  # ~/.ssh:/m` reads files a Landlock sandbox denies, which is a demonstrated
-  # escape from the agent sandboxing on beast-arch. Enabling the daemon is
-  # reversible; handing every process running as you a root-equivalent socket is
-  # not. Use `sudo docker`, or add the group by hand knowing what it costs.
-  if pacman -Qq docker >/dev/null 2>&1 && id -nG "$USER" 2>/dev/null | grep -qw docker; then
-    warn "$USER is in the 'docker' group -- that is root-equivalent access to this box"
+  # $USER is never in the `docker` group (fleet 85, Ben 2026-12-14: "Docker: Yes, both hosts"). Membership is
+  # root-equivalent: `docker run -v ~/.ssh:/m` reads files a Landlock sandbox denies, a demonstrated escape from the
+  # agent sandboxing on beast-arch, and any agent session could do it. Docker by hand: `sudo docker`; agents: rootless
+  # podman. The three things $USER's tools still need go through /usr/local/bin/fleet-docker (root-owned, NOPASSWD,
+  # nothing else): ci-jobs (lib/ops.sh ci_jobs), prune (chores/build-prune), kuma-node (tools/kuma-maint).
+  # Takes effect at the next login: a running session keeps the group until then.
+  if getent group docker >/dev/null && id -nG "$USER" 2>/dev/null | grep -qw docker; then
+    run sudo gpasswd -d "$USER" docker >/dev/null && did "$USER left the docker group (root-equivalent; fleet 85)"
+  fi
+  if pacman -Qq docker >/dev/null 2>&1; then
+    put_etc_file /usr/local/bin/fleet-docker '#!/bin/sh
+# Written by arch-bootstrap (bootstrap.sh, fleet 85): the only docker calls the desk user may make, as root, no password.
+[ $# -eq 1 ] || { echo "usage: fleet-docker ci-jobs|prune|kuma-node" >&2; exit 2; }
+case $1 in
+  ci-jobs) exec /usr/bin/docker ps --format "{{.Names}}" --filter name=^runner- ;;
+  prune) /usr/bin/docker image prune -af && exec /usr/bin/docker builder prune -f --max-used-space 20GB ;;
+  kuma-node) c=$(/usr/bin/docker ps --format "{{.Names}}" | grep -m1 "^uptime-kuma-") && exec /usr/bin/docker exec -i "$c" node - ;;
+  *) echo "usage: fleet-docker ci-jobs|prune|kuma-node" >&2; exit 2 ;;
+esac' "fleet-docker" || true
+    [[ -x /usr/local/bin/fleet-docker ]] || run sudo chmod 755 /usr/local/bin/fleet-docker
+    local fd=/etc/sudoers.d/22-fleet-docker fdtmp; fdtmp=$(mktemp)
+    printf '%s\n' "$USER ALL=(root) NOPASSWD: /usr/local/bin/fleet-docker ci-jobs, /usr/local/bin/fleet-docker prune, /usr/local/bin/fleet-docker kuma-node" >"$fdtmp"
+    if sudo -n cmp -s "$fdtmp" "$fd" 2>/dev/null; then ok "sudo fleet-docker: no password"
+    elif run sudo visudo -cqf "$fdtmp" && run sudo install -m 440 -o root -g root "$fdtmp" "$fd"; then
+      did "sudo fleet-docker ci-jobs|prune|kuma-node: no password ($fd)"
+    else warn "could not write $fd"; fi
+    rm -f "$fdtmp"
   fi
 }
 

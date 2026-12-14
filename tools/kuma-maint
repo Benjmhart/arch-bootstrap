@@ -48,6 +48,6 @@ async function go() {
 }
 JS
 } | ssh -o BatchMode=yes -o ConnectTimeout=6 "${KUMA_HOST:-media-center}" \
-  'c=$(docker ps --format "{{.Names}}" | grep -m1 "^uptime-kuma-") && exec docker exec -i "$c" node -'
+  'exec sudo -n /usr/local/bin/fleet-docker kuma-node'   # not in the docker group (fleet 85)
 }
 kuma || { echo "kuma-maint: trying once more" >&2; sleep 5; kuma; }

@@ -77,16 +77,21 @@ bar_clear() { { printf '\r\e[K' >/dev/tty; } 2>/dev/null; }
 # from $OPS/surfboard-kernel-modules-20261114.sh. ponytail: no lock, so a job picked up between the check and the
 # restart can still die; stop the runner services first if that ever bites.
 # ci_jobs: the jobs running here now, one per line ("github <pid>" / "gitlab <container>"); empty = idle. Exit 2 when
-# docker is here but this user can't list it (a GitLab job could hide there: run it as root).
+# docker is here but this user can't list it (a GitLab job could hide there: run it as root). Not in the docker group
+# (fleet 85): containers are listed through `sudo -n fleet-docker ci-jobs` (bootstrap.sh), or as root directly.
+_ci_containers() {
+  if [[ $EUID -eq 0 ]]; then docker ps --format '{{.Names}}' --filter name=^runner-
+  else sudo -n "${FLEET_DOCKER:-/usr/local/bin/fleet-docker}" ci-jobs; fi
+}
 ci_jobs() {
-  if command -v docker >/dev/null && ! docker ps -q >/dev/null 2>&1; then return 2; fi
+  if command -v docker >/dev/null && ! _ci_containers >/dev/null 2>&1; then return 2; fi
   pgrep -x Runner.Worker | sed 's/^/github /'
-  { docker ps --format '{{.Names}}' --filter name=^runner- 2>/dev/null || true; } | sed 's/^/gitlab /'
+  if command -v docker >/dev/null; then { _ci_containers 2>/dev/null || true; } | sed 's/^/gitlab /'; fi
   return 0
 }
 ci_idle_wait() {
   local waited=0
-  if command -v docker >/dev/null && ! docker ps -q >/dev/null 2>&1; then
+  if command -v docker >/dev/null && ! _ci_containers >/dev/null 2>&1; then
     fail "ci_idle_wait: can't list docker containers as $USER, so a GitLab job could be missed (run it as root)"; fi
   while [[ -n $(ci_jobs) ]]; do
     (( waited++ )) || attn "a CI job is running on $(uname -n): waiting for it to finish (checked every 10 s)"

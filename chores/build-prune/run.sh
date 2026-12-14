@@ -57,7 +57,7 @@ fi
 # Docker (fleet 66, Ben 2026-12-06 "accept your recommendation"): images no container uses, then the build cache down
 # to 20 GB, in that order (the images hold cache back: 2026-12-06 beast-arch freed 36 G + 58 G). Both come back by
 # pulling or rebuilding. Volumes are never pruned here: an orphan one may hold a database.
-if docker info >/dev/null 2>&1; then
-  docker image prune -af 2>&1 | sed -n 's/^Total reclaimed space/docker images freed/p'
-  docker builder prune -f --max-used-space 20GB 2>&1 | sed -n 's/^Total:/docker build cache freed:/p'
+# As root through fleet-docker (fleet 85: the desk user is not in the docker group).
+if [[ -x /usr/local/bin/fleet-docker ]]; then
+  sudo -n /usr/local/bin/fleet-docker prune 2>&1 | sed -n 's/^Total reclaimed space/docker images freed/p; s/^Total:/docker build cache freed:/p'
 fi
