@@ -339,9 +339,13 @@ if [[ -d $DOTDIR ]]; then
   # A failed reload is a note, never fatal (fleet-apply runs under set -e: a pkill that matched nothing killed the
   # 2026-11-08 fpush on micro, Ben -1). Commands run on xmonad's display ($xenv) and the session bus ($bus).
   xenv=
-  if xpid=$(pgrep -u "$USER" -o -x xmonad-x86_64-l); then
-    xenv=$(tr '\0' '\n' < "/proc/$xpid/environ" | grep -E '^(DISPLAY|XAUTHORITY)=' | tr '\n' ' ') || xenv=
-  fi
+  # Skip agent-desk's xmonad (Xvfb :1, its XAUTHORITY under agent-desk/): the oldest xmonad was the desk's, so the
+  # 2026-12-14 fpush restarted picom there and Ben's screen lost its translucency (station-maintenance 2026-12-15).
+  for xpid in $(pgrep -u "$USER" -x xmonad-x86_64-l); do
+    e=$(tr '\0' '\n' < "/proc/$xpid/environ" 2>/dev/null | grep -E '^(DISPLAY|XAUTHORITY)=' | tr '\n' ' ') || continue
+    [[ $e == */agent-desk/* ]] && continue
+    xenv=$e; break
+  done
   bus=DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus}
   herdr=$(PATH=$HOME/.local/bin:$PATH command -v herdr || true)
   reload() {

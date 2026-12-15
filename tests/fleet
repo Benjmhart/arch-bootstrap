@@ -83,7 +83,7 @@ cat > "$t/bin/pgrep" <<STUB
 [[ "\$*" == "-u "*" -x dunst" && -e "$t/dunst.on" ]] && exit 0
 [[ "\$*" == "-u "*" -x fcitx5" && -e "$t/fcitx.on" ]] && exit 0
 [[ "\$*" == "-u "*" -x qutebrowser" && -e "$t/qute.on" ]] && exit 0
-[[ "\$*" == "-u "*" -o -x xmonad-x86_64-l" && -e "$t/xmonad.pid" ]] && { cat "$t/xmonad.pid"; exit 0; }
+[[ "\$*" == "-u "*" -x xmonad-x86_64-l" && -e "$t/xmonad.pid" ]] && { cat "$t/xmonad.pid"; exit 0; }
 exit 1
 STUB
 printf '#!/bin/sh\necho "xmonad: $* DISPLAY=$DISPLAY" >> "$HOME/xmonad.calls"\n' > "$t/bin/xmonad"   # stub: restarts nothing
@@ -176,8 +176,12 @@ rm -f "$H/xmonad.calls"; echo pw-ok | fa self apply "$ab2" "$dot6" "$sec2" keys 
 check "...xmobarrc unchanged: no restart"                   '[[ ! -e $H/xmonad.calls ]]'
 dot7=$(commit "$t/dot-seed" .config/picom.conf pc7 "picom"); dot8=$(commit "$t/dot-seed" .zshrc rc8 "dot eight")
 mkdir -p "$H/bin"; printf '#!/bin/sh\necho "compositor: DISPLAY=$DISPLAY" >> "$HOME/compositor.calls"\n' > "$H/bin/compositor-start"; chmod +x "$H/bin/compositor-start"
+# agent-desk's xmonad listed first (it was the oldest on 2026-12-14): skipped, the real display gets picom
+DISPLAY=:1 XAUTHORITY=/run/user/1000/agent-desk/Xauthority sleep 60 & desk=$!; real=$(cat "$t/xmonad.pid")
+printf '%s\n%s\n' "$desk" "$real" > "$t/xmonad.pid"
 out=$(echo pw-ok | fa self apply "$ab2" "$dot7" "$sec2" keys 2>&1)
-check "picom.conf changed, xmonad running: picom restarted on its display" 'grep -qx "compositor: DISPLAY=:99" "$H/compositor.calls" && grep -q "picom restarted" <<<"$out"'
+kill "$desk"; echo "$real" > "$t/xmonad.pid"
+check "picom.conf changed, xmonad running: picom restarted on its display, not agent-desk's" 'grep -qx "compositor: DISPLAY=:99" "$H/compositor.calls" && grep -q "picom restarted" <<<"$out"'
 rm -f "$H/compositor.calls"; echo pw-ok | fa self apply "$ab2" "$dot8" "$sec2" keys >/dev/null 2>&1
 check "...picom setup unchanged: no restart"                '[[ ! -e $H/compositor.calls ]]'
 kill "$(cat "$t/xmonad.pid")"; rm "$t/xmonad.pid"
