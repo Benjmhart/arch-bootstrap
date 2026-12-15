@@ -12,6 +12,7 @@ export FLEET_GOLDFISH=0   # no real Claude reviewer; one push below uses a stub
 unset HERDR_PANE_ID       # nothing reaches Ben's herdr or desktop: herdr-queues and notify-send are stubs below
 root=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+echo "[]" > "$t/adv-empty.json"; export FLEET_ADVISORIES=$t/adv-empty.json   # no real security tracker (fleet 89)
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 mkdir -p "$t/bin"
 pass=0 fail=0
@@ -31,7 +32,7 @@ setup_nomad() { :; }   # what pre-flight reads as managed: setup_nomad, /etc/nom
 [ -e "$HOME/bootstrap.attn" ] && echo "!!   ATTENTION: $(cat "$HOME/bootstrap.attn")" >&2
 [ ! -e "$HOME/bootstrap.fail" ]
 EOF
-mkdir -p "$t/ab-seed/tools"; cp "$root/tools/fleet-apply" "$root/tools/fleet" "$root/tools/secret-scan" "$t/ab-seed/tools/"
+mkdir -p "$t/ab-seed/tools"; cp "$root/tools/fleet-apply" "$root/tools/fleet" "$root/tools/secret-scan" "$root/tools/pkg-advisories" "$t/ab-seed/tools/"
 mkdir -p "$t/ab-seed/lib"; cp "$root/lib/ops.sh" "$t/ab-seed/lib/"
 printf '#!/bin/sh\necho "ak: $*" >> "$HOME/ak.calls"\n' > "$t/ab-seed/tools/authorized-keys"
 # a stub aur-pin: "auto" moves the one pin and says so; "changes" names it (the review calls it)
@@ -392,7 +393,7 @@ echo 2026-10-02 > "$t/ab-seed/repo-date"; printf '# c\nh1 held 2.0-1 -- broke h1
 # one AUR pin (the stub aur-pin, in every checkout from the start, moves it)
 echo "pkg-a 1111111111111111111111111111111111111111" > "$t/ab-seed/pkglist-aur.txt"
 git -C "$t/ab-seed" add -A; git -C "$t/ab-seed" commit -qm "pin the date"; git -C "$t/ab-seed" push -q
-pf() { FLEET_ARCHIVE_URL=file://$t/ala FLEET_TODAY=$1 fleet push; }
+pf() { FLEET_ARCHIVE_URL=file://$t/ala FLEET_ARCHIVE_LAG_DAYS=${LAG:-0} FLEET_TODAY=$1 fleet push; }
 printf '2026-10-01 h1 300 0\n2026-10-01 h1 900 1\n2026-10-02 h1 120 0\n2026-10-02 h2 61 0\n' > "$H/.local/state/fleet/apply-times"
 rm -f "$t/ticket"; printf 'p\ny\n\ny\n' > "$t/answers"   # print the changes, take the date; review: keep all; confirm
 out=$(echo pw-ok | pf 2026-10-09 2>&1); rc=$?
@@ -422,6 +423,15 @@ out=$(FLEET_ARCHIVE_URL=file://$t/ala fleet preflight 2>&1)
 check "ETA: the date moves linux: a kernel push, each machine's last kernel apply (else its last)" 'grep -q "ETA: kernel push (linux 7.2.9.arch1-1 -> 7.2.10.arch1-1): self ~[0-9]* min, h1 ~15 min, h2 ~[0-9]* min" <<<"$out"'
 git -C "$t/ab-seed" revert -q --no-edit HEAD; git -C "$t/ab-seed" push -q
 check "fleet-apply status: repo holds of this host"           '[[ $(HOME=$t/home-h1 FLEET_HOST=h1 "$t/home-h1/projects/arch-bootstrap/tools/fleet-apply" status | head -1) == "hold held 1.0-1 repo" ]]'
+# 2-day archive lag, security skips it (fleet 89, Ben 2026-12-15)
+mkdb 2026-10-20 linux-7.2.11.arch1-1 foo-1.1-1; mkdb 2026-10-22 linux-7.2.12.arch1-1 foo-1.2-1; echo '[]' > "$t/adv-none.json"
+echo '[{"name":"AVG-1","status":"Vulnerable","severity":"High","type":"x","affected":"1.0-1","fixed":"1.2-1","packages":["foo"]}]' > "$t/adv-foo.json"
+rm -f "$t/ticket"; printf '\n' > "$t/answers"
+out=$(echo pw-ok | LAG=2 FLEET_ADVISORIES=$t/adv-none.json pf 2026-10-22 2>&1)
+check "lag: the newest day 2 days old is offered, a fresher one waits" 'grep -q "move the date 2026-10-16 -> 2026-10-20" <<<"$out" && grep -q "2026-10-22 waits until it is 2 days old" <<<"$out"'
+rm -f "$t/ticket"; printf '\n' > "$t/answers"
+out=$(echo pw-ok | LAG=2 FLEET_ADVISORIES=$t/adv-foo.json pf 2026-10-22 2>&1)
+check "...a fixable security issue on the lagged day: the newest day at once" 'grep -q "1 fixable security issue(s) open: 2026-10-22 offered now" <<<"$out" && grep -q "move the date 2026-10-16 -> 2026-10-22" <<<"$out"'
 cp -r "$H/projects/arch-bootstrap" "$t/ab-due"; mkdir -p "$t/ab-due/chores/fleet-due"; cp "$root/chores/fleet-due/run.sh" "$t/ab-due/chores/fleet-due/"
 due() { FLEET_SNAPSHOTS=$SN FLEET_TODAY=$1 FLEET_DOTDIR=$t/none FLEET_SECRETS=$t/none FLEET_BACKLOG_FETCH=0 "$t/ab-due/chores/fleet-due/run.sh"; }
 out=$(due 2026-10-12); rc=$?

@@ -345,7 +345,7 @@ show_advisories() {
     comm -13 <(gitr ab show "$base:$f" 2>/dev/null | pkg_names | sort -u) <(gitr ab show "origin/main:$f" | pkg_names | sort -u)
   done | sort -u > "$PKGDIR/added"
   awk 'NR == FNR { o[$1]; next } $1 in o' <(fleet_pkgs) "$PKGDIR/date" \
-    | "$here/pkg-advisories" > "$PKGDIR/adv" 2>/dev/null \
+    | "$here/pkg-advisories" ${FLEET_ADVISORIES:-} > "$PKGDIR/adv" 2>/dev/null \
     || { SUMMARY+=("security  the Arch security tracker did not answer: not checked"); return 0; }
   awk 'NR == FNR { a[$1]; next } ($1 in a)' "$PKGDIR/added" "$PKGDIR/adv" > "$PKGDIR/adv-new"
   grep 'fixed in' "$PKGDIR/adv" | grep -vxFf "$PKGDIR/adv-new" > "$PKGDIR/adv-fix" || true
@@ -367,10 +367,22 @@ bump_date() {  # offer the newest archive day; a yes commits it to arch-bootstra
   gitr ab fetch -q origin || die "arch-bootstrap: fetch failed"
   cur=$(gitr ab show origin/main:repo-date 2>/dev/null) || return 0      # not pinned: nothing to offer
   echo; echo "=== packages: pinned to the Arch archive of $cur"
-  for d in "$TODAY" "$(date -d "$TODAY - 1 day" +%F)"; do
-    curl -sfI --max-time 30 "$ALA/${d//-//}/core/os/x86_64/core.db" >/dev/null && { new=$d; break; }
-  done
+  # A 2-day lag (fleet 89, Ben 2026-12-15: "2-day lag, security skips it"): the newest day at least LAG days old, so a
+  # broken update has time to be fixed; the newest day at once when the lagged one leaves a fleet package open to a
+  # security issue that has a fix. FLEET_ARCHIVE_LAG_DAYS=0 = no lag; FLEET_ADVISORIES = a tracker JSON file (tests).
+  local lag=${FLEET_ARCHIVE_LAG_DAYS:-2} fresh= nfix vd
+  day_at() { local d; for d in "$(date -d "$TODAY - $1 day" +%F)" "$(date -d "$TODAY - $(( $1 + 1 )) day" +%F)"; do
+    curl -sfI --max-time 30 "$ALA/${d//-//}/core/os/x86_64/core.db" >/dev/null && { echo "$d"; return 0; }; done; return 1; }
+  new=$(day_at "$lag")
   [[ -n ${new:-} ]] || { echo "note  the archive did not answer: the date stays $cur"; SUMMARY+=("packages  $cur (the archive did not answer)"); aur_ready; return 0; }
+  if (( lag )) && fresh=$(day_at 0) && [[ $fresh > $new ]]; then
+    vd=$(mktemp -d); pkgvers "$new" "$vd" > "$vd/v"
+    nfix=$(awk 'NR == FNR { o[$1]; next } $1 in o' <(fleet_pkgs) "$vd/v" \
+      | "$here/pkg-advisories" ${FLEET_ADVISORIES:-} 2>/dev/null | grep -c 'fixed in' || true)
+    rm -rf "$vd"
+    if (( nfix )); then echo "note  $new leaves $nfix fixable security issue(s) open: $fresh offered now, no lag"; new=$fresh
+    else echo "note  $fresh waits until it is $lag days old (no security fix in it the fleet needs)"; fi
+  fi
   [[ $new > $cur ]] || { echo "ok    $cur is the newest day"; SUMMARY+=("packages  $cur, the newest day"); aur_ready; return 0; }
   PKGDIR=$(mktemp -d)
   pkgvers "$cur" "$PKGDIR" > "$PKGDIR/old"; pkgvers "$new" "$PKGDIR" > "$PKGDIR/new"
