@@ -36,7 +36,7 @@ job "hindsight" {
         sidecar = true
       }
       config {
-        image         = "pgvector/pgvector:0.8.7-pg17"
+        image         = "pgvector/pgvector:0.8.7-pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd"
         args          = ["-c", "listen_addresses=127.0.0.1"]
         volumes       = ["hindsight-postgres:/var/lib/postgresql/data"]
         volume_driver = "local"
@@ -94,7 +94,7 @@ job "hindsight" {
         sidecar = true
       }
       config {
-        image         = "pgvector/pgvector:0.8.7-pg17"
+        image         = "pgvector/pgvector:0.8.7-pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd"
         network_mode  = "container:postgres-${NOMAD_ALLOC_ID}"
         entrypoint    = ["/bin/sh", "-c"]
         # hourly; service-backup (23:15) tars the newest. -Fc: restore with pg_restore -d hindsight --clean.

@@ -98,9 +98,9 @@ if [ "$role" != submit ]; then
   # A cloud node (AlmaLinux, no rustup package): build tools from dnf, Rust from rustup-init into fleetjob's home,
   # checked against its published sha256 (fleet 82: az1 had no compiler at all, 2026-12-14).
   if [ -e /etc/condor/cloud-node ] && command -v dnf >/dev/null; then
-    rpm -q git gcc clang >/dev/null 2>&1 || { dnf install -y -q git gcc clang >/dev/null; said "cloud: git gcc clang"; }
+    rpm -q git gcc clang >/dev/null 2>&1 || { dnf install -y -q git gcc clang >/dev/null && said "cloud: git gcc clang" || said "cloud: FAILED dnf install git gcc clang"; }
     # mold: castiron links with it (.cargo/config.toml); only EPEL has it for AlmaLinux 10
-    rpm -q mold >/dev/null 2>&1 || { dnf install -y -q epel-release >/dev/null && dnf install -y -q mold >/dev/null; said "cloud: mold (EPEL)"; }
+    rpm -q mold >/dev/null 2>&1 || { dnf install -y -q epel-release >/dev/null && dnf install -y -q mold >/dev/null && said "cloud: mold (EPEL)" || said "cloud: FAILED dnf install mold (EPEL)"; }
     if [ ! -x "$fjh/.cargo/bin/rustup" ]; then
       u=https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init t=$(mktemp -d)
       curl -fsSL -o "$t/rustup-init" "$u" && curl -fsSL "$u.sha256" | awk '{print $1"  rustup-init"}' > "$t/sum" &&

@@ -69,8 +69,7 @@ __pycache__
 # Workbench VMs and downloads (fleet 39, 2026-12-14): beast-arch 161's benches put 26 GB of rebuildable disks into
 # one night's snapshot (Proxmox qcow2 + ISOs, lima base images, an Ollama model) and pinned micro for 27 min.
 # Bench work worth keeping lives in git, like every repo. rewrite drops these from old snapshots; prune frees them.
-*.iso
-*.qcow2
+# Paths only, never *.iso / *.qcow2: surfboard's games-keep/roms holds Ben's own disc images as .iso (goldfish 12-14).
 /home/*/.local/share/pve
 /home/*/.local/share/devvm/lima/devvm-img-*
 /home/*/.local/share/bench/*/.cache
