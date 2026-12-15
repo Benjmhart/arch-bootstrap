@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# tests/free-usage -- chores/free-usage on a fake bench: per-model lines from an opencode DB and a pi session, a 429
+# counted from an agy log, `?` lines (not a failure) for missing keys and CLIs, and the live DB left untouched.
+# No network: no key files, so no source calls out. Run: tests/free-usage
+# shellcheck disable=SC2034,SC2016  # the checks read these inside eval
+set -uo pipefail
+d=$(cd "$(dirname "$0")/.." && pwd)/chores
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+b=$t/bench
+mkdir -p "$b/free-llm/.local/share/opencode" "$b/pi-x/.pi/agent/sessions/p" "$b/agy-y/.gemini/antigravity-cli/log"
+now=$(date +%s)
+sqlite3 "$b/free-llm/.local/share/opencode/opencode.db" "create table session_message (id text, session_id text, type text,
+  seq int, time_created int, time_updated int, data text);
+  insert into session_message values ('a','s','assistant',1,${now}000,0,
+  '{\"model\":{\"id\":\"m1\",\"providerID\":\"p1\"},\"cost\":0.5,\"tokens\":{\"input\":100,\"output\":20}}');"
+sum0=$(md5sum < "$b/free-llm/.local/share/opencode/opencode.db")
+printf '{"type":"message","message":{"provider":"deepseek","model":"v4","timestamp":%s,"usage":{"totalTokens":700,"cost":{"total":0.25}}}}\n' \
+  "${now}000" > "$b/pi-x/.pi/agent/sessions/p/s.jsonl"
+printf 'I%s some.go:1] call\n{\n "status": "RESOURCE_EXHAUSTED"\n}\n' "$(date '+%m%d %H:%M:%S.000000')" > "$b/agy-y/.gemini/antigravity-cli/log/cli-1.log"
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+
+out=$(PATH=/usr/bin:/bin OPS=$t/ops BENCH_ROOT=$b "$d/free-usage/run.sh"); rc=$?
+log=$(cat "$t"/ops/*-free-usage.log)
+check "rc 0 with sources missing"           '(( rc == 0 ))'
+check "opencode per model"                  'grep -q " opencode:p1/m1 | 24h 120 tok, month 120 tok, \$0.5000 | ? | ?$" <<<"$log"'
+check "pi per model"                        'grep -q " pi-x:deepseek/v4 | 24h 700 tok, month 700 tok, \$0.25 | " <<<"$log"'
+check "agy 429 counted once"                'grep -q " agy-y | 1 429s in 24h | " <<<"$log"'
+check "no key: openrouter ?"                'grep -q " openrouter | ? | ? | ?$" <<<"$log"'
+check "no CLI: kaggle ?"                    'grep -q " kaggle | ? | ? | ?$" <<<"$log"'
+check "every line has 4 fields"             '! grep -v -E "^[0-9T:-]+ [^|]+ \| [^|]+ \| [^|]+ \| [^|]+$" <<<"$log"'
+check "summary is the last line"            '[[ $(tail -1 <<<"$out") == *" sources logged to "*" unknown" ]]'
+check "live DB untouched"                   '[[ $(md5sum < "$b/free-llm/.local/share/opencode/opencode.db") == "$sum0" ]]'
+check "timer parses"                        'systemd-analyze calendar "$(sed -n "s/^OnCalendar=//p" "$d/free-usage/chore-free-usage.timer")" >/dev/null'
+echo "$pass passed, $fail failed"; (( fail == 0 ))

@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily 07:50: free and prepaid AI quota used / left / expiring to $OPS (arch-bootstrap chores/free-usage)
+
+[Timer]
+OnCalendar=*-*-* 07:50
+Persistent=true
+Unit=chore@free-usage.service
+
+[Install]
+WantedBy=timers.target
