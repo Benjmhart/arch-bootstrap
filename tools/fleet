@@ -458,7 +458,9 @@ canary_line() {
   # Ben 2026-12-12 (improvement 1): a FAIL on these heads blocks the push. This push's own archive bump on top of the
   # failed heads changes nothing (12-12 08:29: the 02:30 canary had failed adf3369 and the fpush applied it anyway).
   if [[ $cres == FAIL && $cdot == "$hdot" ]] && gitr ab merge-base --is-ancestor "$cab" "$hab" 2>/dev/null \
-     && ! gitr ab log --format=%s "$cab..$hab" | grep -qv '^packages: archive '; then
+     && [[ -z $(gitr ab log --format=%s "$cab..$hab" | grep -v '^packages: archive ') ]]; then
+    # (not `! ... | grep -qv`: grep -q quits at the first line, git log dies of SIGPIPE, pipefail fails the pipe and `!`
+    # blocked heads the canary never saw: fpush 2026-12-14 22:30, fleet-control fleet 39)
     CANARY_BLOCK="canary FAILED at ${ct:0:16} on these heads (${cab:0:7} / ${cdot:0:7}), log on $h: $clog"; fi
   if [[ $cab == "$hab" && $cdot == "$hdot" ]]; then SUMMARY+=("canary    $cres at ${ct:0:16} for exactly these heads (${cab:0:7} / ${cdot:0:7})")
   else SUMMARY+=("canary    $cres at ${ct:0:16} for ${cab:0:7} / ${cdot:0:7}, NOT the heads under review (${hab:0:7} / ${hdot:0:7}): untested"); fi
