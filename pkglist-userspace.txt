@@ -383,7 +383,7 @@ swtpm                 # only: beast-arch
 virt-install          # only: beast-arch
 virt-viewer           # only: beast-arch
 qemu-img              # only: beast-arch   # devvm/Lima, pi-local bench (station-maintenance beast-arch 161)
-socat                 # only: beast-arch   # srt (sandbox-runtime) bridges, agy benches (station-maintenance beast-arch 161)
+socat                 # Claude Code's Bash sandbox (every agent host, fleet 89); srt bridges, agy benches (beast-arch 161)
 podman                # only: beast-arch   # unused since 2026-12-13: free-llm runs runsc directly (podman's network reached the LAN); Ben: keep or drop
 crun                  # only: beast-arch   # podman's default OCI runtime (runsc only for the bench)
 dnsmasq               # only: beast-arch   # libvirt's default network

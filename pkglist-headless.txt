@@ -26,6 +26,7 @@ python-pip
 rclone
 ripgrep
 rsync
+socat
 starship
 tailscale
 thefuck
