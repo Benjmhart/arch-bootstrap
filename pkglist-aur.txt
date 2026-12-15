@@ -51,7 +51,7 @@ rtk-bin                              8f81609ce67b2a267cef67546f796514cd0a3fe3   
 # and click-default-group, whose curl is only in a latestver() helper the build never calls. No install scripts.
 python-sqlite-fts4                   5d1cb7398ac1b34b58922afb6c678246c7577e64   # only: beast-arch
 python-click-default-group           2b3f6b3b813a9400adc36f1664f65cecdd5c4c4b   # only: beast-arch
-python-condense-json                 3338d465eda89d918846d471bb3847b242055435   # only: beast-arch
+python-condense-json                 f2384e50c4d8837281f6294c37d4cbd26fcd2aee   # only: beast-arch
 sqlite-utils                         695fa0a01b3bb337428391402af1ad257bdc828d   # only: beast-arch
 python-llm                           45ad2494efbe3fbe7ae240924260c8a9155d4ac3   # only: beast-arch
 python-ollama                        22d82a0b8937f2f78a121e7091f576ac66c7b7c9   # only: beast-arch
