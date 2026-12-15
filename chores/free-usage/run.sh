@@ -72,8 +72,9 @@ if command -v modal >/dev/null && j=$(timeout 60 modal billing summary --json </
 else line modal '?' '?' '?'; fi
 
 # Colab: compute units. Needs a signed-in colab-cli; never prompt (stdin closed), and keep its output out of the log.
-if command -v colab >/dev/null && u=$(timeout 60 colab usage </dev/null 2>&1) && ! grep -q -i authoriz <<<"$u"; then
-  line colab "$(tr -s ' \n' ' ' <<<"$u" | cut -c1-120)"
+# --auth=adc: Ben signed in with gcloud application-default credentials (errand 3de8, 2026-12-14).
+if command -v colab >/dev/null && u=$(timeout 60 colab --auth=adc usage </dev/null 2>&1) && grep -q 'Current balance' <<<"$u"; then
+  line colab "$(grep -oE 'Usage rate: [0-9.]+/hr' <<<"$u")" "$(grep -oE '[0-9.]+ compute units' <<<"$u")" '?'
 else line colab '?' '?' "? (colab-cli not signed in)"; fi
 
 # agy benches: 429 / RESOURCE_EXHAUSTED responses in the last 24h (glog lines carry MMDD HH:MM:SS; a JSON error body's
