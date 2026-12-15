@@ -53,7 +53,7 @@ job "changedetection" {
         security_opt = ["no-new-privileges"]
       }
       env {
-        MAX_CONCURRENT_CHROME_PROCESSES = "2"
+        MAX_CONCURRENT_CHROME_PROCESSES = "1" # 2 hit the 1 GiB cap: 10 Chrome OOM kills 12-13..14 (fleet 39); no RAM to raise it
       }
       resources {
         cpu    = 1000
