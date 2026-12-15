@@ -61,7 +61,7 @@ python-llm-ollama                    1d556ff6846a8f8df2e75f53a8910bb279b07381   
 # not packaged: ~/.local/share/piper/en_US-lessac-medium.onnx (rhasspy/piper-voices v1.0.0) on beast-arch.
 piper-tts-bin                        020c9a986568e4ca5e6018d11d11a52b9316b911   # only: beast-arch
 # stable-diffusion.cpp, Vulkan build: upstream's own release zip + sha256 (the -git package builds unpinned branch heads).
-stable-diffusion.cpp-vulkan-bin      d8f83358c057c06dcf89f31b5b62221490b17299   # only: beast-arch
+stable-diffusion.cpp-vulkan-bin      427f0aaaff0c6b934a9d074624cd97563bb89e8d   # only: beast-arch
 # Brogue CE 1.15.1: upstream tag tarball, md5 only (weak but present); a launcher script, no install hooks.
 brogue-ce                            175edf8ee2e348763f0fa9620837a1d362ed3af8   # not: media-center
 # Mindustry 160.8 (Ben 2026-12-05, station-maintenance fleet 59): factory building + tower defense, graphical. Upstream's
@@ -109,7 +109,7 @@ zen-browser-bin                      98764ca9b1d194993dcb81fbfc22fd3d16a33bce   
 # read 2026-12-13: vendor tarballs from the vendor's own download host (prod.download.cli.kiro.dev, downloads.cursor.com),
 # sha256/b2 pinned. cursor-cli's patch only blocks self-update. Pins are the newest past the 3-day cooldown.
 kiro-cli                             832379b9d8897964525221cd9eb205081df51dd7   # only: beast-arch
-cursor-cli                           dbcf282d71fe28c9a5b76cf29a1deeffb8433226   # only: beast-arch
+cursor-cli                           c6a0cf5bac7f129802b53326e4beeeb853239b39   # only: beast-arch
 # Grok Build (`grok`, the `other` workbench; Ben: free Grok plan only). PKGBUILD read 2026-12-13: binary from x.ai/cli,
 # sha512 pinned; newest commit past the 3-day cooldown.
 grok-build                           69d0ffcde951e0e4ebb9a73594989747b83d2d2c   # only: beast-arch
