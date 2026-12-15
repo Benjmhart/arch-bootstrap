@@ -3402,6 +3402,25 @@ zen_containers() {
   return 0
 }
 
+# Ctrl+O opens a file in Zen (Ben 2026-12-15). Zen 1.26 ships Open File (openFileKb) with no key, and gives Ctrl+O to
+# Glance's expand, which moves to Ctrl+Alt+O. Written into each profile's customKeys.json (Firefox's about:keyboard
+# store, read at start), only for ids not set there yet: a key Ben changes in about:keyboard stays his. Zen's open
+# dialog is already yazi: it asks the portal on its own (portals.conf FileChooser=termfilechooser, beast-arch task 72).
+zen_keys() {
+  local ini=$XDG_CONFIG_HOME/zen/profiles.ini dir f want
+  [[ -f $ini ]] || return 0
+  while IFS= read -r dir; do
+    dir=$XDG_CONFIG_HOME/zen/$dir; f=$dir/customKeys.json
+    [[ -f $dir/prefs.js ]] || continue
+    want=$(jq -c '{openFileKb: {modifiers: "accel", key: "O"}, "zen-glance-expand": {modifiers: "accel,alt", key: "O"}} + .' \
+      "$f" 2>/dev/null || echo '{"openFileKb":{"modifiers":"accel","key":"O"},"zen-glance-expand":{"modifiers":"accel,alt","key":"O"}}')
+    if [[ -f $f ]] && [[ $(jq -c . "$f" 2>/dev/null) == "$want" ]]; then ok "Zen keys: Ctrl+O opens a file (${dir##*/})"; continue; fi
+    if (( DRY_RUN )); then info "(dry run) would write $f"; continue; fi
+    printf '%s\n' "$want" > "$f" && did "Zen keys: Ctrl+O opens a file, Glance expand Ctrl+Alt+O (${dir##*/}; next Zen start)"
+  done < <(sed -n 's/^Path=//p' "$ini")
+  return 0
+}
+
 # Put mozc in fcitx5's input-method group. The group lives in
 # $XDG_CONFIG_HOME/fcitx5/profile, which is NOT in the dotfiles: fcitx5 rewrites it
 # at runtime. Without mozc in it, the trigger key (Super+`, in the dotfiles'
@@ -3764,6 +3783,7 @@ stage_session() {
   install_oh_my_zsh
   fcitx5_add_mozc
   zen_containers
+  zen_keys
 
   # NetworkManager. Not hardware -- the general network stack, and easy to
   # forget because the live ISO's networking is not what the installed system uses.
