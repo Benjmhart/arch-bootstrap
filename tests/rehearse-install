@@ -360,6 +360,15 @@ elif PHASE in ("provision", "canary"):
             step("package cache: the fleet's pacoloco", run(
                 "c=~/projects/arch-bootstrap/bootstrap.conf; sed -i '/^PKG_CACHE_/d' $c && "
                 f"printf 'PKG_CACHE_URL=http://{cip}:9129/repo/archive\\nPKG_CACHE_HOSTS=rehearsal\\n' >> $c"))
+        # The guest is up only minutes per canary, so the trims a running host gets from its timers (journald's cap,
+        # coredumps, build-prune's docker images) never happen, and each passing canary carries the growth into the
+        # baseline: 2026-12-14 21:45 / had 4G of 32G free, under ensure_root_space's 5G (fleet-control fleet 39).
+        # The du goes to the log first, so a root still too full says what fills it.
+        run("df -h /; sudo du -xh --max-depth=2 / 2>/dev/null | sort -h | tail -12", 600)
+        step("guest root trimmed as a running host's timers keep it", run(
+            "sudo journalctl -q --vacuum-size=200M; sudo rm -rf /var/lib/systemd/coredump/*; "
+            "if command -v docker >/dev/null; then sudo docker image prune -af >/dev/null; sudo docker builder prune -af >/dev/null; fi; "
+            "df -h / | tail -1", 900))
         # fleet-apply's rc is no test here: verify always fails in a guest (no YubiKey, origin not SSH): baseline FAILs.
         run(apply, 3 * 3600)
         step("fleet-apply moved to AB and DOT", run(f"[ $(git -C ~/projects/arch-bootstrap rev-parse HEAD) = {AB} ] && [ $(git --git-dir=$HOME/.dot rev-parse HEAD) = {DOT} ]"))
