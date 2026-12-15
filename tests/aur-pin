@@ -7,7 +7,7 @@ check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fai
 mkrepo() {  # mkrepo <base> then commits of "<pkgver> <pkgrel> [epoch]"
   local b=$1; shift; git init -q -b master "$t/aur/$b.git.src"
   for v in "$@"; do read -r pv pr ep <<<"$v"
-    { echo "pkgbase = $b"; echo "	pkgver = $pv"; echo "	pkgrel = $pr"; [[ -n ${ep:-} ]] && echo "	epoch = $ep"; echo; echo "pkgname = $b"; } > "$t/aur/$b.git.src/.SRCINFO"
+    { echo "pkgbase = $b"; echo "	pkgver = $pv"; echo "	pkgrel = $pr"; [[ -n ${ep:-} ]] && echo "	epoch = $ep"; echo; echo "pkgname = $b"; } > "$t/aur/$b.git.src/.SRCINFO"; echo "pkgver=$pv" > "$t/aur/$b.git.src/PKGBUILD"
     git -C "$t/aur/$b.git.src" add -A; git -C "$t/aur/$b.git.src" commit -qm "$pv-$pr"; done
   git clone -q --bare "$t/aur/$b.git.src" "$t/aur/$b.git"; }
 mkrepo foo "1.0 1" "1.1 1" "1.1 2"
@@ -34,6 +34,8 @@ mkrepo baz "3.0 1"; printf 'foo %s\nbaz %s\n' "$c12" "$(git -C "$t/aur/baz.git" 
 out=$(ap changes "$t/old" "$t/new")
 check "changes: a moved pin with both versions and the span" 'grep -qx "foo: 1.0-1 -> 1.1-2  (2 AUR commit(s); see them: tools/aur-pin bump foo on a checkout at the OLD pin)" <<<"$out"'
 check "changes: new and removed pins named"              'grep -qx "bar: removed" <<<"$out" && grep -q "^baz: NEW at 3.0-1" <<<"$out"'
+out=$(ap changes --diff "$t/old" "$t/new")
+check "changes --diff: a moved pin's AUR diff, a new pin's files (fleet 89)" 'grep -q "^-pkgver=1.0" <<<"$out" && grep -q "^+pkgver=1.1" <<<"$out" && grep -q "^--- baz " <<<"$out"'
 : > "$t/empty"; check "changes: from no list at all (first commit)" '[[ $(ap changes "$t/empty" "$t/new" | wc -l) == 2 ]]'
 
 # ================= auto (Ben 2026-10-17: pins move themselves, a cooldown and checks guard the move)

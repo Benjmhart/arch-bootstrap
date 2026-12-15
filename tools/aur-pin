@@ -10,8 +10,9 @@ Order matters: a package whose dependency is itself an AUR package comes after i
   aur-pin find NAME VERSION   the AUR commit whose .SRCINFO says VERSION ([epoch:]pkgver-pkgrel)
   aur-pin plan                "name commit base version" for every pin whose version is not the one installed
                               (bootstrap.sh stage 20 builds exactly these)
-  aur-pin changes OLD NEW     the pins that differ between two copies of pkglist-aur.txt, as "name: old -> new"
-                              (fpush's review calls it for every commit that touches the list)
+  aur-pin changes [--diff] OLD NEW   the pins that differ between two copies of pkglist-aur.txt, as "name: old -> new"
+                              (fpush's review calls it for every commit that touches the list); --diff adds each
+                              moved pin's AUR log and diff, a new pin's files (the goldfish reads them, fleet 89)
   aur-pin test                test-build what auto would move to (the AUR's newest commit, and the ripe one), once per
                               commit, at idle priority, without installing: micro's daily chore aur-pin-test, so
                               a commit whose build fails is never pinned (fleet 53: localsend-bin e615f0a failed
@@ -205,6 +206,8 @@ def loose(path):
     return out
 
 def cmd_changes(args):
+    diff = args[:1] == ["--diff"]       # the goldfish reads what each moved pin runs, not just its two hashes (fleet 89)
+    args = args[1:] if diff else args
     old = loose(args[0])
     new = {n: (c, b) for n, c, b, _l in entries(args[1])}
     for name in sorted(set(old) | set(new)):
@@ -215,13 +218,20 @@ def cmd_changes(args):
             print(f"{name}: removed"); continue
         p = repo(n[1])
         nv = version(p, n[0])
-        if not o:
-            print(f"{name}: NEW at {nv} ({n[0][:8]})"); continue
-        if not o[0]:
-            print(f"{name}: unpinned -> {nv} ({n[0][:8]})"); continue
+        if not o or not o[0]:
+            print(f"{name}: NEW at {nv} ({n[0][:8]})" if not o else f"{name}: unpinned -> {nv} ({n[0][:8]})")
+            if diff:   # whole files at the pin: nothing older to diff against
+                for f in git(p, "ls-tree", "--name-only", n[0]).split():
+                    if f != ".SRCINFO" and not re.search(r"\.(zst|tar\..*|png|svg|ico)$", f):
+                        print(f"--- {name} {f}\n" + git(p, "show", f"{n[0]}:{f}", check=False))
+            continue
         ov = version(p, o[0])
         span = git(p, "rev-list", "--count", f"{o[0]}..{n[0]}", check=False).strip() or "?"
         print(f"{name}: {ov} -> {nv}  ({span} AUR commit(s); see them: tools/aur-pin bump {name} on a checkout at the OLD pin)")
+        if diff:
+            print(git(p, "log", "--format=  %h %ad %an  %s", "--date=short", f"{o[0]}..{n[0]}", check=False))
+            print(git(p, "diff", o[0], n[0], "--", ".", ":(exclude).SRCINFO", ":(exclude)*.zst", ":(exclude)*.tar.*",
+                      check=False))
 
 def tested(path):
     """commit -> (result, why) from test-builds of this repo (aur-pin test)."""

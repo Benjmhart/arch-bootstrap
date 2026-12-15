@@ -201,7 +201,8 @@ draw() {  # the review screen, fitted to the terminal
 # tools, no memory and no sight of this session reads only the new arch-bootstrap and dotfiles commits (never secrets)
 # and gives one verdict before Ben's review screen. It informs; Ben still approves every commit. FLEET_GOLDFISH=0 = off.
 GOLDFISH_PROMPT='You review commits about to be deployed by root to five personal Linux machines (Arch; bootstrap
-scripts, systemd units, dotfiles). You see only the diffs on stdin. Flag, citing the short sha and subject:
+scripts, systemd units, dotfiles). You see only the diffs on stdin ("=== AUR" sections: the AUR packaging diff behind each moved pin; its PKGBUILD and
+.install run at build and install time). Flag, citing the short sha and subject:
 - code fetched and run (curl|sh, new download URLs, new AUR packages or repos, unpinned installs)
 - new keys, tokens, passwords, or files that look like credentials
 - permission, sudo, ssh, firewall, PAM, network, boot or disk changes
@@ -212,12 +213,17 @@ Line 1 exactly: "VERDICT: nothing to flag" or "VERDICT: look at <sha> <subject>:
 each "<sha>: <finding>", most serious first. No preamble, no praise, plain text.'
 goldfish_start() {
   [[ ${FLEET_GOLDFISH:-1} == 1 ]] && command -v "${GOLDFISH_CMD:-claude}" >/dev/null || return 0
-  local r b b_ab b_dot; read -r _ b_ab b_dot _ < <(tail -1 "$SNAPS" 2>/dev/null); [[ -n ${b_dot:-} ]] || return 0
+  local r b c b_ab b_dot; read -r _ b_ab b_dot _ < <(tail -1 "$SNAPS" 2>/dev/null); [[ -n ${b_dot:-} ]] || return 0
   GOLDFISH=$STATE/goldfish.txt; rm -f "$GOLDFISH" "$STATE/goldfish.in"
   for r in ab dot; do
     [[ $r == ab ]] && b=$b_ab || b=$b_dot
     gitr "$r" fetch -q origin 2>/dev/null
     gitr "$r" log --reverse --no-ext-diff -p --stat --format='=== %h %s%n%b' "$b..origin/$(branch "$r")" 2>/dev/null
+    [[ $r == ab ]] || continue   # each moved AUR pin's PKGBUILD diff: the commit itself shows only two hashes (fleet 89)
+    for c in $(gitr ab rev-list --reverse "$b..origin/$(branch ab)" -- pkglist-aur.txt 2>/dev/null); do
+      echo "=== AUR $(gitr ab log -1 --format='%h %s' "$c"): what the moved pins build and run"
+      "$here/aur-pin" changes --diff <(gitr ab show "$c^:pkglist-aur.txt" 2>/dev/null) <(gitr ab show "$c:pkglist-aur.txt") 2>&1
+    done
   done | head -c 400000 > "$STATE/goldfish.in"
   [[ -s $STATE/goldfish.in ]] || return 0
   ( cd "$STATE" && timeout 300 nice -n 10 "${GOLDFISH_CMD:-claude}" -p --model sonnet --tools "" --strict-mcp-config \
