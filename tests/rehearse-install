@@ -367,6 +367,9 @@ elif PHASE in ("provision", "canary"):
         run("df -h /; sudo du -xh --max-depth=2 / 2>/dev/null | sort -h | tail -12", 600)
         step("guest root trimmed as a running host's timers keep it", run(
             "sudo journalctl -q --vacuum-size=200M; sudo rm -rf /var/lib/systemd/coredump/*; "
+            # snapper-cleanup.timer never fires in a guest up minutes a run: snap-pac's pre/post pairs piled up to
+            # #127 by 2026-12-16 and held ~7G that du -x does not see (/ 3.7G free; canary FAIL blocked fpush 12-15).
+            "if command -v snapper >/dev/null; then sudo snapper -c root cleanup number; sudo snapper -c root list | tail -n +3 | wc -l | sed 's/$/ root snapshot(s) kept/'; fi; "
             "if command -v docker >/dev/null; then sudo docker image prune -af >/dev/null; sudo docker builder prune -af >/dev/null; fi; "
             "df -h / | tail -1", 900))
         # fleet-apply's rc is no test here: verify always fails in a guest (no YubiKey, origin not SSH): baseline FAILs.
