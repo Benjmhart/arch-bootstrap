@@ -1221,6 +1221,7 @@ ensure_multilib() {
 # stops the stage BEFORE anything is installed if that was not enough. The pre-flight saw 2.4G and let it pass.
 ROOT_MIN_FREE_GB=${ROOT_MIN_FREE_GB:-5}
 ensure_root_space() {
+  ensure_btrfs_unallocated || return 1
   local free; free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
   if (( free >= ROOT_MIN_FREE_GB )); then ok "/ has ${free}G free"; return 0; fi
   warn "/ has ${free}G free (want ${ROOT_MIN_FREE_GB}G): clearing old packages from pacman's cache"
@@ -1229,6 +1230,25 @@ ensure_root_space() {
   if (( free >= ROOT_MIN_FREE_GB )); then did "/ now has ${free}G free"; return 0; fi
   (( DRY_RUN )) && return 0   # nothing was cleared, so a dry run cannot tell
   warn "/ still has only ${free}G free -- nothing installed. Look with: sudo du -xh --max-depth=2 / | sort -h | tail"
+  return 1
+}
+# btrfs: df counts free space inside allocated data chunks, but new metadata needs UNALLOCATED space. surfboard,
+# 2026-12-16: df said 22G free, unallocated was 1 MiB with metadata 1.42/1.51G; pacman hit ENOSPC mid-transaction after
+# removing krb5's files (no sudo, login or sshd until a console repair). Below BTRFS_MIN_UNALLOC_GB, balance mostly
+# empty data chunks back to unallocated; stop before pacman if that was not enough.
+BTRFS_MIN_UNALLOC_GB=${BTRFS_MIN_UNALLOC_GB:-2}
+btrfs_unalloc_gb() { btrfs filesystem usage -b / 2>/dev/null | awk '/Device unallocated/{print int($3/2^30); exit}'; }
+ensure_btrfs_unallocated() {
+  [[ $(findmnt -no FSTYPE /) == btrfs ]] || return 0
+  local u u_; u=$(btrfs_unalloc_gb); [[ -n $u ]] || { warn "btrfs: could not read unallocated space"; return 0; }
+  if (( u >= BTRFS_MIN_UNALLOC_GB )); then ok "btrfs / has ${u}G unallocated"; return 0; fi
+  warn "btrfs / has ${u}G unallocated (want ${BTRFS_MIN_UNALLOC_GB}G): balancing mostly empty data chunks"
+  for u_ in 0 10 25 50; do
+    run sudo btrfs balance start -dusage=$u_ / || true
+    (( DRY_RUN )) && return 0
+    u=$(btrfs_unalloc_gb); (( u >= BTRFS_MIN_UNALLOC_GB )) && { did "btrfs / now has ${u}G unallocated"; return 0; }
+  done
+  warn "btrfs / still has ${u}G unallocated -- nothing installed (metadata could hit ENOSPC mid-upgrade). Look with: sudo btrfs filesystem usage /"
   return 1
 }
 

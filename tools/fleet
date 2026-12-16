@@ -931,6 +931,7 @@ ab_tests() {
 PRE_HOST='echo "ab=$(git -C ~/projects/arch-bootstrap rev-parse HEAD 2>/dev/null)"
 echo "dot=$(git --git-dir=$HOME/.dot rev-parse HEAD 2>/dev/null)"
 echo "free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)"
+echo "unalloc=$([[ $(findmnt -no FSTYPE /) == btrfs ]] && btrfs filesystem usage -b / 2>/dev/null | awk "/Device unallocated/{print int(\$3/2^30); exit}")"
 echo "kpx=$(pgrep -x keepassxc >/dev/null && echo 1 || echo 0)"
 echo "applied=$(tail -1 ~/.local/state/fleet/applied 2>/dev/null)"
 echo "secdirty=$(git -C ~/secrets status --porcelain 2>/dev/null | cut -c4- | tr "\n" " ")"
@@ -1067,6 +1068,9 @@ preflight() {
     [[ $out == *free=* ]] || { hold "$h" "online on the tailnet but does not answer over ssh"; continue; }
     P=(); while IFS='=' read -r k v; do P[$k]=$v; done <<<"$out"
     (( ${P[free]:-0} >= 5 )) || hold "$h" "/ has ${P[free]}G free (the bootstrap stops under 5G)"
+    # btrfs: df's free space is not what metadata needs (surfboard 2026-12-16: 22G "free", 1 MiB unallocated, pacman
+    # ENOSPC mid-upgrade broke PAM). The bootstrap balances under 2G; under 1G that balance itself may fail.
+    [[ -z ${P[unalloc]:-} ]] || (( P[unalloc] >= 1 )) || hold "$h" "btrfs / has ${P[unalloc]}G unallocated: run sudo btrfs balance start -dusage=25 / there first"
     SH[$h]=${P[sechead]}; KP[$h]=${P[kpx]}
     (( vault )) && [[ ${KP[$h]} == 1 ]] && ! kpx_closed "$h" && hold "$h" "KeePassXC is open and the push changes the vault: close it"
     # fleet-apply secrets-push refuses any uncommitted secrets file but a saved vault on its host (2026-12-09 00:37:
