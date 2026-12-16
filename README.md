@@ -109,6 +109,27 @@ account for ten minutes.
 `--redo obsidian` is the intended way to regenerate a unit after an upgrade changes
 the paths underneath it.
 
+## When a machine won't let you in
+
+A half-done upgrade can remove a library PAM needs (surfboard 2026-12-16: btrfs metadata full, pacman removed krb5,
+then failed). Then sudo, login and new ssh all fail; an ssh connection that was already open may still work, so keep it.
+
+1. `fleet verify` from micro says `REFUSES NEW SSH` or `LIBRARIES MISSING`. **Do not reboot** while an open connection
+   still answers: read what broke through it first (`/var/log/pacman.log`, `btrfs filesystem usage /`).
+2. Console: the GRUB entry **"Arch Linux: emergency shell (root password)"** (hosts with a root password: surfboard,
+   media-center; KeePassXC "root: surfboard, media-center"). Unlock, then the root password. Only / is mounted.
+3. No such entry: at GRUB press `e`, add ` init=/bin/bash` to the `linux` line, Ctrl-x, unlock. (`systemd.debug_shell`
+   did not give a shell on surfboard.) For /home: `cryptsetup open /dev/disk/by-uuid/<home-luks> home --key-file
+   /etc/cryptsetup-keys.d/home.key; mount -a`. Leave with `sync; reboot -f`.
+4. Missing files: copy them back from the snapper pre-snapshot (`/.snapshots/N/snapshot`, the package's
+   `var/lib/pacman/local/<pkg>/files` lists them) with its db entry, then `ldconfig`.
+5. btrfs full (ENOSPC even for balance): lend it space, then take it back **before rebooting**:
+   `truncate -s 4G /home/t.img; L=$(losetup -f --show /home/t.img); btrfs device add -f $L /`, balance/repair,
+   `btrfs device remove $L /`, check `btrfs filesystem show /` lists one device, `losetup -D; rm /home/t.img`.
+
+The guards that should stop this happening: `ensure_root_space` balances below 2G unallocated; the fpush pre-flight
+holds a host under 1G; `fleet verify` checks every host with a fresh ssh after each apply.
+
 ## Interactive steps
 
 Some things cannot be automated, and the script stops and walks you through them
