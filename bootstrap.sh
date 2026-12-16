@@ -2325,6 +2325,18 @@ install_herdr_decide() {
     [[ -f $c ]] || continue
     [[ $(readlink "$HOME/.local/bin/${c##*/}") == "$c" ]] || { run ln -sfn "$c" "$HOME/.local/bin/${c##*/}" && did "${c##*/} on PATH"; }
   done
+  # The Claude plugin (the skill agents read) follows the tools' release: beast-arch's sat at 0.19.2 beside 0.23.0
+  # tools, so agents never learned errands --after (herdr-queues inbox 20261216-151735, Ben dream 2026-12-16).
+  # Applies at each session's restart. Only where the plugin is installed (dotfiles settings.json enables it).
+  local want have_v
+  want=$(jq -r .version "$d/.claude-plugin/plugin.json" 2>/dev/null)
+  have_v=$(jq -r '.plugins["agent-decide@agent-decide"][0].version // empty' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" 2>/dev/null)
+  if have claude && [[ -n $want && -n $have_v ]]; then
+    # at or past the release (the marketplace follows main, which can be ahead of the tag): leave it
+    if [[ $(printf '%s\n' "$want" "$have_v" | sort -V | head -1) == "$want" ]]; then ok "agent-decide plugin at $have_v"
+    else run claude plugin marketplace update agent-decide >/dev/null && run claude plugin update agent-decide@agent-decide >/dev/null \
+      && did "agent-decide plugin $have_v -> $want (at each session's restart)" || warn "agent-decide plugin: update failed -- next run"; fi
+  fi
   return 0
 }
 
