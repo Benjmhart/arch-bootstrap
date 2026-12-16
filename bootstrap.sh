@@ -1840,65 +1840,20 @@ stage_aur() {
     else ok "espanso Wayland build $ver at $ESPANSO_WL"; fi
   fi
 
-  if [[ " ${want[*]} " == *" rambox-pro-bin "* ]]; then
-    install_rambox_perms_hook
-  fi
-  remove_rambox_ctrlk_hook   # every host: micro dropped Rambox but kept the hook files
+  remove_rambox_hooks   # Rambox is off every host (fleet 67, 2026-12-16)
 }
 
-# Rambox ctrl+k patch, retired 2026-11-11. Rambox 3.1.0 took ctrl+k for its own command palette, so Slack's ctrl+k
-# never worked, and a pacman hook byte-patched app.asar to move the palette to alt+k (Ben 2026-10-20; station-maintenance
-# beast-arch 110). Rambox 3.1.2 (2026-10-31) dropped that palette, and Slack's ctrl+k works unpatched (Ben 2026-11-11).
-# This removes the hook, its script and the 3.1.0 app.asar backup (app.asar.orig) wherever they are left.
-remove_rambox_ctrlk_hook() {
+# Rambox left every host 2026-12-16 (Ben; station-maintenance fleet 67: Zen replaced it, Rambox runs its pages without
+# Chromium's sandbox). pkglist-remove takes the package; this takes what bootstrap added for it: the perms hook (the
+# upstream .deb shipped /opt/rambox 0700) and the ctrl+k patch retired 2026-11-11 (hook, script, app.asar backup).
+remove_rambox_hooks() {
   local f
-  for f in /etc/pacman.d/hooks/rambox-ctrlk.hook /etc/pacman.d/rambox-ctrlk.py /opt/rambox/resources/app.asar.orig; do
+  for f in /etc/pacman.d/hooks/rambox-perms.hook /etc/pacman.d/hooks/rambox-ctrlk.hook /etc/pacman.d/rambox-ctrlk.py \
+           /opt/rambox/resources/app.asar.orig; do
     [[ -e $f ]] || continue
-    if run sudo rm -f "$f"; then did "removed $f (Rambox ctrl+k patch retired)"; fi
+    if run sudo rm -f "$f"; then did "removed $f (Rambox retired)"; fi
   done
   return 0
-}
-
-# rambox-pro-bin installs /opt/rambox as drwx------ root, so `rambox` fails with
-# "permission denied" for every user and xmonad's spawnOnOnce silently opens
-# nothing. The cause is upstream: the Rambox .deb ships ./opt/Rambox/ as 0700
-# (its postinst chmods only chrome-sandbox), and the PKGBUILD's `cp -rp .../.`
-# carries that mode onto the package directory. Found 2026-09-30 on beast-arch,
-# pkgver 2.7.1-1. Every upgrade reinstalls the 0700, so a one-off chmod is not a
-# fix -- a pacman hook re-applies it after each install or upgrade. Retire this
-# when the AUR package sets the mode itself.
-RAMBOX_HOOK=/etc/pacman.d/hooks/rambox-perms.hook
-install_rambox_perms_hook() {
-  local want
-  want="$(cat <<'EOF'
-[Trigger]
-Operation = Install
-Operation = Upgrade
-Type = Package
-Target = rambox-pro-bin
-
-[Action]
-Description = Fixing /opt/rambox permissions (upstream deb ships it 0700)
-When = PostTransaction
-Exec = /usr/bin/chmod 755 /opt/rambox
-EOF
-)"
-  if [[ -f $RAMBOX_HOOK ]] && [[ "$(cat "$RAMBOX_HOOK")" == "$want" ]]; then
-    ok "rambox permissions hook in place"
-  else
-    local tmp; tmp="$(mktemp)"
-    printf '%s\n' "$want" > "$tmp"
-    run sudo install -D -m 644 "$tmp" "$RAMBOX_HOOK" || { rm -f "$tmp"; return 1; }
-    rm -f "$tmp"
-    did "installed $RAMBOX_HOOK"
-  fi
-
-  # The hook fires on the NEXT transaction; the package installed a moment ago is
-  # already 0700. `stat` needs only search permission on /opt, not on /opt/rambox.
-  if [[ -d /opt/rambox && "$(stat -c %a /opt/rambox)" != 755 ]]; then
-    run sudo chmod 755 /opt/rambox
-    did "chmod 755 /opt/rambox"
-  fi
 }
 
 # --------------------------------------------------------------------------- 25

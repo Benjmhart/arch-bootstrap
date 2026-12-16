@@ -11,7 +11,6 @@ python-pystray
 # Off micro only (Ben 2026-11-06, station-maintenance micro 17: its 32G root); pkglist-aur.txt has them "# not: micro".
 zoom          # only: micro, media-center   (media-center: Ben 2026-11-16, fleet 39)
 lightworks    # unused (Ben 2026-11-12); off micro since 2026-11-06
-rambox-pro-bin   # only: micro, media-center
 # plymouth: tried as the boot screen 2026-11-07, retired the same day (station-maintenance carbon 12).
 plymouth
 cbatticon             # battery on xmobar instead (dotfiles 6a1cdd0; Ben 2026-11-08)
@@ -49,3 +48,5 @@ soundfont-fluid       # only: beast-arch
 gamescope             # only: surfboard
 nitrogen              # only: beast-arch,carbon,media-center,micro
 neofetch              # only: beast-arch
+# Rambox: replaced by Zen everywhere (Ben 2026-12-16, fleet 67); it runs every app page without Chromium's sandbox.
+rambox-pro-bin

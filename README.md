@@ -133,7 +133,7 @@ Each pause accepts Enter to continue or `s` to skip that step.
 15-hardware    DETECT and report: microcode, GPU, boot mode, audio, bluetooth, RAM
 20-aur         build yay from source first (needs base-devel, from stage 10),
                then the rest of the AUR list, checked with pacman afterwards;
-               pacman hook for rambox-pro-bin's 0700 /opt/rambox
+               (Rambox retired 2026-12-16: its old pacman hooks are removed)
 25-toolchains  rustup (stable+nightly), stack, go, nvm+node (pinned), mise + its
                declared tools, luarocks, gem, global npm packages, herdr, claude;
                reports binaries it cannot install
