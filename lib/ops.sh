@@ -107,6 +107,7 @@ declare -A SECRET_NAMES=(
   [pin]="YubiKey PIN (FIDO2)"
   [fleetkey]="fleet key passphrase (fpush's ssh key, ~/.ssh/id_ed25519_fleet)"
   [vault]="KeePassXC master password (Passwords.kdbx)"
+  [root]="root password (surfboard, media-center: console emergency shell only)"
   [gitlab]="GitLab API token for the trstn agents (scope api: they retry CI; kept on carbon)"
   [gh_castiron]="GitHub token castiron-pull (Benjmhart/castiron: Actions read, Deployments read/write; media-center)"
   [gitlab_ci]="GitLab token ci-condor (personal access token, scope read_api only; beast-arch)"
@@ -420,6 +421,7 @@ if [[ ${OPS_REHEARSE:-} == 1 ]]; then
   ops_root_on()    { _rh "run as root on $1: $2"; }
   ops_need()       { _rh "ask up front: $*"; _OPS_UPFRONT=1; }
   ask_secret()     { _SECRET[$1]=rehearsal; }
+  new_secret()     { _SECRET[$1]=rehearsal; }
   login_ok()       { return 0; }
   keyring_unlock() { _rh "unlock the keyring on $1"; }
   ops_do()         { _rh "$*"; }
