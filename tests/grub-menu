@@ -19,6 +19,7 @@ printf '#!/bin/sh\ncase "$1" in status) echo "  device:  /dev/sda2" ;; luksDump)
 printf '#!/bin/sh\necho 33333333-4444\n' > "$t/bin/blkid"
 printf '#!/bin/sh\nexit 0\n' > "$t/bin/mountpoint"
 printf '#!/bin/sh\necho "${HOST:-carbon}"\n' > "$t/bin/uname"
+printf '#!/bin/sh\necho "root ${ROOTPW:-L} 2026-12-16 -1 -1 -1 -1"\n' > "$t/bin/passwd"
 chmod +x "$t"/bin/*
 pass=0 fail=0
 check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
@@ -50,5 +51,10 @@ touch "$t/boot/vmlinuz-linux-lts" "$t/boot/initramfs-linux-lts.img"
 KEYS=1 HOST=carbon PATH=$t/bin:$PATH sh "$t/10_arch_lts" > "$t/out.cfg"; { echo 'set timeout=300'; cat "$t/out.cfg"; } > "$t/full.cfg"
 check "LTS entry boots vmlinuz-linux-lts with its own image" 'grep -A12 "menuentry .Arch Linux LTS" "$t/out.cfg" | grep -q "vmlinuz-linux-lts .*rd.luks.name" && grep -A12 "menuentry .Arch Linux LTS" "$t/out.cfg" | grep -q "initrd .*initramfs-linux-lts.img"'
 check "with LTS: grub.cfg parses, the YubiKey entry is still first" 'grub-script-check "$t/full.cfg" >/dev/null 2>&1 && [[ $(first) == *"YubiKey on this machine"* ]]'
+# Emergency shell (fleet 39, 2026-12-16): only where root has a password.
+check "root locked: no emergency entry" '! grep -q "emergency" "$t/out.cfg"'
+KEYS=1 HOST=surfboard ROOTPW=P PATH=$t/bin:$PATH sh "$t/10_arch" > "$t/out.cfg"; { echo 'set timeout=300'; cat "$t/out.cfg"; } > "$t/full.cfg"
+check "root password: emergency entry boots emergency.target; grub.cfg parses; password/remote still first" \
+  'grep -A12 "menuentry .Arch Linux: emergency shell" "$t/out.cfg" | grep -q "rd.luks.name.*systemd.unit=emergency.target" && grub-script-check "$t/full.cfg" >/dev/null 2>&1 && [[ $(first) == *"password or remote"* ]]'
 echo "$pass passed, $fail failed"
 (( fail == 0 ))

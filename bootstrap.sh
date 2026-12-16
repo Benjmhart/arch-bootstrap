@@ -7393,6 +7393,15 @@ if [ -f /boot/initramfs-linux-fallback.img ]; then
   entry "Arch Linux (fallback)" "Fallback image (mkinitcpio), passphrase unlock" \
     "$common cryptdevice=UUID=$luks_uuid:root $tail" initramfs-linux-fallback.img
 fi
+# A root shell without PAM (Ben 2026-12-16, fleet 39): only where root has a password (surfboard, media-center by his
+# decision; `passwd -S` = P). surfboard 2026-12-16: a half-done upgrade removed krb5, pam_unix could not load, and no
+# login, sudo or ssh worked; GRUB edits by hand at the console took many tries. emergency.target asks sulogin for the
+# root password (no PAM), with only / mounted.
+if [ "$(passwd -S root 2>/dev/null | cut -d" " -f2)" = P ]; then
+  entry "Arch Linux: emergency shell (root password)" \
+    "Repairs: unlock (here or unlock <host>), then the root password from KeePassXC. Only / is mounted" \
+    "$common $rd systemd.unit=emergency.target" initramfs-linux.img
+fi
 # The spare kernel (fleet 66): the same dracut image type, so password or remote unlock, as the main entry offers.
 if [ -f /boot/vmlinuz-linux-lts ] && [ -f /boot/initramfs-linux-lts.img ]; then
   entry "Arch Linux LTS (spare kernel): password or remote unlock" \
