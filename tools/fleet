@@ -845,6 +845,7 @@ echo "x=$(pgrep -x "xmonad.*|sway" >/dev/null && echo 1 || echo 0)"   # a desk: 
 echo "watch=$(pgrep -f "[q]ueues.py watch" >/dev/null && echo 1 || echo 0)"
 echo "oio=$(pgrep -f "[i]nandout.py daemon" >/dev/null && echo 1 || echo 0)"
 echo "xss=$(pgrep -x xss-lock >/dev/null && echo 1 || echo 0)"   # the screen lock (fleet 36: broke silently for two days)
+echo "broken=$(for f in /usr/lib/security/pam_unix.so /usr/lib/ssh/sshd-session /usr/bin/sudo /usr/bin/pacman; do ldd "$f" 2>/dev/null | grep -q "not found" && printf "%s " "${f##*/}"; done)"
 echo "free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)"'
 verify() {
   local h k v a="" d="" s="" out probe bad=0 up=0; local -a notes=(); local -A P=() herdrs=() plug=()
@@ -856,7 +857,15 @@ $PROBE"
   printf '%-13s %-12s %-7s %-16s %-5s %-5s %s\n' host snapshot herdr kernel desk "/" failed
   for h in "$SELF" "${hosts[@]}"; do
     if [[ $h == "$SELF" ]]; then out=$(bash -s <<<"$probe" 2>/dev/null)
-    else out=$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$h" bash -s <<<"$probe" 2>/dev/null); fi
+    else
+      # A fresh connection, not the ssh mux: surfboard 2026-12-16 refused new sessions (krb5 gone, sshd-session could not
+      # load) while an old mux still worked. Fresh refused + mux answers = login is broken there: say so loudly.
+      out=$(ssh -o BatchMode=yes -o ConnectTimeout=8 -o ControlPath=none "$h" bash -s <<<"$probe" 2>/dev/null)
+      if [[ $out != *"free="* ]] && out=$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$h" bash -s <<<"$probe" 2>/dev/null) \
+         && [[ $out == *"free="* ]]; then
+        note_ "$h: REFUSES NEW SSH (only an open connection answers): login is likely broken there. Do not reboot it; fix first"
+      fi
+    fi
     [[ $out == *"free="* ]] || { printf '%-13s offline (skipped)\n' "$h"; continue; }
     while IFS='=' read -r k v; do P[$h.$k]=$v; done <<<"$out"
     local sn="" desk=- kern=${P[$h.kernel]} r
@@ -874,6 +883,7 @@ $PROBE"
     fi
     (( ${P[$h.free]:-0} >= 5 )) || note_ "$h: / has ${P[$h.free]}G free (bootstrap gate: 5G)"
     [[ -z ${P[$h.failed]// } ]] || note_ "$h: failed units: ${P[$h.failed]}"
+    [[ -z ${P[$h.broken]// } ]] || note_ "$h: LIBRARIES MISSING for ${P[$h.broken]}: sudo/login/ssh/pacman may fail (a half-done upgrade?). Do not reboot it; fix first"
     printf '%-13s %-12s %-7s %-16s %-5s %-5s %s\n' "$h" "$sn" "${P[$h.herdr]:-none}" "$kern" "$desk" "${P[$h.free]}G" "${P[$h.failed]:--}"
     herdrs[${P[$h.herdr]:-none}]+="$h "
     for v in ${P[$h.plugins]}; do plug[${v%@*}]+="$h=${v#*@} "; done
