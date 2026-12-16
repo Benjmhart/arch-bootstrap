@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# tests/ci-condor: two CONF lines for one repo (castiron + castiron-light, 2026-12-16) must keep to their own jobs and
+# runners; jobs from before +CiLabels belong to the line without mem=. No network, no HTCondor.
+exec python3 -I - "$(dirname "$0")/../ci/ci-condor" <<'PY'
+import importlib.machinery, sys, types
+m = types.ModuleType("cc"); importlib.machinery.SourceFileLoader("cc", sys.argv[1]).exec_module(m)
+plain, light = "self-hosted,Linux,X64,castiron".split(","), "self-hosted,Linux,X64,castiron-light".split(",")
+ok = True
+def check(name, cond):
+    global ok; ok &= bool(cond); print(("pass  " if cond else "FAIL  ") + name)
+check("plain line claims old jobs", "CiLabels =?= undefined" in m.mine("Benjmhart/castiron", plain, None))
+check("mem= line does not", "undefined" not in m.mine("Benjmhart/castiron", light, 2048))
+check("lines key on their labels", '"self-hosted,Linux,X64,castiron-light"' in m.mine("Benjmhart/castiron", light, 2048))
+check("prune: runner labels distinguish lines", m.same_labels(["self-hosted", "linux", "x64", "castiron"], plain)
+      and not m.same_labels(["self-hosted", "Linux", "X64", "castiron-light"], plain) and m.same_labels(["castiron-light"], light))
+jobs = {"plain": ["self-hosted", "linux", "x64", "castiron"], "light": ["self-hosted", "linux", "x64", "castiron-light"]}
+m.gh = lambda p: {"workflow_runs": [{"id": 1}]} if "runs?" in p else {"jobs": [{"status": "queued", "labels": l} for l in jobs.values()]}
+check("each line sees only its own queued job", m.queued_jobs("r", plain) == 1 and m.queued_jobs("r", light) == 1)
+sys.exit(not ok)
+PY
