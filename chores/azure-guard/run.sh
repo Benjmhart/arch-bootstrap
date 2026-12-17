@@ -3,7 +3,8 @@
 # alerts"), so nothing stops charges by itself once the CA$286 sign-up credit is spent or expires. This deletes resource
 # group condor (az1 and every cloud-condor VM, disks, IPs) when the cost since the credit started comes within
 # AZ_MARGIN of the credit (Cost Management data lags up to a day) or one day before the credit expires. Notifies (exit 75)
-# once at AZ_WARN of the credit, on a deletion, and every run while it cannot check (no credentials: the guard is off).
+# once at AZ_WARN of the credit, on a deletion, every run while it cannot check (no credentials: the guard is off), and once
+# when anything outside the RG costs over CA$1: the SP can delete only the RG, so that spend is Ben's to stop (fleet 91).
 # Credentials: ~/.config/azure-guard/sp.json (600) {tenant, appId, password, subscription, rg (default condor)}: a
 # service principal with Contributor on that RG and Cost Management Reader on the subscription (fleet 82).
 set -euo pipefail
@@ -24,10 +25,13 @@ tok=$(curl -fsS -m30 https://login.microsoftonline.com/"$(j .tenant)"/oauth2/v2.
 arm() { curl -fsS -m60 --retry 5 --retry-max-time 600 -H @<(printf 'Authorization: Bearer %s\n' "$tok") -H 'Content-Type: application/json' "$@"; }
 sub=https://management.azure.com/subscriptions/$(j .subscription)
 today=$(date +%F)
-cost=$(jq -n --arg f "$start" --arg t "$today" '{type: "ActualCost", timeframe: "Custom", timePeriod: {from: $f, to: $t},
-    dataset: {granularity: "None", aggregation: {c: {name: "Cost", function: "Sum"}}}}' |
+rows=$(jq -n --arg f "$start" --arg t "$today" '{type: "ActualCost", timeframe: "Custom", timePeriod: {from: $f, to: $t},
+    dataset: {granularity: "None", aggregation: {c: {name: "Cost", function: "Sum"}},
+              grouping: [{type: "Dimension", name: "ResourceGroupName"}]}}' |
   arm -X POST --data-binary @- "$sub/providers/Microsoft.CostManagement/query?api-version=2023-11-01" |
-  jq -r '.properties.rows[0][0] // 0') || { echo "GUARD OFF: cost query failed"; exit 75; }
+  jq -ec '.properties.rows') || { echo "GUARD OFF: cost query failed"; exit 75; }
+cost=$(jq -r 'map(.[0]) | add // 0' <<<"$rows")  # rows: [cost, resource group, currency]
+outside=$(jq -r --arg rg "$rg" '[.[] | select((.[1] // "" | ascii_downcase) != ($rg | ascii_downcase)) | .[0]] | add // 0' <<<"$rows")
 left=$(jq -n "$credit - $cost")
 if jq -ne "$cost >= $credit - $margin" >/dev/null || [[ ! $today < $(date -d "$end -1 day" +%F) ]]; then
   code=$(arm -o /dev/null -w '%{http_code}' -X DELETE "$sub/resourceGroups/$rg?api-version=2021-04-01" || true)
@@ -37,5 +41,9 @@ if jq -ne "$cost >= $credit - $margin" >/dev/null || [[ ! $today < $(date -d "$e
 fi
 if jq -ne "$cost >= $warn" >/dev/null && [[ ! -e $st ]]; then
   touch "$st"; echo "cost \$$cost of the \$$credit credit (\$$left left; deleted at \$$((credit - margin)) or $end)"; exit 75
+fi
+if jq -ne "$outside > 1" >/dev/null && [[ ! -e $st.outside ]]; then
+  touch "$st.outside"; echo "NOTE: \$$outside spent outside RG $rg (this guard can't stop it): $(jq -r --arg rg "$rg" \
+    '[.[] | select((.[1] // "" | ascii_downcase) != ($rg | ascii_downcase)) | "\(.[1] // "none") \(.[0])"] | join(", ")' <<<"$rows")"; exit 75
 fi
 echo "ok: cost \$$cost of \$$credit since $start (\$$left left), credit ends $end"

@@ -10,7 +10,7 @@ echo '{"tenant":"t","appId":"a","password":"p","subscription":"s"}' > "$t/sp.jso
 cat > "$t/bin/curl" <<'C'
 #!/bin/bash
 case "$*" in *oauth2*) echo '{"access_token":"x"}' ;;
-  *CostManagement*) cat >/dev/null; echo "{\"properties\":{\"rows\":[[$COST,\"CAD\"]]}}" ;;
+  *CostManagement*) cat >/dev/null; echo "{\"properties\":{\"rows\":[[$COST,\"condor\",\"CAD\"]${OUT:+,[$OUT,\"other-rg\",\"CAD\"]}]}}" ;;
   *DELETE*) echo "$*" >> "$T/calls"; printf 202 ;; esac
 C
 chmod +x "$t/bin/curl"
@@ -27,4 +27,9 @@ run COST=171; check "deletes RG condor by default" 'grep -q resourceGroups/condo
 jq '.rg = "az1-rg"' "$t/sp.json" > "$t/sp2.json"
 run COST=171 AZ_SP="$t/sp2.json"; check "deletes the RG named in sp.json" 'grep -q resourceGroups/az1-rg? "$t/calls"'
 run COST=5 AZ_SP=/nonexistent; check "loud without credentials" '[[ $rc == 75 && $out == "GUARD OFF"* ]]'
+run COST=5 OUT=3; check "notes spend outside the RG"  '[[ $rc == 75 && $out == NOTE*other-rg* && ! -e $t/calls ]]'
+run COST=5 OUT=3; check "notes it only once"           '[[ $rc == 0 ]]'
+rm -f "$t/st/chores/azure-guard.warned.outside"; run COST=5 OUT=0.5; check "ignores pennies outside"    '[[ $rc == 0 ]]'
+jq '.rg = "CONDOR"' "$t/sp.json" > "$t/sp3.json"; rm -f "$t/st/chores/azure-guard.warned.outside"
+run COST=5 AZ_SP="$t/sp3.json"; check "RG name compared without case" '[[ $rc == 0 && $out == ok:* ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))
