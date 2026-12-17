@@ -6574,9 +6574,10 @@ listen = [$(printf '"%s", ' $listen | sed 's/, $//')]
 port = 8420
 
 [auth]
-# Reads need a token too (castiron decide, Ben 2026-12-13); tokenless: GET /api/v1/health, GET /api/v1/access,
-# POST /api/v1/access/session; /stream/ URLs carry their own token. Health checks here use /api/v1/health.
-reads = \"token\"
+# Open reads on the LAN and tailnet (castiron decide Q20, Ben 2026-12-17: no token on the LAN; off-LAN users get one by
+# QR, castiron Epic 20). \"token\" (2111dbd) gave the TV receiver's browse screens 401: web/receiver sends none until
+# story 8.11. Back to \"token\" only with a public listener (castiron refuses one with open reads) or Funnel.
+reads = \"open\"
 
 [paths]
 data_dir = \"/var/lib/castiron\"
