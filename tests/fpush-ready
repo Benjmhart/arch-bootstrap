@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# tests/fpush-ready -- chores/fpush-ready (fleet-control fleet 39, 2026-12-16): quiet after an ok fpush; after a failed
+# one, pre-flight runs; exit 0 = one notification (75), then quiet for the same heads; a NO-GO is quiet and re-looked at
+# only when something moves. Offline: temp repos for origin, stub ssh and `fleet preflight`. Run: tests/fpush-ready
+set -uo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd); S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
+mkdir -p "$S/ab/chores/fpush-ready" "$S/st" "$S/bin" "$S/xdg"
+cp "$here/chores/fpush-ready/run.sh" "$S/ab/chores/fpush-ready/"
+g() { git -C "$S/ab" -c user.name=t -c user.email=t@t "$@"; }
+g init -q -b main; g commit -q --allow-empty -m a; git init -q --bare -b main "$S/o.git"; g remote add origin "$S/o.git"; g push -q origin main
+git clone -q --bare "$S/o.git" "$S/dot"; git -C "$S/dot" symbolic-ref HEAD refs/heads/main
+git -C "$S/dot" update-ref refs/remotes/origin/master "$(g rev-parse HEAD)"
+printf '#!/bin/sh\necho "x y t pass"\n' > "$S/bin/ssh"
+printf '#!/bin/sh\necho ran >> %s/ran; exit $(cat %s/rc)\n' "$S" "$S" > "$S/bin/fleet"; chmod +x "$S/bin/"*
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+r() { rm -f "$S/ran"; out=$(PATH="$S/bin:$PATH" XDG_STATE_HOME="$S/xdg" FLEET_STATE="$S/st" FLEET_DOTDIR="$S/dot" FPUSH_READY_FLEET="$S/bin/fleet" "$S/ab/chores/fpush-ready/run.sh" 2>&1); rc=$?; }
+ran() { [[ -f $S/ran ]]; }
+echo '{"kind":"fpush","ok":true}' > "$S/st/deploys.jsonl"
+r; check "last fpush ok: quiet, no pre-flight" '[[ $rc == 0 ]] && ! ran'
+echo '{"kind":"fpush","ok":false,"finished":"2026-12-16T21:58:30","why":"nomad"}' >> "$S/st/deploys.jsonl"
+echo 2 > "$S/rc"; r; check "failed, canary pending (2): quiet, pre-flight ran" '[[ $rc == 0 ]] && ran && [[ $out == *"not yet"* ]]'
+r; check "...nothing moved: pre-flight not run again" '[[ $rc == 0 ]] && ! ran'
+printf '#!/bin/sh\necho "x y t2 pass"\n' > "$S/bin/ssh"
+echo 0 > "$S/rc"; r; check "canary moved, pre-flight exit 0: ready, exit 75" '[[ $rc == 75 ]] && ran && [[ $out == *"fpush ready"* ]]'
+r; check "...said once: quiet after" '[[ $rc == 0 ]] && ! ran'
+echo '{"kind":"verdict"}' >> "$S/st/deploys.jsonl"; g commit -q --allow-empty -m b; g push -q origin main
+echo 1 > "$S/rc"; r; check "a verdict counts as failed; new heads, NO-GO: quiet, ran" '[[ $rc == 0 ]] && ran && [[ $out == *"NO-GO"* ]]'
+echo "$pass passed, $fail failed"; (( fail == 0 ))

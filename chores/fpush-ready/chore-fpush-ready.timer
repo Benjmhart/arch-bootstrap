@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 20 min while the last fpush failed: say once when the next one can work (arch-bootstrap chores/fpush-ready)
+
+[Timer]
+OnCalendar=*:0/20
+Unit=chore@fpush-ready.service
+
+[Install]
+WantedBy=timers.target
