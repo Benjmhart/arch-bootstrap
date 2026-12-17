@@ -115,17 +115,36 @@ def submit(repo, labels, mem):
     print(f"{repo}: submitted {name}: {r.stdout.strip() or r.stderr.strip()}", flush=True)
 
 
+HELD34 = "(HoldReasonCode =?= 34 || LastHoldReasonCode =?= 34)"   # history keeps the code as LastHoldReasonCode
+
+
 def ci_mem(repo, labels):
     """MB to request: 1.5x the peak MemoryUsage of this repo's CI jobs in condor_history (up to 200, failed ones too: a
     rare cold build is the one that needs it; castiron's last 20 peaked at 1.7 GB, its 12-06/07 builds 9.5), between
-    2048 and 12288 (never more than before); 12288 with no history."""
-    try:
-        r = subprocess.run(["condor_history", "-limit", "200", "-af", "MemoryUsage", "-constraint",
-                            f'{mine(repo, labels, None)} && MemoryUsage > 0'],
-                           capture_output=True, text=True, timeout=30)
-        peaks = [int(x) for x in r.stdout.split() if x.isdigit()]
-    except (OSError, subprocess.TimeoutExpired):
-        peaks = []
+    2048 and 12288 (never more than before); 12288 with no history.
+    A job held for going over its memory (HoldReasonCode 34 in condor_q, LastHoldReasonCode in condor_history) counts as needing twice its
+    request: MemoryUsage samples miss short peaks (nihongo-smash's vitest children read 40-98 MB, so the request halved
+    5860 -> 2931 MB and its frontend Tests step then hit the cgroup limit, clusters 8928/8937, 2026-12-17)."""
+    out = ""
+    for cmd in (["condor_history", "-limit", "200"], ["condor_q", "-allusers"]):
+        try:
+            out += subprocess.run(cmd + ["-af", "MemoryUsage", "RequestMemory", HELD34, "-constraint",
+                                         f'{mine(repo, labels, None)} && (MemoryUsage > 0 || {HELD34})'],
+                                  capture_output=True, text=True, timeout=30).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return mem_from(out)
+
+
+def mem_from(rows):
+    """ci_mem's rule over `-af MemoryUsage RequestMemory HELD34` rows."""
+    peaks = []
+    for row in rows.splitlines():
+        use, req, code = (row.split() + ["", "", ""])[:3]
+        if code == "true" and req.isdigit():
+            peaks.append(int(req) * 2 / 1.5)   # the 1.5x below then makes it 2x the request that was too small
+        elif use.isdigit():
+            peaks.append(int(use))
     return min(12288, max(2048, int(max(peaks) * 1.5))) if peaks else 12288
 
 
