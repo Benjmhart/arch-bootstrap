@@ -95,6 +95,26 @@ done < <(keylines "$src")
 echo "ok    $src: ${#seen[@]} key(s)${allowed_ips:+, from ${allowed_ips[*]}}"
 [[ $cmd == check ]] && exit 0
 
+# ---- principals (fleet 90 phase b): which peers' micro-signed certificates sshd takes, from the same grants. A plain
+# line (no command=) whose key is ssh/pubkeys/<peer>.pub becomes `from="<its IP>" <peer>` in ~/.ssh/authorized_principals
+# (sshd AuthorizedPrincipalsFile, bootstrap harden_sshd). Forced keys (fleet, backup) and Ben's sk keys stay keys only.
+principals() {
+  local f line blob ip
+  for f in "$SECRETS_DIR"/ssh/pubkeys/*.pub; do [[ -f $f ]] || continue
+    blob=$(blob_of < "$f")
+    while IFS= read -r line; do
+      [[ $(blob_of <<<"$line") == "$blob" && $line != *command=* && $line =~ ^from=\"([0-9.]+)\" ]] || continue
+      ip=${BASH_REMATCH[1]}; echo "from=\"$ip\" $(basename "$f" .pub)"
+    done < <(keylines "$src")
+  done
+}
+plive=${AK_PRINCIPALS:-$(dirname "$live")/authorized_principals}
+if [[ $cmd == apply ]] && [[ "$(principals)" != "$(cat "$plive" 2>/dev/null)" ]]; then
+  install -d -m 700 "$(dirname "$plive")"; tmp=$(mktemp "$plive.XXXXXX")
+  principals > "$tmp"; chmod 600 "$tmp"; mv -f "$tmp" "$plive"
+  echo "done  $plive: $(awk '{printf "%s ", $2}' "$plive")"
+fi
+
 # ---- diff
 dropped=()
 while IFS= read -r line; do

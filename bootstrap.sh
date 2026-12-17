@@ -4372,13 +4372,30 @@ KexAlgorithms $PQ_KEX" "ssh client: post-quantum key exchange only (loopback: cu
     put_etc_file /etc/ssh/ssh_known_hosts "# Written by arch-bootstrap (fleet 90).
 @cert-authority ${SSH_PEERS// /,} $(<"$SCRIPT_DIR/ssh-ca.pub")" "ssh client: trusts micro's host certificates for $SSH_PEERS" || true
   fi
+  # User certificates (fleet 90 phase b): sshd also takes a peer's micro-signed certificate when its name is in
+  # ~/.ssh/authorized_principals (tools/authorized-keys writes it from the same grants, with the same from=), and refuses
+  # what micro's KRL lists (fleet-apply `krl` replaces it; `fleet revoke`). sshd refuses EVERY key when RevokedKeys is
+  # unreadable, so the lines go in only once /etc/ssh/revoked.krl exists (empty here the first time).
+  local usercerts=""
+  if [[ -s $SCRIPT_DIR/ssh-ca.pub ]]; then
+    put_etc_file /etc/ssh/ssh-user-ca.pub "$(<"$SCRIPT_DIR/ssh-ca.pub")" "sshd: micro's CA for peer certificates" || true
+    if [[ ! -s /etc/ssh/revoked.krl ]] && (( ! DRY_RUN )); then
+      local k; k=$(mktemp)
+      ssh-keygen -q -k -f "$k" /dev/null && run sudo install -m 644 "$k" /etc/ssh/revoked.krl && did "wrote an empty /etc/ssh/revoked.krl"
+      rm -f "$k"
+    fi
+    [[ -s /etc/ssh/revoked.krl && -s /etc/ssh/ssh-user-ca.pub ]] && usercerts="
+TrustedUserCAKeys /etc/ssh/ssh-user-ca.pub
+AuthorizedPrincipalsFile .ssh/authorized_principals
+RevokedKeys /etc/ssh/revoked.krl"
+  fi
   # X11Forwarding (Ben, 2026-10-31, on trial beside xpra): `ssh -X host vivaldi` draws a remote GUI here. Only the
   # peers' keys reach sshd at all (tailnet-only grants, from= on every key), and they could already run anything.
   local want="# Written by arch-bootstrap. Edit bootstrap.conf, not this file.
 PasswordAuthentication no
 PermitRootLogin no
 X11Forwarding yes
-KexAlgorithms $PQ_KEX"
+KexAlgorithms $PQ_KEX$usercerts"
   [[ -n $SSHD_ALLOW_USERS ]] && want+="
 AllowUsers $SSHD_ALLOW_USERS"
 

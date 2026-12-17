@@ -262,19 +262,24 @@ repo_report() {
 # moves: a host certificate, signed by the CA in this arch-bootstrap (ssh-ca.pub), for THIS host key and host name, not
 # expired. Then sshd presents it (drop-in 20-host-cert.conf; removed again if `sshd -t` rejects it). Clients trust it
 # through bootstrap's /etc/ssh/ssh_known_hosts @cert-authority line; pinned keys stay, so this can lock no one out.
-host_cert() {
-  local pw cert f info key=${FLEET_HOSTKEY:-/etc/ssh/ssh_host_ed25519_key} ca=$REPO/ssh-ca.pub conf=/etc/ssh/sshd_config.d/20-host-cert.conf
-  IFS= read -r pw || die "hostcert: no sudo password on stdin"; IFS= read -r cert || die "hostcert: no certificate on stdin"
-  [[ -f $ca && -f $key.pub ]] || die "hostcert: no $ca or $key.pub here"
-  f=$(mktemp); printf '%s\n' "$cert" > "$f"
-  info=$(ssh-keygen -L -f "$f" 2>/dev/null) || { rm -f "$f"; die "hostcert: not a certificate"; }
-  local why=
-  grep -q 'Type: ssh-ed25519-cert-v01@openssh.com host certificate' <<<"$info" || why="not an ed25519 host certificate"
-  grep -q "Signing CA: ED25519 $(ssh-keygen -lf "$ca" | awk '{print $2}') " <<<"$info" || why="not signed by ssh-ca.pub"
-  [[ $(ssh-keygen -lf "$f" | awk '{print $2}') == "$(ssh-keygen -lf "$key.pub" | awk '{print $2}')" ]] || why="for another key"
-  awk '/Principals:/{p=1; next} /Critical Options:/{p=0} p {print $1}' <<<"$info" | grep -qx "$HOST" || why="not for $HOST"
-  local to; to=$(sed -n 's/.*Valid: from [^ ]* to \([^ ]*\).*/\1/p' <<<"$info")
+# cert_why FILE TYPE KEY.pub: sets why="" if FILE is an ed25519 TYPE (host|user) certificate signed by ssh-ca.pub, for
+# KEY.pub, with principal $HOST, unexpired; else why = the reason. Sets to = its end.
+cert_why() {
+  local info ca=$REPO/ssh-ca.pub; why='' to=''
+  [[ -f $ca && -f $3 ]] || { why="no $ca or $3 here"; return; }
+  info=$(ssh-keygen -L -f "$1" 2>/dev/null) || { why="not a certificate"; return; }
+  grep -q "Type: ssh-ed25519-cert-v01@openssh.com $2 certificate" <<<"$info" || { why="not an ed25519 $2 certificate"; return; }
+  grep -q "Signing CA: ED25519 $(ssh-keygen -lf "$ca" | awk '{print $2}') " <<<"$info" || { why="not signed by ssh-ca.pub"; return; }
+  [[ $(ssh-keygen -lf "$1" | awk '{print $2}') == "$(ssh-keygen -lf "$3" | awk '{print $2}')" ]] || { why="for another key"; return; }
+  grep -qx "$HOST" < <(awk '/Principals:/{p=1; next} /Critical Options:/{p=0} p {print $1}' <<<"$info") || { why="not for $HOST"; return; }
+  to=$(sed -n 's/.*Valid: from [^ ]* to \([^ ]*\).*/\1/p' <<<"$info")
   [[ -n $to && $(date -d "$to" +%s) -gt $(date +%s) ]] || why="expired or no end date"
+}
+host_cert() {
+  local pw cert f why to key=${FLEET_HOSTKEY:-/etc/ssh/ssh_host_ed25519_key} conf=/etc/ssh/sshd_config.d/20-host-cert.conf
+  IFS= read -r pw || die "hostcert: no sudo password on stdin"; IFS= read -r cert || die "hostcert: no certificate on stdin"
+  f=$(mktemp); printf '%s\n' "$cert" > "$f"
+  cert_why "$f" host "$key.pub"
   [[ -z $why ]] || { rm -f "$f"; die "hostcert: refused, $why"; }
   exec 3<<<"$pw"; unset pw
   script -qfec "sudo -S -p '' -v <&3 && exec 3<&- && sudo -n install -m 644 '$f' '$key-cert.pub' \
@@ -282,6 +287,33 @@ host_cert() {
     && { sudo -n sshd -t || { sudo -n rm -f '$conf'; exit 3; }; } && sudo -n systemctl reload sshd" /dev/null </dev/null
   local rc=$?; exec 3<&-; rm -f "$f"
   (( rc == 0 )) && echo "ok    host certificate installed, valid to $to" || die "hostcert: install failed (rc=$rc; sshd config left as it was)"
+}
+
+# peer_cert: install micro's user certificate for this machine's peer key (fleet 90 phase b): ssh presents it beside the
+# key (id_ed25519_peer-cert.pub); peers take it through their authorized_principals. stdin: the certificate. No sudo.
+peer_cert() {
+  local cert f why to key=${FLEET_PEERKEY:-$HOME/.ssh/id_ed25519_peer}
+  IFS= read -r cert || die "peercert: no certificate on stdin"
+  f=$(mktemp "$key-cert.XXXXXX"); printf '%s\n' "$cert" > "$f"
+  cert_why "$f" user "$key.pub"
+  [[ -z $why ]] || { rm -f "$f"; die "peercert: refused, $why"; }
+  chmod 644 "$f" && mv -f "$f" "$key-cert.pub" && echo "ok    peer certificate installed, valid to $to"
+}
+# krl: micro's key revocation list for sshd RevokedKeys (fleet 90; Ben: "can we revoke a certificate immediately from
+# micro?"). stdin: sudo password, the KRL in base64 (one line), then micro-signing's signature over the KRL (namespace
+# fleet-krl), checked against micro-signers before sudo. Replaced atomically: sshd refuses ALL keys if it can't read it.
+krl() {
+  local pw b64 sig f s dst=${FLEET_KRL:-/etc/ssh/revoked.krl}
+  IFS= read -r pw || die "krl: no sudo password on stdin"; IFS= read -r b64 || die "krl: no KRL on stdin"; sig=$(cat)
+  [[ -f $REPO/micro-signers ]] || die "krl: no micro-signers here"
+  f=$(mktemp); s=$(mktemp); base64 -d <<<"$b64" > "$f" 2>/dev/null; printf '%s\n' "$sig" > "$s"
+  ssh-keygen -q -Y verify -f "$REPO/micro-signers" -I micro -n fleet-krl -s "$s" < "$f" >/dev/null 2>&1 \
+    || { rm -f "$f" "$s"; die "krl: not signed by micro (micro-signers): nothing installed"; }
+  rm -f "$s"; ssh-keygen -Q -l -f "$f" >/dev/null 2>&1 || { rm -f "$f"; die "krl: not a KRL"; }
+  exec 3<<<"$pw"; unset pw
+  script -qfec "sudo -S -p '' -v <&3 && exec 3<&- && sudo -n install -m 644 '$f' '$dst.new' && sudo -n mv -f '$dst.new' '$dst'" /dev/null </dev/null
+  local rc=$?; exec 3<&-; rm -f "$f"
+  (( rc == 0 )) && echo "ok    revocation list installed ($(ssh-keygen -Q -l -f "$dst" 2>/dev/null | grep -c '^[a-z]') entries)" || die "krl: install failed (rc=$rc)"
 }
 
 read -r -a req <<<"${SSH_ORIGINAL_COMMAND:-$*}"
@@ -298,12 +330,15 @@ case ${req[0]:-} in
   pkgs)         pacman -Q; exit 0 ;;   # for the fleet's cache warm-up before the parallel apply (fleet 63)
   hostkey)      cat /etc/ssh/ssh_host_ed25519_key.pub; exit ;;   # to micro over the forced command, for its host certificate
   hostcert)     host_cert; exit ;;
+  peerkey)      cat "${FLEET_PEERKEY:-$HOME/.ssh/id_ed25519_peer}.pub"; exit ;;   # fleet 90 phase b: to micro, for its user certificate
+  peercert)     peer_cert; exit ;;
+  krl)          krl; exit ;;
   aur-take)     # micro's AUR builds of this push, a tar on stdin: package files only, into the dir bootstrap.sh
                 # stage 20 installs from (aur_build_pinned; fleet 39, 2026-12-12)
                 d=${XDG_CACHE_HOME:-$HOME/.cache}/aur-pin/built; mkdir -p "$d"
                 tar -x --no-same-owner --no-same-permissions -C "$d" -f - --wildcards '*@*/*.pkg.tar.*'; exit ;;
   apply)        ;;
-  *)            die "request must be: status | repos | pkgs | hostkey | hostcert | aur-take | secrets-push | canary | apply <ab> <dot> <sec> [stage ...|keys]" ;;
+  *)            die "request must be: status | repos | pkgs | hostkey | hostcert | peerkey | peercert | krl | aur-take | secrets-push | canary | apply <ab> <dot> <sec> [stage ...|keys]" ;;
 esac
 ab=${req[1]:-} dot=${req[2]:-} sec=${req[3]:-}
 for s in "$ab" "$dot" "$sec"; do

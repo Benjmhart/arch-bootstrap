@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # tests/hostcert -- fleet-apply `hostcert` (fleet 90 phase a): installs only a host certificate from ssh-ca.pub, for this
 # host key and host name, unexpired; refuses the rest before any sudo. `script` is faked: nothing reaches sudo or sshd.
+# Also `peercert` (phase b: the peer key's user certificate, no sudo) and `krl` (micro-signed revocation list).
 # Run: tests/hostcert
 set -uo pipefail
 fa=$(cd "$(dirname "$0")/.." && pwd)/tools/fleet-apply
@@ -23,4 +24,24 @@ run "$(sign ca hk other -5m:+10d)";              check "refuses another host"   
 run "$(sign ca hk box 20200101:20200111)";       check "refuses an expired one" '[[ $rc != 0 && $out == *expired* && ! -e $t/calls ]]'
 run "$(sign ca hk box -5m:+10d ' ')";            check "refuses a user cert"    '[[ $rc != 0 && $out == *"not an ed25519 host"* && ! -e $t/calls ]]'
 run "garbage";                                   check "refuses garbage"        '[[ $rc != 0 && ! -e $t/calls ]]'
+
+# peercert: installs beside the peer key, only a user cert for it, principal box
+ssh-keygen -q -t ed25519 -N '' -f "$t/pk"
+prun() { rm -f "$t/pk-cert.pub"; out=$(printf '%s\n' "$1" | FLEET_REPO=$t/repo FLEET_HOST=box FLEET_PEERKEY=$t/pk \
+  FLEET_STATE=$t/st bash "$fa" peercert 2>&1); rc=$?; }
+prun "$(sign ca pk box -5m:+10d ' ')";  check "peercert installs a user cert" '[[ $rc == 0 && -s $t/pk-cert.pub ]]'
+prun "$(sign ca pk box -5m:+10d)";      check "peercert refuses a host cert"  '[[ $rc != 0 && ! -e $t/pk-cert.pub ]]'
+prun "$(sign ca hk box -5m:+10d ' ')";  check "peercert refuses another key"  '[[ $rc != 0 && $out == *"another key"* ]]'
+prun "$(sign ca pk other -5m:+10d ' ')"; check "peercert refuses another host" '[[ $rc != 0 && $out == *"not for box"* ]]'
+
+# krl: only one signed by micro-signers (namespace fleet-krl), and only a KRL
+ssh-keygen -q -t ed25519 -N '' -f "$t/sig"; ssh-keygen -q -t ed25519 -N '' -f "$t/badsig"
+echo "micro namespaces=\"fleet-snapshot,fleet-krl\" $(cat "$t/sig.pub")" > "$t/repo/micro-signers"
+ssh-keygen -q -k -f "$t/r.krl" "$t/pk.pub"
+krun() { rm -f "$t/calls"; out=$({ echo pw; base64 -w0 < "$2"; echo; ssh-keygen -q -Y sign -f "$t/$1" -n "${3:-fleet-krl}" < "$2"; } |
+  FLEET_REPO=$t/repo FLEET_HOST=box FLEET_KRL=$t/live.krl PATH=$t/bin:$PATH FLEET_STATE=$t/st bash "$fa" krl 2>&1); rc=$?; }
+krun sig "$t/r.krl";               check "krl installs a signed one"     '[[ $rc == 0 && -e $t/calls ]]'
+krun badsig "$t/r.krl";            check "krl refuses another signer"    '[[ $rc != 0 && ! -e $t/calls ]]'
+krun sig "$t/r.krl" fleet-snapshot; check "krl refuses another namespace" '[[ $rc != 0 && ! -e $t/calls ]]'
+krun sig "$t/pk.pub";              check "krl refuses a non-KRL"         '[[ $rc != 0 && $out == *"not a KRL"* && ! -e $t/calls ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

@@ -46,6 +46,8 @@
 #                                 unless arch-bootstrap and secrets are at the last approved snapshot.
 #                                 The stick carries the snapshot log; install.sh offers it (snapshot-pick).
 #                                 micro has no KVM, so the stick is written but not VM boot-tested.
+#   fleet revoke [HOST]           HOST's peer key refused now by every reachable host's sshd, certificates too (a
+#                                 micro-signed KRL; fleet 90). No HOST: the list. Every fpush resends it.
 #   fleet setup                   once, on micro: the fleet key (see below)
 #
 # Approved snapshots: ~/.local/state/fleet/snapshots, one line each, "<time> <ab> <dot> <sec> [note]".
@@ -518,6 +520,33 @@ host_certs() {
     ssh-keygen -q -s "$CAKEY" -h -I "$h-$(date +%Y%m%d-%H%M)" -n "$h${sfx:+,$h.$sfx}" -V -5m:+10d "$d/$h.pub" \
       || { echo "hostcert $h: signing failed"; continue; }
     printf '%s\n%s\n' "$pw" "$(<"$d/$h-cert.pub")" | on "$h" hostcert 2>&1 | sed "s/^/hostcert $h: /"
+  done
+  # Phase b: each host's peer key (micro's too) gets a 10-day user certificate, principal = the host name; peers take it
+  # through ~/.ssh/authorized_principals (tools/authorized-keys, from the same grants). A revoked key gets none.
+  for h in "$SELF" "$@"; do
+    [[ $h == "$SELF" || ${result[$h]:-} == ok ]] || continue
+    pub=$(on "$h" peerkey 2>/dev/null | head -1)
+    [[ $pub =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+ ]] || { echo "peercert $h: no peer key (or its fleet-apply predates peerkey)"; continue; }
+    grep -qF "$(awk '{print $2}' <<<"$pub")" "$REVOKED" 2>/dev/null && { echo "peercert $h: its peer key is revoked: no certificate"; continue; }
+    printf '%s\n' "$pub" > "$d/$h-peer.pub"
+    ssh-keygen -q -s "$CAKEY" -I "$h-peer-$(date +%Y%m%d-%H%M)" -n "$h" -V -5m:+10d "$d/$h-peer.pub" \
+      || { echo "peercert $h: signing failed"; continue; }
+    on "$h" peercert < "$d/$h-peer-cert.pub" 2>&1 | sed "s/^/peercert $h: /"
+  done
+  rm -rf "$d"
+}
+# krl_push HOST...: the revocation list (fleet 90; Ben: "can we revoke a certificate immediately from micro?") to each
+# host's sshd RevokedKeys, signed by micro-signing (fleet-apply `krl` checks it). Made from $REVOKED, peer public keys only
+# (`fleet revoke HOST`): a listed key is refused with every certificate for it. Sent at every fpush, so a host that was
+# off catches up. Not micro: no sshd.
+REVOKED=${FLEET_REVOKED:-$STATE/revoked-keys}
+krl_push() {
+  local h d; d=$(mktemp -d)
+  touch "$REVOKED"; ssh-keygen -q -k -f "$d/krl" "$REVOKED" 2>/dev/null || { echo "krl: could not make it from $REVOKED"; rm -rf "$d"; return 1; }
+  ssh-keygen -q -Y sign -f "$SIGNKEY" -n fleet-krl < "$d/krl" > "$d/sig" || { echo "krl: not signed ($SIGNKEY)"; rm -rf "$d"; return 1; }
+  for h in "$@"; do
+    [[ $h == "$SELF" || ${result[$h]:-} != ok ]] && continue
+    { printf '%s\n' "$pw"; base64 -w0 < "$d/krl"; echo; cat "$d/sig"; } | on "$h" krl 2>&1 | sed "s/^/krl $h: /"
   done
   rm -rf "$d"
 }
@@ -1288,7 +1317,7 @@ push)
 
   # 4. micro first; it records the snapshot once it holds it.
   stamp apply; apply_all "$ab" "$dot" "$sec" "$SELF" "${hosts[@]}"
-  stamp hostcerts; host_certs "${hosts[@]}"
+  stamp hostcerts; host_certs "${hosts[@]}"; krl_push "${hosts[@]}"
   # Record the snapshot once micro holds it -- unless it is the one already recorded (a push with
   # nothing new must not make `fleet rollback` "roll back" to the same snapshot).
   if [[ ${result[$SELF]} == ok || ${result[$SELF]} == skip* ]]; then
@@ -1350,6 +1379,17 @@ rollback)
   [[ ${result[$SELF]} == ok ]] && echo "$(date -Iseconds) $ab $dot $sec rollback-of-$(tail -1 "$SNAPS" | cut -d' ' -f1)" >> "$SNAPS"
   unset pw; forget_secrets
   table "fleet rollback ($scope) to $t"
+  ;;
+revoke)
+  # fleet revoke HOST: HOST's peer key refused by every reachable host's sshd now, with its certificates (fleet 90). Then
+  # take its lines out of secrets ssh/authorized_keys/* and fpush keys; HOST makes a new peer key (stage 75).
+  [[ -n ${1:-} ]] || { echo "revoked peer keys ($REVOKED):"; awk '{print "  " $NF}' "$REVOKED" 2>/dev/null; exit 0; }
+  f=$SECRETS/ssh/pubkeys/$1.pub
+  [[ -f $f ]] || die "no $f: only a host's peer key can be revoked here (the fleet key and Ben's YubiKey keys never)"
+  grep -qF "$(awk '{print $2}' "$f")" "$REVOKED" 2>/dev/null || cat "$f" >> "$REVOKED"
+  unlock; declare -A result; for h in "${hosts[@]}"; do result[$h]=ok; done
+  krl_push "${hosts[@]}"; unset pw; forget_secrets
+  echo "todo  remove $1's peer lines from $SECRETS/ssh/authorized_keys/*, commit, push, then: fpush keys"
   ;;
 stick)
   [[ $(uname -n) == "$SELF" ]] || die "make the recovery stick on $SELF -- a stick written by a dirty machine is what this avoids"
