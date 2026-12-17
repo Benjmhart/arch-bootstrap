@@ -11,6 +11,9 @@ u=$(id -un); export USER="$u" HOME="$(getent passwd "$u" | cut -d: -f6)" PATH=/u
 # A job asks HTCondor for 4 CPUs (ci-condor) but cargo sees all 16: two Rust jobs ran 32 rustc + 21 rust-lld at once and
 # thrashed ci.slice's 10G into swap (load 345, 2026-12-07, fleet 64). HTCondor sets OMP_NUM_THREADS to the job's CPUs.
 export CARGO_BUILD_JOBS="${OMP_NUM_THREADS:-4}"
+# libtest runs tests on every core unless told: dungeon-smash's CI Test ran 16 test threads in a 4-CPU slot and
+# stalled Ben's desk (beast-arch 82, 2026-12-17 11:13; dungeon-smash PR #248 fixed its own script).
+export RUST_TEST_THREADS="${OMP_NUM_THREADS:-4}"
 # A real copy per job (674 MB, deleted with the job dir). NOT symlinks (cp -as, until 2026-12-04): the runner takes its
 # root from its binary's real path, so it wrote _diag and run-helper.sh into /opt/actions-runner, was refused, and
 # run.sh exited 0 ("Exiting runner...") within 3 s: every HTCondor job "succeeded" and no CI job ever ran. Not hard

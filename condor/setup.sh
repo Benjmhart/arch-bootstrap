@@ -162,7 +162,11 @@ WANT_VACATE = True
 # Agents' builds and tests (fleet-run, +FleetRun) start at the desk too, as CI does, and suspend only for a hard reason (a
 # game): they run in ci.slice under the same memory budget and yield the CPU to Ben (fleet 64, Ben 2026-12-07: "let's
 # get this working": agents' heavy work goes through HTCondor, so it waits for the desk no more than CI does).
-START = ((DeskBusy =!= True) || ((DeskHard =!= True) && ((TARGET.FleetRun =?= True) || ((TARGET.IsCI =?= True) && ((TotalSlotCiSlots - CiSlots) < 1))))) && ((DeskBusy =!= True) || ($(FleetGpuJob) =!= True))
+# CI at the desk only if it asks for at most DeskCiMemMB (ci-condor's request_memory: 1.5x the repo's peak): Ben
+# 2026-12-17 (beast-arch 82, after the 11:13 stall): "ci can run, but only tasks that won't compete with my user session
+# for memory". Bigger CI jobs wait for an idle desk or go to a host nobody is at.
+DeskCiMemMB = 4096
+START = ((DeskBusy =!= True) || ((DeskHard =!= True) && ((TARGET.FleetRun =?= True) || ((TARGET.IsCI =?= True) && ((TotalSlotCiSlots - CiSlots) < 1) && (TARGET.RequestMemory <= $(DeskCiMemMB)))))) && ((DeskBusy =!= True) || ($(FleetGpuJob) =!= True))
 SUSPEND = (DeskBusy =?= True) && (TARGET.IsCI =!= True) && ((TARGET.FleetRun =!= True) || (DeskHard =?= True))
 CONTINUE = (DeskBusy =!= True) && ($(FleetTimer) > 300)
 PREEMPT = ((Activity == "Suspended") && ($(FleetTimer) > 1800)) || ((DeskBusy =?= True) && $(FleetGpuJob))
