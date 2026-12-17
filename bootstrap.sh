@@ -6620,6 +6620,33 @@ data_dir = \"/var/lib/castiron\"
 # login: ssh -L 3000:127.0.0.1:3000 media-center). It listens on this host's LAN and tailnet addresses, filled in at
 # seeding: systemd-resolved holds 127.0.0.53:53, so 0.0.0.0 fails (tried 2026-12-05). Started only after seeding: a first
 # start without a config opens the setup wizard to whoever reaches :3000. A changed address is reported, not rewritten.
+# OpenSnitch (PROFILES opensnitch; station-maintenance beast-arch 162, Ben 2026-12-16). Learning mode first: nothing is
+# blocked, every outbound connection is logged per program, and Ben builds rules from that before any deny.
+# - FlushConnsOnStart=false: the packaged true drops every open connection (agents' streams, ssh) when opensnitchd starts.
+# - The packaged DefaultAction is allow and QueueBypass true (traffic flows if the daemon dies): kept.
+# - The UI's own first-run defaults are a pop-up that DENIES on timeout, until restart: an unattended agent's connection
+#   would stay blocked. Seeded once (the UI rewrites this file): allow on timeout, no pop-ups. Ben turns pop-ups on later.
+setup_opensnitch() {
+  pacman -Qq opensnitch >/dev/null 2>&1 || return 0
+  local f=/etc/opensnitchd/default-config.json tmp ui="$HOME/.config/opensnitch/settings.conf"
+  if ! sudo jq -e '.Internal.FlushConnsOnStart == false' "$f" >/dev/null 2>&1; then
+    tmp=$(mktemp)
+    if sudo jq '.Internal.FlushConnsOnStart = false' "$f" >"$tmp" && [[ -s $tmp ]]; then
+      run sudo install -m 644 "$tmp" "$f" && did "opensnitch: FlushConnsOnStart off ($f)"
+    else warn "opensnitch: could not edit $f"; fi
+    rm -f "$tmp"
+  else ok "opensnitch: FlushConnsOnStart already off"; fi
+  if [[ ! -e $ui ]]; then
+    if (( ! DRY_RUN )); then
+      mkdir -p "${ui%/*}" && printf '[global]\ndefault_action=1\ndisable_popups=true\n' >"$ui"
+    fi
+    did "opensnitch: UI seeded (allow on timeout, no pop-ups: $ui)"
+  fi
+  if ! systemctl is-enabled --quiet opensnitchd 2>/dev/null; then
+    run sudo systemctl enable --now opensnitchd && did "opensnitchd enabled and started (allow-all, logging)"
+  else ok "opensnitchd already enabled"; fi
+}
+
 setup_adguardhome() {
   pacman -Qq adguardhome >/dev/null 2>&1 || return 0
   local d=/var/lib/adguardhome f=/var/lib/adguardhome/AdGuardHome.yaml dev lan ts tmp
@@ -7826,6 +7853,7 @@ stage_services() {
   configure_ananicy
   setup_adguardhome
   setup_dns_vip
+  setup_opensnitch
   configure_smartd
   setup_clamav_onaccess
 

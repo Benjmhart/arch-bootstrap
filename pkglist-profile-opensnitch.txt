@@ -1,0 +1,3 @@
+# OpenSnitch, an outbound application firewall (station-maintenance beast-arch 162; Ben 2026-12-16 "yes to
+# opensnitch"): shows which programs reach the internet. Starts allow-everything and log-only (setup_opensnitch).
+opensnitch
