@@ -33,7 +33,8 @@ if [[ ! -s $RESTIC_PASSWORD_FILE ]]; then
   exit 75
 fi
 
-# surfboard (Ben 2026-10-25): nothing on it needs a backup but the ROM saves, so it gets no restic key: micro copies
+# surfboard (Ben 2026-10-25): nothing on it needs a backup but the ROM saves (and since 2026-12-16 ~/service-backups:
+# changedetection's nightly copy, service-backup's surfboard group; old copies pile up here, ~1 MB a day), so it gets no restic key: micro copies
 # RetroArch's saves and states into its own $HOME and they ride in micro's snapshot. Off, or in Windows: skipped, and
 # the copy from the last night it was up stays. ponytail: extracted over the last copy, so a save deleted on surfboard
 # stays here, and a dropped connection can leave one file half-written (the earlier snapshots still hold it).
@@ -44,7 +45,7 @@ if [[ ${1:-} != tunnel ]]; then
   # contact" via DERP, then direct): 5 of 6 nights 2026-10-28..11-02 timed out while it was up. Ping wakes the path.
   if ! tailscale ping -c 1 --timeout 20s surfboard >/dev/null 2>&1; then
     echo "skip  surfboard saves: not on the tailnet (off, asleep, or in Windows)"
-  elif ssh -o BatchMode=yes -o ConnectTimeout=30 surfboard 'cd ~/.config/retroarch && tar -c $(ls -d saves states 2>/dev/null)' | tar -x -C "$pull"; then
+  elif ssh -o BatchMode=yes -o ConnectTimeout=30 surfboard 'cd ~/.config/retroarch && tar -c $(ls -d saves states 2>/dev/null) $(cd ~ && ls -d service-backups >/dev/null 2>&1 && echo -C ~ service-backups)' | tar -x -C "$pull"; then
     echo "saves surfboard: $(find "$pull" -type f | wc -l) files"
   else
     echo "FAIL  surfboard saves: surfboard answered on the tailnet but the copy failed"

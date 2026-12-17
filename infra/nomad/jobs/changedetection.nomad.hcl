@@ -1,12 +1,13 @@
 # changedetection (fleet 77, Ben 2026-12-10): tailnet-only at https://changes.tail3f0ec6.ts.net. No published port: a tailscale sidecar
 # shares the app's network namespace and serves its port over HTTPS as node "changes" (tag:svc, reaches nothing).
 # Needs: tailnet HTTPS certificates on; the Nomad variable nomad/jobs ts_svc_key (reusable, pre-approved (not ephemeral: Tailnet Lock signs each node once),
-# tag:svc auth key; Ben makes it). Data: docker named volume changedetection on media-center (pinned there).
+# tag:svc auth key; Ben makes it). Data: docker named volume changedetection on surfboard (pinned there; moved off media-center 2026-12-16, Ben: "move to
+# surfboard": its Chrome kept hitting media-center's memory). Nightly copy: service-backup's surfboard group.
 job "changedetection" {
   datacenters = ["home"]
   constraint {
     attribute = "${node.unique.name}"
-    value     = "media-center"
+    value     = "surfboard"
   }
   # A new image that won't stay up rolls back to the last good version on its own (fleet 78: weekly image bumps).
   update {
@@ -53,11 +54,11 @@ job "changedetection" {
         security_opt = ["no-new-privileges"]
       }
       env {
-        MAX_CONCURRENT_CHROME_PROCESSES = "1" # 2 hit the 1 GiB cap: 10 Chrome OOM kills 12-13..14 (fleet 39); no RAM to raise it
+        MAX_CONCURRENT_CHROME_PROCESSES = "2" # 2 hit 1 GiB on media-center (10 OOM kills 12-13..14, fleet 39): 2 GiB here
       }
       resources {
         cpu    = 1000
-        memory = 1024
+        memory = 2048
       }
     }
     task "tailscale" {
