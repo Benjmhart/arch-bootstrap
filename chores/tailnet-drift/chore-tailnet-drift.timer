@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily on micro: live tailnet policy vs the file (arch-bootstrap chores/tailnet-drift, fleet 90)
+
+[Timer]
+OnCalendar=*-*-* 07:40
+Persistent=true
+RandomizedDelaySec=10min
+Unit=chore@tailnet-drift.service
+
+[Install]
+WantedBy=timers.target
