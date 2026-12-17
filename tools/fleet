@@ -1118,7 +1118,8 @@ preflight() {
   # The incoming Nomad job files parse (fleet 77): a warning, not a hold (the machines do not depend on them). A job
   # the cluster cannot place is a hold (fleet 39, 2026-12-16).
   local nd; nd=$(mktemp -d)
-  gitr ab archive "${T[ab]}" infra/nomad/jobs 2>/dev/null | tar -x -C "$nd" 2>/dev/null && nomad_jobs "$nd/infra/nomad/jobs" check || n=$((n+1))
+  if gitr ab archive "${T[ab]}" infra/nomad/jobs 2>/dev/null | tar -x -C "$nd" 2>/dev/null; then
+    nomad_jobs "$nd/infra/nomad/jobs" check || n=$((n+1)); fi
   # Newer image releases from chores/image-updates (fleet 39), counted only while the incoming job files still name the
   # old image: a note for the agents, who bump them through arch-bootstrap-dev and fpush.
   local iu=${IMAGE_UPDATES_REPORT:-$HOME/.local/state/image-updates.md} c=0
@@ -1358,7 +1359,7 @@ after)   # fleet push's last steps (reports, verify, nomad, the table), from the
     [[ -n $late ]] && attn "pushed while this fpush ran, so not in it:${late%,} commit(s): fpush again to ship them"
   fi
   echo; "$here/dora" --days 30 --line 2>/dev/null || true
-  if (( rc == 0 )); then finish "FPUSH OK -- every machine is at this snapshot"
+  if (( rc == 0 )); then _OPS_ATTN= finish "FPUSH OK -- every machine is at this snapshot"
   else printf '%s!!!  ❌ FPUSH FAILED -- see the lines above; full logs: %s/apply-<machine>.log%s\n' "$_R" "$STATE" "$_0"; fi
   exit $rc
   ;;
