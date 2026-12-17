@@ -127,6 +127,16 @@ job "service-backup" {
           source = "navidrome-data"
           target = "/src/navidrome-data"
         }
+        mount {
+          type   = "volume"
+          source = "forgejo-data" # repos + SQLite (the job "forgejo")
+          target = "/src/forgejo-data"
+        }
+        mount {
+          type   = "volume"
+          source = "forgejo-config" # app.ini with its secret keys
+          target = "/src/forgejo-config"
+        }
         volumes      = ["/home/ben/service-backups:/out"] # docker creates it if missing
         security_opt = ["no-new-privileges"]
       }

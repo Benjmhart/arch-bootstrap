@@ -78,6 +78,9 @@ job "homepage" {
               - Navidrome:
                   href: https://music.tail3f0ec6.ts.net
                   description: music (trial)
+              - Forgejo:
+                  href: https://git.tail3f0ec6.ts.net
+                  description: git forge
         YAML
       }
       resources {

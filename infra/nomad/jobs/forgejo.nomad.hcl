@@ -1,0 +1,93 @@
+# forgejo (fleet 92, Ben 2026-12-17: "i would also like to host a gitea instance", picked Forgejo, the community fork):
+# a git forge, tailnet-only at https://git.tail3f0ec6.ts.net (node "git", tag:svc). Git over HTTPS only: the tailnet
+# grants Ben's machines tcp:443 to tag:svc and nothing else, so no SSH (DISABLE_SSH; adding it needs a policy grant).
+# SQLite; INSTALL_LOCK skips the web installer, and the first account registered becomes the admin (Ben, first visit;
+# tailnet-only, so nobody else can reach the sign-up). Rootless image (uid 1000). Data: volumes forgejo-data (repos,
+# SQLite) and forgejo-config (app.ini with the generated secret keys: needed to read 2FA and tokens after a restore);
+# service-backup carries both.
+job "forgejo" {
+  datacenters = ["home"]
+  constraint {
+    attribute = "${node.unique.name}"
+    value     = "media-center"
+  }
+  # A new image that won't stay up rolls back to the last good version on its own (fleet 78: weekly image bumps).
+  update {
+    health_check     = "task_states"
+    min_healthy_time = "30s"
+    healthy_deadline = "9m" # counts the image pull: cal's 308 MB took 4.5 min on media-center (fpush 2026-12-16 21:48 failed)
+    auto_revert      = true
+  }
+
+  group "forgejo" {
+    restart {
+      attempts = 3
+      delay    = "30s"
+    }
+    task "forgejo" {
+      driver = "docker"
+      config {
+        image         = "codeberg.org/forgejo/forgejo:17.0.3-rootless"
+        volumes       = ["forgejo-data:/var/lib/gitea", "forgejo-config:/etc/gitea"]
+        volume_driver = "local" # a docker named volume; without it Nomad mounts <alloc>/<task>/<name>, lost with the alloc
+        security_opt  = ["no-new-privileges"]
+        pids_limit    = 512
+      }
+      env {
+        FORGEJO__database__DB_TYPE       = "sqlite3"
+        FORGEJO__server__DOMAIN          = "git.tail3f0ec6.ts.net"
+        FORGEJO__server__ROOT_URL        = "https://git.tail3f0ec6.ts.net/"
+        FORGEJO__server__HTTP_ADDR       = "127.0.0.1"
+        FORGEJO__server__HTTP_PORT       = "3000"
+        FORGEJO__server__DISABLE_SSH     = "true"
+        FORGEJO__server__START_SSH_SERVER = "false"
+        FORGEJO__security__INSTALL_LOCK  = "true"
+        FORGEJO__service__REQUIRE_SIGNIN_VIEW = "true"
+        FORGEJO__log__LEVEL              = "Warn"
+      }
+      resources {
+        cpu    = 500
+        memory = 512
+      }
+    }
+    task "tailscale" {
+      driver = "docker"
+      lifecycle {
+        hook    = "poststart"
+        sidecar = true
+      }
+      config {
+        image         = "tailscale/tailscale:v1.106.5"
+        # Tailnet Lock: a node must be signed once (fpush signs it); its key lives on this volume so a restart or
+        # reschedule on media-center keeps the signed node (not ephemeral).
+        volumes       = ["ts-forgejo:/var/lib/tailscale"]
+        volume_driver = "local"
+        network_mode  = "container:forgejo-${NOMAD_ALLOC_ID}"
+        security_opt  = ["no-new-privileges"]
+      }
+      env {
+        TS_HOSTNAME     = "git"
+        TS_EXTRA_ARGS   = "--advertise-tags=tag:svc"
+        TS_STATE_DIR    = "/var/lib/tailscale"
+        TS_USERSPACE    = "true"
+        TS_SERVE_CONFIG = "/local/serve.json"
+      }
+      template {
+        data        = "{{ with nomadVar \"nomad/jobs\" }}TS_AUTHKEY={{ .ts_svc_key }}{{ end }}"
+        destination = "secrets/ts.env"
+        env         = true
+      }
+      template {
+        data        = <<-JSON
+          {"TCP": {"443": {"HTTPS": true}},
+           "Web": {"$${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3000"}}}}}
+        JSON
+        destination = "local/serve.json"
+      }
+      resources {
+        cpu    = 100
+        memory = 128
+      }
+    }
+  }
+}

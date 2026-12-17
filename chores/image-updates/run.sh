@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """image-updates -- weekly on micro: each image in infra/nomad/jobs/*.nomad.hcl against its registry's tags (Docker Hub,
-GHCR, anonymously). A newer release of the same flavour (v-prefix, as many version numbers, the same suffix: -alpine
+GHCR, Codeberg, anonymously). A newer release of the same flavour (v-prefix, as many version numbers, the same suffix: -alpine
 stays -alpine; no latest, rc or beta) is written to ~/.local/state/image-updates.md with its release notes and whether
 they mention a security fix. fleet 39, Ben 2026-12-10 ("Image updates"). Never commits: the fpush pre-flight prints
 "image updates available: N", and an agent applies a bump through arch-bootstrap-dev and fpush.
@@ -52,22 +52,27 @@ def split(ref):  # "ghcr.io/o/r:1.2" -> ("ghcr.io", "o/r", "1.2"); "python:3.13"
 def tags(host, path):
     if host == "docker.io":   # recent tags first; ponytail: one page of 100, a release older than that is not news
         return [t["name"] for t in get(f"https://hub.docker.com/v2/repositories/{path}/tags?page_size=100&ordering=last_updated")[0]["results"]]
-    if host == "ghcr.io":
-        tok = get(f"https://ghcr.io/token?scope=repository:{path}:pull")[0]["token"]
-        out, url = [], f"https://ghcr.io/v2/{path}/tags/list?n=1000"
+    if host in TOKEN:
+        tok = get(TOKEN[host].format(path=path))[0]["token"]
+        out, url = [], f"https://{host}/v2/{path}/tags/list?n=1000"
         while url:
             body, link = get(url, tok)
             out += body.get("tags") or []
             m = re.search(r"<([^>]+)>;\s*rel=\"next\"", link)
-            url = m and "https://ghcr.io" + m.group(1)
+            url = m and f"https://{host}" + m.group(1)
         return out
     raise ValueError(f"registry {host} not supported")
+
+
+# Anonymous pull tokens; codeberg.org for Forgejo (fleet 92).
+TOKEN = {"ghcr.io": "https://ghcr.io/token?scope=repository:{path}:pull",
+         "codeberg.org": "https://codeberg.org/v2/token?scope=repository:{path}:pull&service=container_registry"}
 
 
 def digest(host, path, tag):
     """The manifest digest the registry serves for tag (the multi-arch index where there is one)."""
     reg, auth = ("registry-1.docker.io", f"https://auth.docker.io/token?service=registry.docker.io&scope=repository:{path}:pull") \
-        if host == "docker.io" else (host, f"https://{host}/token?scope=repository:{path}:pull")
+        if host == "docker.io" else (host, TOKEN[host].format(path=path))
     req = urllib.request.Request(f"https://{reg}/v2/{path}/manifests/{tag}", method="HEAD", headers={
         "Authorization": f"Bearer {get(auth)[0]['token']}", "Accept": ", ".join(f"application/vnd.{t}+json" for t in (
             "oci.image.index.v1", "docker.distribution.manifest.list.v2", "oci.image.manifest.v1", "docker.distribution.manifest.v2"))})
