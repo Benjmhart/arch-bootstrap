@@ -32,4 +32,9 @@ run COST=5 OUT=3; check "notes it only once"           '[[ $rc == 0 ]]'
 rm -f "$t/st/chores/azure-guard.warned.outside"; run COST=5 OUT=0.5; check "ignores pennies outside"    '[[ $rc == 0 ]]'
 jq '.rg = "CONDOR"' "$t/sp.json" > "$t/sp3.json"; rm -f "$t/st/chores/azure-guard.warned.outside"
 run COST=5 AZ_SP="$t/sp3.json"; check "RG name compared without case" '[[ $rc == 0 && $out == ok:* ]]'
+sed -i 's/\*CostManagement\*)/*CostManagement*) [[ -n ${FAILQ:-} ]] \&\& exit 22;/' "$t/bin/curl"
+run COST=5 FAILQ=1; check "one failed query: quiet"        '[[ $rc == 0 && $out == missed* ]]'
+run COST=5 FAILQ=1; check "two in a row: GUARD OFF"        '[[ $rc == 75 && $out == "GUARD OFF"*"two runs"* ]]'
+run COST=5;         check "a good run clears the miss"     '[[ $rc == 0 && ! -e $t/st/chores/azure-guard.warned.miss ]]'
+run COST=5 FAILQ=1; check "...so the next miss is quiet"   '[[ $rc == 0 ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

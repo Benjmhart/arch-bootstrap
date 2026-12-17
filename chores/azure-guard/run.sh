@@ -15,11 +15,15 @@ margin=${AZ_MARGIN:-30} warn=${AZ_WARN:-220}
 st=${XDG_STATE_HOME:-$HOME/.local/state}/chores/azure-guard.warned
 [[ -r $sp ]] || { echo "GUARD OFF: no $sp: Azure can bill the card unchecked (fleet 82)"; exit 75; }
 j() { jq -er "$1" "$sp"; }
+# miss: a token or cost query that fails alerts only when the run before failed too (Ben 2026-12-16: quieter; the margin
+# covers an hour's spend many times over). A missing sp.json stays loud at once.
+miss() { [[ -e $st.miss ]] && { echo "GUARD OFF: $1 (two runs in a row)"; exit 75; }
+         touch "$st.miss"; echo "missed: $1 (alerts if the next run misses too)"; exit 0; }
 rg=${AZ_RG:-$(jq -r '.rg // "condor"' "$sp")}
 tok=$(curl -fsS -m30 https://login.microsoftonline.com/"$(j .tenant)"/oauth2/v2.0/token \
   -d grant_type=client_credentials -d scope=https://management.azure.com/.default \
   --data-urlencode client_id="$(j .appId)" --data-urlencode client_secret="$(j .password)" | jq -er .access_token) \
-  || { echo "GUARD OFF: no Azure token (secret expired? rotate the service principal)"; exit 75; }
+  || miss "no Azure token (secret expired? rotate the service principal)"
 # ClientType: Cost Management throttles per client type; a request without one shares Azure's default bucket, which was
 # empty on ~1 run in 3 (2026-12-14..16, GUARD OFF; probe 2026-12-16 20:40: 429 with clienttype-requests 0, then three
 # 200s with the header). --retry covers a 429 left over.
@@ -31,7 +35,8 @@ rows=$(jq -n --arg f "$start" --arg t "$today" '{type: "ActualCost", timeframe: 
     dataset: {granularity: "None", aggregation: {c: {name: "Cost", function: "Sum"}},
               grouping: [{type: "Dimension", name: "ResourceGroupName"}]}}' |
   arm -X POST --data-binary @- "$sub/providers/Microsoft.CostManagement/query?api-version=2023-11-01" |
-  jq -ec '.properties.rows') || { echo "GUARD OFF: cost query failed"; exit 75; }
+  jq -ec '.properties.rows') || miss "cost query failed"
+rm -f "$st.miss"
 cost=$(jq -r 'map(.[0]) | add // 0' <<<"$rows")  # rows: [cost, resource group, currency]
 outside=$(jq -r --arg rg "$rg" '[.[] | select((.[1] // "" | ascii_downcase) != ($rg | ascii_downcase)) | .[0]] | add // 0' <<<"$rows")
 left=$(jq -n "$credit - $cost")
