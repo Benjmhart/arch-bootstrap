@@ -6562,6 +6562,42 @@ WantedBy=local-fs.target" "castiron data: bind mount from $home"; then
   return 0
 }
 
+# castiron writes into VIDEO folders only (Ben 2026-12-17, castiron decide "16.6": subtitle fetch, story 16.6, puts .srt
+# next to the video). The sandbox opens every media root (the /srv/media mounts in fstab) and keeps the folders that
+# hold no video read-only: on seagate2/3 music is 770 ben:jellyfin and castiron is in jellyfin, so the sandbox is
+# their only guard. A new video collection needs nothing here; a new non-video folder name goes in ro_dirs.
+# Unix side: an ACL entry for castiron (plus a default one, so new subfolders inherit it) on every video folder.
+# Folders moved in with mv keep their own ACL, so each run adds it wherever it is missing (~900 folders, a few s).
+# Returns 0 when the drop-in changed (castiron restarts to load it).
+castiron_media_write() {
+  local roots r top d rw="" ro="" ro_dirs="music audiobooks books ebooks Comics downloads _tosort lost+found" n changed=1
+  roots=$(findmnt --fstab -rno TARGET | grep '^/srv/media/' || true)
+  [[ -n $roots ]] || return 1
+  for r in $roots; do
+    rw+=" -$r"
+    for d in $ro_dirs; do ro+=" -$r/$d"; done
+  done
+  # "-": a drive that is absent does not stop castiron starting.
+  put_etc_file /etc/systemd/system/castiron.service.d/30-media-write.conf \
+"# Written by arch-bootstrap (castiron_media_write; castiron story 16.6). Edit bootstrap.sh, not this file.
+[Service]
+ReadWritePaths=${rw# }
+ReadOnlyPaths=${ro# }" "castiron sandbox: video folders writable, the rest read-only" || changed=0
+  for r in $roots; do
+    mountpoint -q "$r" || { warn "castiron: $r is not mounted -- its video folders' ACLs not checked"; continue; }
+    local tops=() lacks='getfacl -pc "$1" 2>/dev/null | grep -q "^default:user:castiron:rwx"'
+    for top in "$r"/*/; do
+      top=${top%/}; [[ " $ro_dirs " == *" ${top##*/} "* ]] || tops+=("$top")
+    done
+    (( ${#tops[@]} )) || continue
+    n=$(find "${tops[@]}" -type d ! -exec sh -c "$lacks" _ {} \; -print | wc -l)
+    (( n )) || { ok "castiron may write in $r's ${#tops[@]} video folders"; continue; }
+    find "${tops[@]}" -type d ! -exec sh -c "$lacks" _ {} \; -print0 | run sudo xargs -0 -r setfacl -m u:castiron:rwx,d:u:castiron:rwx \
+      && did "castiron may write in $r's video folders ($n folders given the ACL)" || warn "castiron: ACL on $r's video folders failed"
+  done
+  return $(( ! changed ))
+}
+
 setup_castiron() {
   castiron_here || return 0
   local src=$HOME/.local/share/castiron-src pin=$CASTIRON_COMMIT bin=/usr/local/bin/castiron changed=0 listen rust b
@@ -6628,6 +6664,7 @@ RequiresMountsFor=/var/lib/castiron
 StateDirectoryMode=0750
 ExecStartPre=/usr/bin/timeout 60 /bin/sh -c 'for a in $listen; do until ip -o addr show | grep -qF \" \$\$a/\"; do sleep 1; done; done'" \
     "castiron: boot ordering after the tailnet" && changed=1
+  castiron_media_write && changed=1
 
   local cfg="# Written by arch-bootstrap (setup_castiron; station-maintenance media-center 7). Edit bootstrap.sh, not this file.
 # Roots, collections, devices and profiles are not configured here: castiron keeps them in its database (its API).
