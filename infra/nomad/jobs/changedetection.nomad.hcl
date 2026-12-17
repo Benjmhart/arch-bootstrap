@@ -54,11 +54,13 @@ job "changedetection" {
         security_opt = ["no-new-privileges"]
       }
       env {
-        MAX_CONCURRENT_CHROME_PROCESSES = "2" # 2 hit 1 GiB on media-center (10 OOM kills 12-13..14, fleet 39): 2 GiB here
+        # One Chrome in 1 GiB: surfboard is NOMAD_SMALL (Nomad sees 2048 MB there in all; Ben), and 768 + 2048 + 128 never
+        # placed (2026-12-16 20:16, blocked: memory). 2 Chromes hit 1 GiB on media-center (fleet 39).
+        MAX_CONCURRENT_CHROME_PROCESSES = "1"
       }
       resources {
         cpu    = 1000
-        memory = 2048
+        memory = 1024
       }
     }
     task "tailscale" {
