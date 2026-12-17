@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily: new comments on upstream GitHub threads agents follow, as agent-inbox messages (arch-bootstrap chores/gh-watch)
+
+[Timer]
+OnCalendar=*-*-* 09:20
+Persistent=true
+Unit=chore@gh-watch.service
+
+[Install]
+WantedBy=timers.target

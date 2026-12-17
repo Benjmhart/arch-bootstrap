@@ -4834,6 +4834,7 @@ install_chores() {
   [[ $(uname -n) == "${BROWSER_HOST:-beast-arch}" ]] && extra+=" tabs-sweep"   # stale agent tabs (agent-decide tabs; fleet 64)
   [[ $(uname -n) == "${VERIFY_HOST:-beast-arch}" ]] && extra+=" verify-due"   # each fix re-checked by its symptom (2026-12-11)
   [[ $(uname -n) == "${FREE_USAGE_HOST:-beast-arch}" ]] && extra+=" free-usage"   # free/prepaid AI quota, read-only, for the orchestrator digest (2026-12-14)
+  [[ $(uname -n) == "${GH_WATCH_HOST:-beast-arch}" ]] && extra+=" gh-watch"   # upstream threads agents follow -> their inbox (herdr-queues, 2026-12-17)
   [[ $(uname -n) == "${SUBS_CANARY_HOST:-beast-arch}" ]] && extra+=" subs-canary"   # castiron's weekly subtitle-site check (not media-center: VPN; 2026-12-17)
   castiron_here && [[ -s $HOME/.config/castiron-pull/github-token ]] && extra+=" castiron-pull"   # CI-built castiron deploys (fleet 64)
   for c in low-disk virus-scan repo-hygiene clipboard-wipe vivaldi-theme boot-time reminders tailnet-paths cpu-temp build-prune $extra $CHORES; do
