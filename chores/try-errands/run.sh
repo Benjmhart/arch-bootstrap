@@ -6,9 +6,10 @@
 #
 #   program  an explicitly installed package with a .desktop file that shows in menus (apps and games; CLI tools and
 #            daemons have none). not-to-try lists the ones that are plumbing, not something to try.
-#   ran      on any host, ever: a binary's atime past its birth (relatime: run or read since install), a rofi drun
-#            launch, the binary as a command in zsh history, an app-*.scope naming it in the user journal (30 days), or
-#            running now (its name or a binary's as a path part of a process: apps xmonad starts leave no other trace), or
+#   ran      on any host, ever: a binary's atime past its birth (relatime: run or read since install; not in an hour
+#            when 50+ of /usr/bin were read: that is a scan), a rofi drun launch, the binary as a command in zsh
+#            history, an app-*.scope naming it in the user journal (30 days), or running now (its name or a binary's as
+#            a path part of a process: apps xmonad starts leave no other trace), or
 #            a home dir by its name (~/.config/X, ~/.local/share/X, ~/.X: games from Steam shortcuts). A config the
 #            bootstrap writes makes a program look tried: a missed errand, never a wrong one.
 #            An upgrade resets atime, so what was once seen run is kept in $st/ran for good.
@@ -27,12 +28,15 @@ probe() { cat <<'P'
 scopes=$(journalctl --user -o cat --since -30d 2>/dev/null | grep -o 'app-[^ ]*\.scope' | sort -u)
 procs=$(ps -eo args= 2>/dev/null); homes=$(cd ~ && ls -d .config/* .local/share/* .[!.]* 2>/dev/null | sed 's|.*/||; s|^\.||' | tr 'A-Z' 'a-z' | sort -u); drun=$(cat ~/.cache/rofi3.druncache 2>/dev/null); hist=$(cut -d';' -f2- ~/.zsh_history 2>/dev/null | awk '{print ($1=="sudo"?$2:$1)}' | sort -u)
 declare -A first; while read -r d p; do [[ -n ${first[$p]:-} ]] || first[$p]=$d; done < <(sed -n 's/^\[\([0-9-]\{10\}\)T[^]]*\] \[ALPM\] installed \([^ ]*\).*/\1 \2/p' /var/log/pacman.log)
+# Hours in which 50+ of /usr/bin were read: a bulk reader (a scan through a Wine prefix's z: -> /), not runs (fleet 80, 12-13).
+bulk=$(stat -c %X /usr/bin/* 2>/dev/null | awk '{c[int($1/3600)]++} END {for (h in c) if (c[h] >= 50) print h}')
 ql=$(pacman -Ql $(pacman -Qqe) 2>/dev/null | awk '$2 ~ /^\/usr\/(share\/applications\/[^\/]+\.desktop|bin\/[^\/]+)$/')
 for p in $(awk '$2 ~ /\.desktop$/ {print $1}' <<<"$ql" | sort -u); do
   desk=$(awk -v p="$p" '$1==p && $2 ~ /\.desktop$/ {print $2}' <<<"$ql" | while read -r x; do grep -qiE '^(NoDisplay|Hidden)=true' "$x" || echo "$x"; done)
   [[ -n $desk ]] || continue
   bins=$(awk -v p="$p" '$1==p && $2 ~ /^\/usr\/bin\// {print $2}' <<<"$ql"); ran=-
-  for b in $bins; do t=($(stat -c '%X %W' "$b")); (( t[0] > t[1] + 60 )) && ran=atime; grep -qxF "${b##*/}" <<<"$hist" && ran=zsh; done
+  for b in $bins; do t=($(stat -c '%X %W' "$b")); (( t[0] > t[1] + 60 )) && ! grep -qxF $((t[0] / 3600)) <<<"$bulk" && ran=atime
+    grep -qxF "${b##*/}" <<<"$hist" && ran=zsh; done
   grep -qE "(^|/)(${p//+/\\+}|$(printf '%s|' ${bins//\/usr\/bin\//} | sed 's/[.+]/\\&/g; s/|$//'))( |/|$)" <<<"$procs" && ran=running
   for x in $desk; do grep -qE "^[1-9][0-9]* ${x##*/}$" <<<"$drun" && ran=drun; grep -qF "app-${x##*/}" <<<"$scopes" && ran=scope; done
   x=${desk%%$'\n'*}; name=$(sed -n 's/^Name=//p' "$x" | head -1); cmd=$(sed -n 's/^Exec=\([^ ]*\).*/\1/p' "$x" | head -1)

@@ -16,6 +16,9 @@ for e in "${excl[@]}"; do args+=(--exclude-dir="^$HOME/$e"); done
 # Cargo build output: our own code, recompiled (beast-arch's projects are 117 GB, mostly target/).
 # ponytail: skips any dir named target; narrow it if a project keeps sources under one.
 args+=(--exclude-dir='/target$')
+# Wine/Proton prefixes: dosdevices/z: is a link to /, so each prefix scanned the whole system (surfboard 2026-12-13:
+# 5 h, 17.9 G peak, ~/games-keep/compatdata) and read every binary, which try-errands took for runs (fleet 80).
+args+=(--exclude-dir='/dosdevices$')
 out=$(nice -n 19 ionice -c 3 clamscan -r -i --no-summary --database="$db" "${args[@]}" "$HOME" 2>&1); rc=$?
 case $rc in
   0) echo "clean: $HOME" ;;
