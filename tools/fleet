@@ -817,6 +817,13 @@ nomad_jobs() {
   nq() { curl -sS -m30 --cacert "$ca" -H @<(printf 'X-Nomad-Token: %s\n' "$(< "$tok")") -H 'Content-Type: application/json' \
     "$api/$1" ${2:+--data-binary @-}; }
   [[ $mode == check ]] || { echo; echo "=== nomad jobs (${api#https://})"; }
+  # memory_max needs the scheduler's memory oversubscription, off in a new cluster (Ben 2026-12-16: "go ahead"): jobs
+  # reserve their usual use and burst to memory_max, so NOMAD_SMALL surfboard's 2048 MB holds more. Set once, here.
+  if [[ $mode != check ]] && ! nq operator/scheduler/configuration | jq -e .SchedulerConfig.MemoryOversubscriptionEnabled >/dev/null 2>&1; then
+    nq operator/scheduler/configuration | jq -e '.SchedulerConfig | .MemoryOversubscriptionEnabled = true' 2>/dev/null |
+      nq operator/scheduler/configuration x | jq -e .Updated >/dev/null 2>&1 && echo "nomad: memory oversubscription turned on" ||
+      echo "nomad: ❌ could not turn on memory oversubscription: memory_max does nothing until it is"
+  fi
   for f in "$dir"/*.nomad.hcl; do
     [[ -e $f ]] || continue
     if ! j=$(jq -Rs '{JobHCL: ., Canonicalize: true}' "$f" | nq jobs/parse x) || ! id=$(jq -er .ID <<<"$j" 2>/dev/null); then
@@ -1201,6 +1208,22 @@ $(gitr ab show "$2:bootstrap.sh" | base64 -w0)
 PRE_B64
 timeout 180 bash \$f --dry-run --only verify 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | sed -n 's/^ *warn *\(.*\) -- FAILED$/\1/p'; rm -f \$f" 
 }
+# after_checks: one-off checks an agent queues for the next fpush (Ben 2026-12-16, "go ahead": the post-fpush list
+# agents carried from handoff to handoff). $STATE/after-fpush, a line each: HOST<TAB>WHAT<TAB>COMMAND, run there as ben,
+# pass = exit 0. Run at the end of every fpush and by `fleet after`: a pass leaves the file, a failure stays for the
+# next run; results also go to $STATE/after-fpush.log. Never fails the push. ponytail: no timeout per check.
+after_checks() {
+  local f=$STATE/after-fpush h w c keep="" r
+  [[ -s $f ]] || return 0
+  step "after-fpush checks ($f)"
+  while IFS=$'\t' read -r h w c <&4; do
+    [[ -z $h || $h == \#* ]] && continue
+    if pre_run "$h" "$c" >/dev/null; then r="ok"; ok "$h: $w"
+    else r="FAIL"; attn "$h: $w: not yet (kept for the next run)"; keep+="$h"$'\t'"$w"$'\t'"$c"$'\n'; fi
+    printf '%s %s %s: %s\n' "$(date '+%F %T')" "$r" "$h" "$w" >> "$STATE/after-fpush.log"
+  done 4< "$f"
+  printf %s "$keep" > "$f"
+}
 pre_run() { if [[ $1 == "$SELF" ]]; then (cd ~ && bash -s <<<"$2" 2>/dev/null)
             else ssh -o BatchMode=yes -o ConnectTimeout=8 "$1" bash -s <<<"$2" 2>/dev/null; fi; }
 
@@ -1358,6 +1381,7 @@ after)   # fleet push's last steps (reports, verify, nomad, the table), from the
     done
     [[ -n $late ]] && attn "pushed while this fpush ran, so not in it:${late%,} commit(s): fpush again to ship them"
   fi
+  after_checks
   echo; "$here/dora" --days 30 --line 2>/dev/null || true
   if (( rc == 0 )); then _OPS_ATTN= finish "FPUSH OK -- every machine is at this snapshot"
   else printf '%s!!!  ❌ FPUSH FAILED -- see the lines above; full logs: %s/apply-<machine>.log%s\n' "$_R" "$STATE" "$_0"; fi
@@ -1442,9 +1466,10 @@ stick)
   RESCUE_USB_DISK=$disk FLEET_SNAPSHOTS=$SNAPS SECRETS_DIR=$SECRETS "$wt/chores/rescue-usb/run.sh"
   ;;
 verify) verify ;;
+after) after_checks ;;
 nomad) nomad_jobs "$@" ;;
 sign) sign_nodes "$@" ;;
 sign-pending) sign_pending "$@" ;;
 dora) exec "$here/dora" "$@" ;;
-*) die "usage: fleet status | push [stage ...|keys] | verify | nomad | sign NAME... | rollback [all] | stick | setup | dora [--days N] [--line]" ;;
+*) die "usage: fleet status | push [stage ...|keys] | verify | after | nomad | sign NAME... | rollback [all] | stick | setup | dora [--days N] [--line]" ;;
 esac

@@ -706,4 +706,8 @@ check "pre-flight: image updates noted, a bump already gone from the jobs not co
 rm "$H/.local/state/image-updates.md"; out=$(fleet preflight 2>&1)
 check "...no report: no note"  '! grep -q "image updates" <<<"$out"'
 
+# ================= after-fpush checks: a pass leaves the list, a failure stays
+printf 'self\tpasses\ttrue\nself\tfails\tfalse\n# a comment\n' > "$H/.local/state/fleet/after-fpush"
+out=$(fleet after 2>&1)
+check "fleet after: pass reported and dropped, failure kept"  'grep -q "ok .*self: passes" <<<"$out" && grep -q "self: fails: not yet" <<<"$out" && [[ $(cat "$H/.local/state/fleet/after-fpush") == $'"'"'self\tfails\tfalse'"'"' ]] && grep -q " ok self: passes" "$H/.local/state/fleet/after-fpush.log"'
 echo; echo "$pass passed, $fail failed"; (( fail == 0 ))
