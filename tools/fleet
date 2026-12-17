@@ -849,7 +849,7 @@ sign_ask() {
 # fleet 77): only parse each file, warn on any that does not. The token goes in a header file, never in argv (ps).
 nomad_jobs() {
   local dir=${1:-$(dirname "$here")/infra/nomad/jobs} mode=${2:-deploy} tok=$SECRETS/nomad/micro.token ca=$SECRETS/nomad/ca.pem
-  local f s api= j id d out n=0 msg bad=0 v st i kmaint= wait=${FLEET_NOMAD_WAIT:-600}; local -a pending=() restart=()
+  local f s api= j id d out n=0 msg bad=0 v st i kmaint= down= wait=${FLEET_NOMAD_WAIT:-600}; local -a pending=() restart=()
   [[ -d $dir ]] || { [[ $mode == check ]] || echo "nomad: no job directory $dir: nothing to deploy"; return 0; }
   [[ -s $tok && -s $ca ]] || { echo "nomad: no $tok or $ca: job files not ${mode}ed"; return 0; }
   for s in $(sed -n 's/^NOMAD_SERVERS="\(.*\)".*/\1/p' "$SECRETS/arch-bootstrap/bootstrap.conf"); do
@@ -859,6 +859,7 @@ nomad_jobs() {
   nq() { curl -sS -m30 --cacert "$ca" -H @<(printf 'X-Nomad-Token: %s\n' "$(< "$tok")") -H 'Content-Type: application/json' \
     "$api/$1" ${2:+--data-binary @-}; }
   [[ $mode == check ]] || { echo; echo "=== nomad jobs (${api#https://})"; }
+  [[ $mode == check ]] && down=$(nq nodes | jq -r '[.[] | select(.Status != "ready") | .Name] | join("|")' 2>/dev/null)
   # Memory oversubscription OFF (Ben 2026-12-17: turned back off after 787d004; jobs get hard memory limits, no
   # memory_max). Converges a cluster where it was turned on.
   if [[ $mode != check ]] && nq operator/scheduler/configuration | jq -e .SchedulerConfig.MemoryOversubscriptionEnabled >/dev/null 2>&1; then
@@ -882,7 +883,11 @@ nomad_jobs() {
       d=$(jq -r '[.Annotations.DesiredTGUpdates // {} | .[] | .DestructiveUpdate] | add // 0' <<<"$out" 2>/dev/null)
       (( ${d:-0} > 0 )) && restart+=("$id")
       msg=$(jq -r '.FailedTGAllocs // {} | to_entries | map("\(.key) (\(.value.DimensionExhausted // .value.ConstraintFiltered // {} | keys | join(", ")))") | join("; ")' <<<"$out" 2>/dev/null)
-      [[ -z $msg ]] || { nogo "nomad: $id cannot be placed: $msg"; bad=1; }
+      # Pinned to a node that is down (surfboard in Windows or off, 2026-12-17 17:35): the push skips that machine too, so
+      # it is said, not a blocker; the job places when the node is back. Any other placement failure still blocks.
+      if [[ -n $msg && -n $down ]] && ! grep -qv -E "= ($down)\b" <<<"$(jq -r '.FailedTGAllocs // {} | .[] | .ConstraintFiltered // {"-": 0} | keys[]' <<<"$out" 2>/dev/null)"; then
+        OPS_WARN+=("nomad: $id waits for $(echo ${down//|/ }) (down): placed when it is back"); attn "${OPS_WARN[-1]}"
+      else [[ -z $msg ]] || { nogo "nomad: $id cannot be placed: $msg"; bad=1; }; fi
       continue; fi
     d=$(jq '{Job: ., Diff: true}' <<<"$j" | nq "job/$id/plan" x | jq -r '.Diff.Type // "error"' 2>/dev/null)
     case $d in
