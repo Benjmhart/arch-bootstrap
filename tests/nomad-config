@@ -13,7 +13,7 @@ mkdir -p "$t/sec/nomad" && (cd "$t/sec/nomad" && nomad tls ca create >/dev/null 
   nomad tls cert create -server -ca nomad-agent-ca.pem -key nomad-agent-ca-key.pem >/dev/null 2>&1 &&
   mv nomad-agent-ca.pem ca.pem && mv global-server-nomad.pem "$(uname -n).pem" && mv global-server-nomad-key.pem "$(uname -n)-key.pem" &&
   nomad operator gossip keyring generate > gossip.key) || { echo "FAIL  making a test CA"; exit 1; }
-for case in "100.64.0.1|192.168.1.0/24|true|small|memory_total_mb   = 2048" "100.64.0.9||false|nohost|node_pool = \"nohost\""; do
+for case in "100.64.0.1|192.168.1.0/24|true|small|memory_total_mb   = 3072" "100.64.0.9||false|nohost|node_pool = \"nohost\""; do
   IFS='|' read -r ts lan want kind expect <<<"$case"
   rm -rf "$t/cfg"; mkdir "$t/cfg"
   out=$(T=$t TS=$ts LAN=$lan KIND=$kind bash -c '

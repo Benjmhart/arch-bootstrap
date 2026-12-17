@@ -5809,7 +5809,8 @@ setup_condor() {
 # The HTTP API is TLS too, without client certs (tokens guard it): `nomad` here needs NOMAD_ADDR=https://<ts>:4646
 # and NOMAD_CACERT=/etc/nomad.d/tls/ca.pem.
 # NOMAD_NOHOST: clients that host no service (node pool "nohost"; Ben 2026-12-10: carbon, a laptop). NOMAD_SMALL: hosts
-# that take only small services next to games and CI (Ben: surfboard): Nomad sees 2000 MHz and 2048 MB there in all.
+# that take only small services next to games and CI (Ben: surfboard): Nomad sees 2000 MHz and 3072 MB there in all
+# (2048 until 2026-12-17: Ben raised it for changedetection's Chrome, OOM-killed at 1 GiB every 3 h; fleet 39).
 NOMAD_SERVERS="${NOMAD_SERVERS:-}" NOMAD_LAN="${NOMAD_LAN:-}" NOMAD_NOHOST="${NOMAD_NOHOST:-}" NOMAD_SMALL="${NOMAD_SMALL:-}"
 setup_nomad() {
   have nomad || return 0
@@ -5838,7 +5839,7 @@ export NOMAD_ADDR=https://$ts:4646 NOMAD_CACERT=/etc/nomad.d/tls/ca.pem" "nomad:
   list="[${list%, }]"
   [[ -n $NOMAD_LAN ]] && lan=$'\n  host_network "lan" {\n    cidr = "'"$NOMAD_LAN"$'"\n  }'
   [[ " $NOMAD_NOHOST " == *" $h "* ]] && lan+=$'\n  node_pool = "nohost"'
-  [[ " $NOMAD_SMALL " == *" $h "* ]] && lan+=$'\n  cpu_total_compute = 2000\n  memory_total_mb   = 2048'
+  [[ " $NOMAD_SMALL " == *" $h "* ]] && lan+=$'\n  cpu_total_compute = 2000\n  memory_total_mb   = 3072'
   put_etc_file /etc/nomad.d/nomad.hcl "# Written by arch-bootstrap (setup_nomad; station-maintenance fleet 76). Edit bootstrap.sh / bootstrap.conf, not this.
 datacenter = \"home\"
 name       = \"$(uname -n)\"
