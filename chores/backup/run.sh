@@ -138,9 +138,11 @@ restic prune --retry-lock 2h --quiet
 # A weekly read of 5% of the data catches a damaged repo before the day a restore needs it.
 if [[ $(date +%u) == 7 ]]; then restic check --retry-lock 2h --read-data-subset=5%; fi
 
-# Copies (Ben 2026-10-17): micro's own disk every night, and an SD card labelled RESTIC whenever one is in (udiskie
-# mounts it at /run/media/$USER/RESTIC). Each is its own repo under micro's key, same chunker (dedups), same retention.
-for c in ${BACKUP_COPIES:-"$HOME/.local/share/restic-copy" "/run/media/$USER/RESTIC/restic"}; do
+# Copy (Ben 2026-10-17): an SD card labelled RESTIC whenever one is in (udiskie mounts it at /run/media/$USER/RESTIC):
+# its own repo under micro's key, same chunker (dedups), same retention. The nightly copy on micro's own disk is gone
+# (Ben 2026-12-17, fleet 39): a second copy on the same disk filled /home (111 + 102 GB of 260) when beast-arch's
+# ~/Audiobooks added 62 GB, and guards nothing the card doesn't. BACKUP_COPIES: other paths, space-separated.
+for c in ${BACKUP_COPIES:-"/run/media/$USER/RESTIC/restic"}; do
   [[ -d $(dirname "$c") ]] || continue   # no card in
   from=(--from-repo "$RESTIC_REPOSITORY" --from-password-file "$RESTIC_PASSWORD_FILE")
   if [[ ! -f $c/config ]] && ! restic -r "$c" init --quiet "${from[@]}" --copy-chunker-params; then

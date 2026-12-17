@@ -36,8 +36,8 @@ test_one() {
 }
 
 for h in $hosts; do test_one "$RESTIC_REPOSITORY" "$h"; done
-# The copies chores/backup makes: micro's disk, and the RESTIC SD card when it is in (the only copy off that disk).
-for copy in ${RESTORE_COPIES:-"$HOME/.local/share/restic-copy" "/run/media/$USER/RESTIC/restic"}; do
+# The copy chores/backup makes: the RESTIC SD card when it is in (micro's same-disk copy dropped 2026-12-17, fleet 39).
+for copy in ${RESTORE_COPIES:-"/run/media/$USER/RESTIC/restic"}; do
   [[ -f $copy/config ]] && test_one "$copy" "$self"
 done
 (( failed )) && { echo "restore test FAILED (see above)"; exit 1; }
