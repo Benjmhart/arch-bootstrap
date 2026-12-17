@@ -2251,7 +2251,8 @@ install_herdr_decide() {
       { run ln -sfn "$HOME/.local/share/agent-next/agent_next.py" "$HOME/.local/bin/agent-next" && did "agent-next on PATH"; }; }
   local c   # errands: decide's sibling, Ben's own to-dos at a machine (from 0.3.0; fleet 64)
   # tabs: owned browser tabs (0.6.0; fleet 64). at-desk: the machine Ben is at, freshest X input (0.10.0; fleet 71)
-  for c in decide errands tabs at-desk; do
+  # decide-broker (0.27.0; fleet 85): the socket sandboxed benches ask and file errands through
+  for c in decide errands tabs at-desk decide-broker; do
     local f=$d/${c//-/_}.py
     [[ -f $f ]] || continue
     if [[ $(readlink "$HOME/.local/bin/$c") == "$f" ]]; then ok "$c on PATH"
@@ -2280,6 +2281,18 @@ install_herdr_decide() {
     [[ -f $c ]] || continue
     [[ $(readlink "$HOME/.local/bin/${c##*/}") == "$c" ]] || { run ln -sfn "$c" "$HOME/.local/bin/${c##*/}" && did "${c##*/} on PATH"; }
   done
+  # decide-broker's unit (fleet 85): one socket per bench at $XDG_RUNTIME_DIR/bench/<name>/decide.sock, benches named in
+  # ~/.config/decide/benches (read at start; it exits 1 on an empty list, hence the condition). Whatever writes that
+  # list restarts the unit: a list made after login starts nothing until then (fleet 89's rollout writes it).
+  if [[ -f $d/decide_broker.py ]]; then
+    local bu=$HOME/.config/systemd/user/decide-broker.service bw
+    bw=$'[Unit]\nDescription=decide-broker: sandboxed benches ask through decide and file errands (agent-decide)\nConditionFileNotEmpty=%h/.config/decide/benches\n\n[Service]\nExecStart=%h/.local/bin/decide-broker\nRestart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target'
+    if [[ $(cat "$bu" 2>/dev/null) == "$bw" ]]; then ok "decide-broker unit up to date"
+    elif (( DRY_RUN )); then info "(dry run) would write $bu"
+    else mkdir -p "${bu%/*}" && printf '%s\n' "$bw" > "$bu" && systemctl --user daemon-reload && did "wrote $bu"
+      systemctl --user try-restart decide-broker.service 2>/dev/null || true; fi
+    (( DRY_RUN )) || systemctl --user enable --now decide-broker.service >/dev/null 2>&1 || warn "could not enable decide-broker"
+  fi
   # The Claude plugin (the skill agents read) follows the tools' release: beast-arch's sat at 0.19.2 beside 0.23.0
   # tools, so agents never learned errands --after (herdr-queues inbox 20261216-151735, Ben dream 2026-12-16).
   # Applies at each session's restart. Only where the plugin is installed (dotfiles settings.json enables it).
