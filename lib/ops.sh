@@ -19,7 +19,9 @@ note()   { printf '     %s\n' "$*"; }
 attn()   { _OPS_ATTN=$*; printf '%s!!   ⚠️  ATTENTION: %s%s\n' "$_Y" "$*" "$_0"; }
 fail()   { _OPS_FAIL=$*; printf '%s!!!  ❌ FAILED: %s%s\n' "$_R" "$*" "$_0"; exit 1; }
 nogo()   { printf '%s!!!  ❌ NO-GO: %s%s\n' "$_R" "$*" "$_0"; }   # a blocker found by a check that goes on to the next (fail stops)
-finish() { printf '\n%s🎉 %s%s\n' "$_G" "$*" "$_0"; }
+# finish: 🎉 only when nothing asked for attention (2026-12-16: a move ended 🎉 under "not running after 3 min").
+finish() { if [[ -n ${_OPS_ATTN:-} ]]; then printf '\n%s⚠️  %s, BUT: %s%s\n' "$_Y" "$*" "$_OPS_ATTN" "$_0"
+           else printf '\n%s🎉 %s%s\n' "$_G" "$*" "$_0"; fi; }
 # ops_log NAME: everything from here also goes to $OPS/NAME.log, colours kept (read it with `less -R`).
 ops_log() { OPS_LOG=$OPS/$1.log; OPS_COLOR=1; _ops_colors; exec > >(tee -a "$OPS_LOG") 2>&1; step "🦄 start (log: $OPS_LOG)"; _ops_upfront; }
 # _ops_upfront: every script asks for its rights at its start, then runs unattended (Ben 2026-12-09, fleet 75: "another
