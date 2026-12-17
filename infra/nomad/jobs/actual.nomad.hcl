@@ -12,7 +12,7 @@ job "actual" {
   update {
     health_check     = "task_states"
     min_healthy_time = "30s"
-    healthy_deadline = "5m"
+    healthy_deadline = "9m" # counts the image pull: cal's 308 MB took 4.5 min on media-center (fpush 2026-12-16 21:48 failed)
     auto_revert      = true
   }
 

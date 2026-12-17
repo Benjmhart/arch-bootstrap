@@ -1210,7 +1210,7 @@ timeout 180 bash \$f --dry-run --only verify 2>&1 | sed 's/\x1b\[[0-9;]*m//g' | 
 }
 # after_checks: one-off checks an agent queues for the next fpush (Ben 2026-12-16, "go ahead": the post-fpush list
 # agents carried from handoff to handoff). $STATE/after-fpush, a line each: HOST<TAB>WHAT<TAB>COMMAND, run there as ben,
-# pass = exit 0. Run at the end of every fpush and by `fleet after`: a pass leaves the file, a failure stays for the
+# pass = exit 0. Run at the end of every fpush and by `fleet checks`: a pass leaves the file, a failure stays for the
 # next run; results also go to $STATE/after-fpush.log. Never fails the push. ponytail: no timeout per check.
 after_checks() {
   local f=$STATE/after-fpush h w c keep="" r
@@ -1466,10 +1466,10 @@ stick)
   RESCUE_USB_DISK=$disk FLEET_SNAPSHOTS=$SNAPS SECRETS_DIR=$SECRETS "$wt/chores/rescue-usb/run.sh"
   ;;
 verify) verify ;;
-after) after_checks ;;
+checks) after_checks ;;
 nomad) nomad_jobs "$@" ;;
 sign) sign_nodes "$@" ;;
 sign-pending) sign_pending "$@" ;;
 dora) exec "$here/dora" "$@" ;;
-*) die "usage: fleet status | push [stage ...|keys] | verify | after | nomad | sign NAME... | rollback [all] | stick | setup | dora [--days N] [--line]" ;;
+*) die "usage: fleet status | push [stage ...|keys] | verify | checks | nomad | sign NAME... | rollback [all] | stick | setup | dora [--days N] [--line]" ;;
 esac
