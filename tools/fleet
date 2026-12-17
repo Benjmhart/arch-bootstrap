@@ -502,6 +502,26 @@ show_holds_list() {
 # arch-bootstrap's micro-signers before it moves anything: only a snapshot micro asked for is applied.
 SIGNKEY=${FLEET_SIGNKEY:-$HOME/.ssh/micro-signing}
 snap_sign() { printf 'fleet-snapshot %s %s %s\n' "$@" | ssh-keygen -q -Y sign -f "$SIGNKEY" -n fleet-snapshot; }
+# host_certs HOST...: fleet 90 phase a (Ben 2026-12-16: ssh CA "yes. lets do it.", 10-day certificates). For each host
+# that applied ok: its ed25519 host key over the forced command (`hostkey`), signed here by micro's CA for 10 days
+# (principals: the short name and its tailnet name), sent back with the sudo password (`hostcert`, which checks it
+# against ssh-ca.pub). Best effort: a host that misses one keeps its pinned key; the next fpush renews. Not micro: no sshd.
+CAKEY=${FLEET_CAKEY:-$HOME/.ssh/micro-ssh-ca}
+host_certs() {
+  local h pub d sfx; [[ -r $CAKEY ]] || { echo "hostcert: no $CAKEY here: no host certificates"; return 0; }
+  sfx=$(suffix); d=$(mktemp -d)
+  for h in "$@"; do
+    [[ $h == "$SELF" || ${result[$h]:-} != ok ]] && continue
+    pub=$(on "$h" hostkey 2>/dev/null | head -1)
+    [[ $pub =~ ^ssh-ed25519\ [A-Za-z0-9+/=]+ ]] || { echo "hostcert $h: no host key (its fleet-apply predates hostkey?)"; continue; }
+    printf '%s\n' "$pub" > "$d/$h.pub"
+    ssh-keygen -q -s "$CAKEY" -h -I "$h-$(date +%Y%m%d-%H%M)" -n "$h${sfx:+,$h.$sfx}" -V -5m:+10d "$d/$h.pub" \
+      || { echo "hostcert $h: signing failed"; continue; }
+    printf '%s\n%s\n' "$pw" "$(<"$d/$h-cert.pub")" | on "$h" hostcert 2>&1 | sed "s/^/hostcert $h: /"
+  done
+  rm -rf "$d"
+}
+
 apply_one() {
   local h=$1 log=$STATE/apply-$1.log t0=$SECONDS rc out sig
   sig=$(snap_sign "$ab" "$dot" "$sec") || { echo "FAILED: could not sign the snapshot with $SIGNKEY" > "$STATE/result-$h"; printf '=== %-13s %s\n' "$h" "$_R!!! ❌ FAILED: snapshot not signed ($SIGNKEY)$_0"; return 1; }
@@ -1268,6 +1288,7 @@ push)
 
   # 4. micro first; it records the snapshot once it holds it.
   stamp apply; apply_all "$ab" "$dot" "$sec" "$SELF" "${hosts[@]}"
+  stamp hostcerts; host_certs "${hosts[@]}"
   # Record the snapshot once micro holds it -- unless it is the one already recorded (a push with
   # nothing new must not make `fleet rollback` "roll back" to the same snapshot).
   if [[ ${result[$SELF]} == ok || ${result[$SELF]} == skip* ]]; then

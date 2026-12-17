@@ -4365,6 +4365,13 @@ Match host 127.0.0.1,localhost,::1
   KexAlgorithms mlkem768x25519-sha256,curve25519-sha256
 Match all
 KexAlgorithms $PQ_KEX" "ssh client: post-quantum key exchange only (loopback: curve25519 fallback)" || true
+  # Host certificates (fleet 90 phase a, Ben 2026-12-16): micro's CA signs each host key at fpush (fleet-apply hostcert);
+  # ssh here trusts a certificate from it for the peers only (not github & co: a stolen CA key can't pose as them).
+  # Pinned keys in ~/.ssh/known_hosts still count, so a missing or expired certificate locks no one out.
+  if [[ -n $SSH_PEERS && -s $SCRIPT_DIR/ssh-ca.pub ]]; then
+    put_etc_file /etc/ssh/ssh_known_hosts "# Written by arch-bootstrap (fleet 90).
+@cert-authority ${SSH_PEERS// /,} $(<"$SCRIPT_DIR/ssh-ca.pub")" "ssh client: trusts micro's host certificates for $SSH_PEERS" || true
+  fi
   # X11Forwarding (Ben, 2026-10-31, on trial beside xpra): `ssh -X host vivaldi` draws a remote GUI here. Only the
   # peers' keys reach sshd at all (tailnet-only grants, from= on every key), and they could already run anything.
   local want="# Written by arch-bootstrap. Edit bootstrap.conf, not this file.

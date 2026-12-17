@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# tests/hostcert -- fleet-apply `hostcert` (fleet 90 phase a): installs only a host certificate from ssh-ca.pub, for this
+# host key and host name, unexpired; refuses the rest before any sudo. `script` is faked: nothing reaches sudo or sshd.
+# Run: tests/hostcert
+set -uo pipefail
+fa=$(cd "$(dirname "$0")/.." && pwd)/tools/fleet-apply
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/repo" "$t/bin"
+ssh-keygen -q -t ed25519 -N '' -f "$t/ca"; ssh-keygen -q -t ed25519 -N '' -f "$t/other-ca"
+ssh-keygen -q -t ed25519 -N '' -f "$t/hk"; ssh-keygen -q -t ed25519 -N '' -f "$t/other-hk"
+cp "$t/ca.pub" "$t/repo/ssh-ca.pub"
+printf '#!/bin/sh\necho "SCRIPT $3" >> "%s/calls"\n' "$t" > "$t/bin/script"; chmod +x "$t/bin/script"
+sign() { local ca=$1 key=$2 n=$3 v=$4 x=${5:--h}; cp "$t/$key.pub" "$t/c.pub"; rm -f "$t/c-cert.pub"
+  ssh-keygen -q -s "$t/$ca" $x -I test -n "$n" -V "$v" "$t/c.pub" 2>/dev/null; cat "$t/c-cert.pub"; }
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1: $out"; fi; }
+run() { rm -f "$t/calls"; out=$(printf 'pw\n%s\n' "$1" | FLEET_REPO=$t/repo FLEET_HOST=box FLEET_HOSTKEY=$t/hk PATH=$t/bin:$PATH \
+  FLEET_STATE=$t/st bash "$fa" hostcert 2>&1); rc=$?; }
+run "$(sign ca hk box,box.ts.net -5m:+10d)";     check "installs a good one"   '[[ $rc == 0 && $out == *"host certificate installed"* && -e $t/calls ]]'
+run "$(sign other-ca hk box -5m:+10d)";          check "refuses another CA"     '[[ $rc != 0 && $out == *"not signed by ssh-ca.pub"* && ! -e $t/calls ]]'
+run "$(sign ca other-hk box -5m:+10d)";          check "refuses another key"    '[[ $rc != 0 && $out == *"for another key"* && ! -e $t/calls ]]'
+run "$(sign ca hk other -5m:+10d)";              check "refuses another host"   '[[ $rc != 0 && $out == *"not for box"* && ! -e $t/calls ]]'
+run "$(sign ca hk box 20200101:20200111)";       check "refuses an expired one" '[[ $rc != 0 && $out == *expired* && ! -e $t/calls ]]'
+run "$(sign ca hk box -5m:+10d ' ')";            check "refuses a user cert"    '[[ $rc != 0 && $out == *"not an ed25519 host"* && ! -e $t/calls ]]'
+run "garbage";                                   check "refuses garbage"        '[[ $rc != 0 && ! -e $t/calls ]]'
+echo "$pass passed, $fail failed"; (( fail == 0 ))
