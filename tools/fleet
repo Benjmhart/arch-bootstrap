@@ -793,10 +793,51 @@ sign_pending() {
     grep -xF -f <(printf '%s\n' $names) | sort -u)
   [[ -n $locked ]] || return 0
   echo; echo "=== Tailnet Lock: new service node(s) $(echo $locked)"
+  # fpush asked at its start (sign_ask; SIGN_PRE set): sign the approved names with the sudo ticket from the start,
+  # ask nothing (Ben 2026-12-17: "the fpush is no longer unattended"). A name not approved, or no ticket left: said.
+  if [[ -n ${SIGN_PRE:-} ]]; then
+    local n ok= re keys key name bad=0
+    for n in $locked; do
+      if grep -qxF "$n" <<<"${SIGN_OK// /$'\n'}"; then ok+=" $n"; else echo "not signed (not approved at the start): fleet sign $n when sure"; fi
+    done
+    [[ -n $ok ]] || return 0
+    re="^($(echo $ok | tr ' ' '|'))(-[0-9]+)?\\."
+    keys=$(tailscale lock status --json | jq -r --arg re "$re" '.FilteredPeers[]? | select(.DNSName // "" | test($re)) | "\(.NodeKey) \(.DNSName)"')
+    while read -r key name; do
+      [[ -n $key ]] || continue
+      if sudo -n tailscale lock sign "$key"; then echo "signed $name"
+      else echo "Tailnet Lock: ❌ $name not signed (no sudo ticket left?): fleet sign ${name%%.*}"; bad=1; fi
+    done <<<"$keys"
+    return $bad
+  fi
   # Ben's eye on what gets signed (the goldfish, 2026-12-11: a name match alone is no proof the node is the job's).
   local a; printf "Sign %s (named by the job files; not yours = say n)? [y/N] " "$(echo $locked)"; read -r a <"$IN" || a=
   [[ $a == [yY]* ]] || { echo "not signed: fleet sign $(echo $locked) when sure"; return 0; }
   FLEET_SIGN_WAIT=0 "$here/fleet" sign $locked
+}
+
+# sign_ask BASE NEW: fpush, in Ben's part at the start (Ben 2026-12-17, fleet 39: "the fpush is no longer unattended, i
+# have to sign all the nomad jobs partway through"; he chose "ask at the start"). Names the service nodes this push may
+# bring up: the TS_HOSTNAME of each job file changed BASE..NEW (a new job, or one moved to another machine, joins as a
+# new node; a restart keeps its signed node), and any job's node locked out now. One y/N; sets SIGN_PRE and SIGN_OK
+# (the approved names), which `fleet after` hands to `fleet nomad`, whose sign_pending then signs only those.
+ts_names() { sed -n 's/^[[:space:]]*TS_HOSTNAME[[:space:]]*=[[:space:]]*"\([a-z0-9-]*\)".*/\1/p' | sort -u; }
+sign_ask() {
+  local f all changed locked names a
+  SIGN_PRE=1 SIGN_OK=
+  all=$(gitr ab grep -h TS_HOSTNAME "$2" -- 'infra/nomad/jobs/*.nomad.hcl' 2>/dev/null | ts_names)
+  changed=$(gitr ab diff --name-only "$1" "$2" -- infra/nomad/jobs 2>/dev/null | grep '\.nomad\.hcl$' |
+    while read -r f; do gitr ab show "$2:$f" 2>/dev/null; done | ts_names)
+  [[ -n $all ]] && locked=$(tailscale lock status --json 2>/dev/null | jq -r '.FilteredPeers[]?.DNSName // empty' |
+    cut -d. -f1 | sed 's/-[0-9]*$//' | grep -xF -f <(printf '%s\n' $all) | sort -u)
+  names=$(printf '%s\n' $changed $locked | grep . | sort -u | tr '\n' ' '); names=${names% }
+  [[ -n $names ]] || return 0
+  line_mode "$IN"
+  printf '\nTailnet Lock: this push may bring up new service node(s): %s\n' "$names"
+  printf '  (%s)\n' "$( [[ -n $changed ]] && echo "job files changed: $(echo $changed)")${locked:+${changed:+; }locked out now: $(echo $locked)}"
+  printf 'Sign them at the end, unattended (not yours = say n)? [y/N] '; IFS= read -r a <&3 || a=
+  [[ $a == [yY]* ]] && SIGN_OK=$names
+  return 0
 }
 
 # nomad_jobs [DIR] [check]: after the machines, the cluster runs what infra/nomad/jobs/*.nomad.hcl says (station-maintenance
@@ -1315,6 +1356,7 @@ push)
        echo; echo "note  no approved snapshot yet: reviewing from what $SELF has checked out now"; fi
   gitr sec fetch -q origin 2>/dev/null
   review_all "$b_ab" "$b_dot" "$b_sec"
+  sign_ask "$b_ab" "$ab"   # Tailnet Lock asked now, signed at the end without asking (Ben 2026-12-17)
   [[ $IN == /dev/tty ]] && clear >/dev/tty 2>/dev/null
   stamp approved; n_sum=${#SUMMARY[@]}
   # From here on (unattended) the screen also goes to a transcript (fleet 39, 2026-12-16: two pre-flight NO-GOs left no
@@ -1373,7 +1415,7 @@ push)
   # The steps after the apply run from the fleet ON DISK, which micro's apply may just have changed: the copy running
   # now predates this snapshot (2026-12-11: a626ae7 fixed the nomad step and the fpush that brought it ran the old copy,
   # deploying nothing; 12-11 umami/home unsigned the same way). Not exec: this run's EXIT trap still cleans up.
-  declare -p result IDS SUFFIX OPS_WARN stages ab dot sec started CHANGED_PID > "$STATE/after.env" 2>/dev/null
+  declare -p result IDS SUFFIX OPS_WARN stages ab dot sec started CHANGED_PID SIGN_PRE SIGN_OK > "$STATE/after.env" 2>/dev/null
   "$here/fleet" after; exit
   ;;
 after)   # fleet push's last steps (reports, verify, nomad, the table), from the copy on disk: see the end of push
@@ -1383,7 +1425,7 @@ after)   # fleet push's last steps (reports, verify, nomad, the table), from the
   repos_report
   attention_report
   verify || true   # each machine as it is now (fleet 35); informs, never changes the push's result
-  if [[ -z ${stages[*]:-} ]]; then "$here/fleet" nomad || result[nomad]="job deploy failed (above)"; fi   # a row only when it failed
+  if [[ -z ${stages[*]:-} ]]; then SIGN_PRE=${SIGN_PRE:-} SIGN_OK=${SIGN_OK:-} "$here/fleet" nomad || result[nomad]="job deploy failed (above)"; fi   # a row only when it failed
   stamp end; table "fleet push: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}"; rc=$?
   [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec"   # a partial push (stages, keys) isn't a deploy
   changed_show
