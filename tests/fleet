@@ -711,4 +711,6 @@ check "...no report: no note"  '! grep -q "image updates" <<<"$out"'
 printf 'self\tpasses\ttrue\nself\tfails\tfalse\n# a comment\n' > "$H/.local/state/fleet/after-fpush"
 out=$(fleet checks 2>&1)
 check "fleet checks: pass reported and dropped, failure kept"  'grep -q "ok .*self: passes" <<<"$out" && grep -q "self: fails: not yet" <<<"$out" && [[ $(cat "$H/.local/state/fleet/after-fpush") == $'"'"'self\tfails\tfalse'"'"' ]] && grep -q " ok self: passes" "$H/.local/state/fleet/after-fpush.log"'
+# ================= memory oversubscription is off (Ben 2026-12-17): memory_max would be ignored, so no job may use it
+check "no nomad job uses memory_max"  '! grep -rq "^[^#]*memory_max" "$root/infra/nomad/jobs"'
 echo; echo "$pass passed, $fail failed"; (( fail == 0 ))

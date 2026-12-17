@@ -37,8 +37,7 @@ job "changedetection" {
       }
       resources {
         cpu    = 500
-        memory     = 512 # used ~124 MB on surfboard 2026-12-16; 768 left no room for service-backup's surfboard task (256)
-        memory_max = 1024 # burst (oversubscription, tools/fleet nomad_jobs)
+        memory = 384 # peak 124 MB on surfboard 2026-12-16; hard limit (oversubscription off, Ben 2026-12-17)
       }
     }
     # Chrome for pages that refuse plain fetchers (the RAM shops: 403/503). Ben 2026-12-10 (decide, fleet 77): "Yes,
@@ -61,8 +60,7 @@ job "changedetection" {
       }
       resources {
         cpu        = 1000
-        memory     = 1024
-        memory_max = 2048 # burst: the 2 GiB it had before the move (oversubscription, tools/fleet nomad_jobs)
+        memory = 1024 # hard: one Chrome (MAX_CONCURRENT_CHROME_PROCESSES=1); 2 Chromes OOMed in 1 GiB (ab 7d06606)
       }
     }
     task "tailscale" {

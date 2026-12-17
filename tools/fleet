@@ -818,12 +818,12 @@ nomad_jobs() {
   nq() { curl -sS -m30 --cacert "$ca" -H @<(printf 'X-Nomad-Token: %s\n' "$(< "$tok")") -H 'Content-Type: application/json' \
     "$api/$1" ${2:+--data-binary @-}; }
   [[ $mode == check ]] || { echo; echo "=== nomad jobs (${api#https://})"; }
-  # memory_max needs the scheduler's memory oversubscription, off in a new cluster (Ben 2026-12-16: "go ahead"): jobs
-  # reserve their usual use and burst to memory_max, so NOMAD_SMALL surfboard's 2048 MB holds more. Set once, here.
-  if [[ $mode != check ]] && ! nq operator/scheduler/configuration | jq -e .SchedulerConfig.MemoryOversubscriptionEnabled >/dev/null 2>&1; then
-    nq operator/scheduler/configuration | jq -e '.SchedulerConfig | .MemoryOversubscriptionEnabled = true' 2>/dev/null |
-      nq operator/scheduler/configuration x | jq -e .Updated >/dev/null 2>&1 && echo "nomad: memory oversubscription turned on" ||
-      echo "nomad: ❌ could not turn on memory oversubscription: memory_max does nothing until it is"
+  # Memory oversubscription OFF (Ben 2026-12-17: turned back off after 787d004; jobs get hard memory limits, no
+  # memory_max). Converges a cluster where it was turned on.
+  if [[ $mode != check ]] && nq operator/scheduler/configuration | jq -e .SchedulerConfig.MemoryOversubscriptionEnabled >/dev/null 2>&1; then
+    nq operator/scheduler/configuration | jq -e '.SchedulerConfig | .MemoryOversubscriptionEnabled = false' 2>/dev/null |
+      nq operator/scheduler/configuration x | jq -e .Updated >/dev/null 2>&1 && echo "nomad: memory oversubscription turned off" ||
+      echo "nomad: ❌ could not turn off memory oversubscription"
   fi
   for f in "$dir"/*.nomad.hcl; do
     [[ -e $f ]] || continue
