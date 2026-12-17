@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly: castiron's subtitle-site canary, failures to the castiron agent (arch-bootstrap chores/subs-canary)
+
+[Timer]
+OnCalendar=Mon 10:00
+Persistent=true
+RandomizedDelaySec=15min
+Unit=chore@subs-canary.service
+
+[Install]
+WantedBy=timers.target
