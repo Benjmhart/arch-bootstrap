@@ -37,7 +37,7 @@ job "changedetection" {
       }
       resources {
         cpu    = 500
-        memory = 768
+        memory = 512 # used ~124 MB on surfboard 2026-12-16; 768 left no room for service-backup's surfboard task (256)
       }
     }
     # Chrome for pages that refuse plain fetchers (the RAM shops: 403/503). Ben 2026-12-10 (decide, fleet 77): "Yes,
