@@ -826,9 +826,15 @@ nomad_jobs() {
       continue
     fi
     # check: the plan (read-only) names the jobs this push restarts (fleet 39, 2026-12-12: found by hand before).
+    # A group the plan cannot place is a blocker: fpush would stop the old allocation and start nothing (2026-12-16:
+    # changedetection pinned to NOMAD_SMALL surfboard asked 2944 of its 2048 MB and stayed blocked).
     if [[ $mode == check ]]; then n=$((n+1))
-      d=$(jq '{Job: ., Diff: true}' <<<"$j" | nq "job/$id/plan" x | jq -r '[.Annotations.DesiredTGUpdates // {} | .[] | .DestructiveUpdate] | add // 0' 2>/dev/null)
-      (( ${d:-0} > 0 )) && restart+=("$id"); continue; fi
+      out=$(jq '{Job: ., Diff: true}' <<<"$j" | nq "job/$id/plan" x)
+      d=$(jq -r '[.Annotations.DesiredTGUpdates // {} | .[] | .DestructiveUpdate] | add // 0' <<<"$out" 2>/dev/null)
+      (( ${d:-0} > 0 )) && restart+=("$id")
+      msg=$(jq -r '.FailedTGAllocs // {} | to_entries | map("\(.key) (\(.value.DimensionExhausted // .value.ConstraintFiltered // {} | keys | join(", ")))") | join("; ")' <<<"$out" 2>/dev/null)
+      [[ -z $msg ]] || { nogo "nomad: $id cannot be placed: $msg"; bad=1; }
+      continue; fi
     d=$(jq '{Job: ., Diff: true}' <<<"$j" | nq "job/$id/plan" x | jq -r '.Diff.Type // "error"' 2>/dev/null)
     case $d in
       None) printf '%-18s ✅ unchanged\n' "$id" ;;
@@ -1109,9 +1115,10 @@ preflight() {
   fi
   [[ -n ${last[3]:-} ]] && gitr sec diff --name-only "${last[3]}" origin/master | grep -qxF Passwords.kdbx && vault=1
   ab_tests "${T[ab]}" "${T[dot]}" || { nogo "arch-bootstrap ${T[ab]:0:7}: its own tests fail (above)"; n=$((n+1)); }
-  # The incoming Nomad job files parse (fleet 77): a warning, not a hold (the machines do not depend on them).
+  # The incoming Nomad job files parse (fleet 77): a warning, not a hold (the machines do not depend on them). A job
+  # the cluster cannot place is a hold (fleet 39, 2026-12-16).
   local nd; nd=$(mktemp -d)
-  gitr ab archive "${T[ab]}" infra/nomad/jobs 2>/dev/null | tar -x -C "$nd" 2>/dev/null && nomad_jobs "$nd/infra/nomad/jobs" check
+  gitr ab archive "${T[ab]}" infra/nomad/jobs 2>/dev/null | tar -x -C "$nd" 2>/dev/null && nomad_jobs "$nd/infra/nomad/jobs" check || n=$((n+1))
   # Newer image releases from chores/image-updates (fleet 39), counted only while the incoming job files still name the
   # old image: a note for the agents, who bump them through arch-bootstrap-dev and fpush.
   local iu=${IMAGE_UPDATES_REPORT:-$HOME/.local/state/image-updates.md} c=0
