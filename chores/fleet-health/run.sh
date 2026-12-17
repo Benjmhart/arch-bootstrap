@@ -57,6 +57,10 @@ for u in '' --user; do
     printf '%s(%s) ' "$n" "$(date -d "$(systemctl $u show -p StateChangeTimestamp --value "$n")" '+%m-%d %H:%M' 2>/dev/null)"; done)"
 done
 df -P -x tmpfs -x devtmpfs -x efivarfs -x squashfs -x overlay 2>/dev/null | awk 'NR>1 {sub("%","",$5); if ($5+0 >= 90) print "disk-full " $6 " " $5 "%"}'
+# Headroom for the next fpush, a day before it is a hold (fleet 39, 2026-12-16: full disks failed or held 6 fpushes in
+# two weeks): pre-flight holds a machine under 5G free on / or 1G btrfs unallocated (tools/fleet PRE_HOST).
+echo "root-free $(df -BG --output=avail / | tail -1 | tr -dc 0-9)"
+[ "$(findmnt -no FSTYPE /)" = btrfs ] && echo "unalloc $(btrfs filesystem usage -b / 2>/dev/null | awk '/Device unallocated/{print int($3/2^30); exit}')"
 since=$(date -d '-1 day' +%Y-%m-%dT%H:%M)
 for v in $(ls ~/service-backups 2>/dev/null | sed -n 's/^\(.*\)-[0-9]\{8\}-[0-9]\{4\}\.tar\.gz$/\1/p' | sort -u); do
   n=$(ls -t ~/service-backups/"$v"-*.tar.gz | head -1); a=$(( ($(date +%s) - $(stat -c %Y "$n")) / 3600 ))
@@ -171,6 +175,8 @@ for h in $hosts; do
     case $k in
       failed-system|failed-user) [[ -n $v ]] && echo "PROBLEM $h: ${k#failed-} units failed: $v" ;;
       disk-full)      echo "PROBLEM $h: filesystem $v full" ;;
+      root-free)      (( v < 8 )) && echo "PROBLEM $h: / has ${v}G free: fpush holds it under 5G, clear space before the next one" ;;
+      unalloc)        [[ -n $v ]] && (( v < 3 )) && echo "PROBLEM $h: btrfs / has ${v}G unallocated: fpush holds it under 1G (sudo btrfs balance start -dusage=25 /)" ;;
       temp-max)       (( v >= 85 )) && echo "PROBLEM $h: CPU peaked at $v C in the last day (hottest 15-min sample, each a 10 s median)" || echo "ok      $h: CPU max $v C" ;;
       throttle-s)     (( v >= 600 )) && echo "PROBLEM $h: CPU throttled for heat $(( v / 60 )) min in the last day" \
                         || { (( v > 0 )) && echo "NOTE    $h: CPU throttled for heat ${v} s in the last day"; } ;;

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # tests/canary-block -- tools/fleet's canary_line (Ben 2026-12-12, improvement 1): a canary FAIL on the heads under
 # review, or on them plus only this push's archive bump, sets CANARY_BLOCK; a pass, other heads, or a real commit on
-# top do not. The function is cut out of tools/fleet; `on` and `gitr` are stubs over temp repos. Run: tests/canary-block
+# top do not. The function is cut out of tools/fleet; `pre_run` and `gitr` are stubs over temp repos. Run: tests/canary-block
 set -uo pipefail
 S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
 eval "$(sed -n '/^canary_line() {/,/^}/p' "$(dirname "$0")/../tools/fleet")"
 g() { git -C "$S/$1" -c user.name=t -c user.email=t@t "${@:2}"; }
 for r in ab dot; do g . init -q -b main "$r"; g $r commit -q --allow-empty -m one; done
 gitr() { local r=$1; shift; case $1 in fetch) return 0 ;; rev-parse) g $r rev-parse main ;; *) g $r "$@" ;; esac; }
-on() { echo "$CANARY"; }
+pre_run() { echo "$CANARY"; }
 pass=0 fail=0
 t() { CANARY_BLOCK=; SUMMARY=(); canary_line
       if { [[ -n $CANARY_BLOCK ]] && [[ $2 == block ]]; } || { [[ -z $CANARY_BLOCK ]] && [[ $2 == go ]]; }

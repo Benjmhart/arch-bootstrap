@@ -470,10 +470,11 @@ show_holds() {  # every held package on every machine: installed, what the pinne
 # came after the canary, so it shows as untested.
 canary_line() {
   local h=${FLEET_CANARY_HOST:-beast-arch} c cab cdot ct cres clog hab hdot
-  c=$(on "$h" canary 2>/dev/null | tail -1)
+  # plain ssh, as pre-flight's: fpush reads it before Ben's unlock, so the fleet key is not loaded yet
+  c=$(pre_run "$h" 'cat ~/.local/state/fleet/canary 2>/dev/null || echo none' | tail -1)
   if ! read -r cab cdot ct cres clog <<<"$c" || [[ ! $cab =~ ^[0-9a-f]{40}$ ]]; then
     SUMMARY+=("canary    no result from $h${c:+ ($c)}"); return 0; fi
-  gitr dot fetch -q origin 2>/dev/null   # arch-bootstrap was fetched by bump_date; the dotfiles not yet
+  gitr ab fetch -q origin 2>/dev/null; gitr dot fetch -q origin 2>/dev/null
   hab=$(gitr ab rev-parse origin/main 2>/dev/null); hdot=$(gitr dot rev-parse origin/master 2>/dev/null)
   # Ben 2026-12-12 (improvement 1): a FAIL on these heads blocks the push. This push's own archive bump on top of the
   # failed heads changes nothing (12-12 08:29: the 02:30 canary had failed adf3369 and the fpush applied it anyway).
@@ -1121,7 +1122,7 @@ preflight() {
     else nogo "archive.archlinux.org does not answer and this push moves the package date: retry later"; n=$((n+1)); fi
   fi
   [[ -n ${last[3]:-} ]] && gitr sec diff --name-only "${last[3]}" origin/master | grep -qxF Passwords.kdbx && vault=1
-  ab_tests "${T[ab]}" "${T[dot]}" || { nogo "arch-bootstrap ${T[ab]:0:7}: its own tests fail (above)"; n=$((n+1)); }
+  ab_tests "${T[ab]}" "${T[dot]}" && AB_TESTED="${T[ab]} ${T[dot]}" || { nogo "arch-bootstrap ${T[ab]:0:7}: its own tests fail (above)"; n=$((n+1)); }
   # The incoming Nomad job files parse (fleet 77): a warning, not a hold (the machines do not depend on them). A job
   # the cluster cannot place is a hold (fleet 39, 2026-12-16).
   local nd; nd=$(mktemp -d)
@@ -1294,7 +1295,14 @@ push)
   echo "== $started" >> "$STATE/timing.log"
   exec 3<"$IN" || die "no terminal for the review ($IN)"
   goldfish_start   # in the background from the start: its verdict is in the review if it is done by then
-  net_wait; stamp unlock; unlock
+  net_wait
+  # The canary first (~2 s): a FAIL on these heads blocks the push, so say it before Ben's touch, password and review,
+  # not after them (fleet 39, 2026-12-16: four canary blocks in two days, each found only after the review).
+  canary_line
+  if [[ ${CANARY_BLOCK:-} && -z ${stages[*]:-} ]]; then
+    record_deploy fpush "$started" "$(gitr ab rev-parse origin/main)" "$(gitr dot rev-parse origin/master)" "$(gitr sec rev-parse HEAD)" "canary FAIL"
+    die "$CANARY_BLOCK: nothing applied. Fix and push; the canary reruns 30 min after the last push"; fi
+  stamp unlock; unlock
   stamp date; bump_date
   # Review against the last approved snapshot (the first time: what micro has checked out). The secrets commits are
   # origin's now: what a machine pushes in step 1 below waits for the next review, so nothing ships unreviewed.
@@ -1334,15 +1342,13 @@ push)
   else SUMMARY+=("secrets   every machine's own commits are pushed"); fi
 
   # 2. For the record (they used to hold the review up 70 s): every hold, the canary, the advisories, a late goldfish.
-  stamp holds; show_holds; canary_line; show_advisories; goldfish_join
+  stamp holds; show_holds; show_advisories; goldfish_join
   echo; echo "=== after the review"; printf '  %s\n' "${SUMMARY[@]:n_sum}"
-  if [[ ${CANARY_BLOCK:-} && -z ${stages[*]:-} ]]; then
-    record_deploy fpush "$started" "$ab" "$dot" "$sec" "canary FAIL"
-    die "$CANARY_BLOCK: nothing applied. Fix and push; the canary reruns 30 min after the last push"; fi
   [[ -t 1 ]] && clear
   # Pre-flight on the arch-bootstrap commit about to go out (station-maintenance fleet 11): its own tests/stage-steps
   # against its own bootstrap.sh. Catches a function that would end a stage on a failed `a && b` (beast-arch, 2026-11-08).
-  stamp tests; ab_tests "$ab" "$dot" || { [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec" "arch-bootstrap's own tests failed"; die "pre-flight failed (above): nothing applied"; }
+  # pre-flight ran them on these same heads a few minutes ago (~1 min each): only a head that moved since runs them again
+  stamp tests; [[ ${AB_TESTED:-} == "$ab $dot" ]] || ab_tests "$ab" "$dot" || { [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec" "arch-bootstrap's own tests failed"; die "pre-flight failed (above): nothing applied"; }
   echo "fpush: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7} -> $SELF, then ${hosts[*]}"
   changed_start "$b_ab" "$b_dot" "$ab" "$dot"
 

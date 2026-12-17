@@ -8,10 +8,12 @@ src=$(cd "$(dirname "$0")/.." && pwd)/chores/canary/run.sh
 S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
 mkdir -p "$S/work/uefi-virtio" "$S/ops" "$S/st" "$S/ab/chores/canary" "$S/ab/tests"
 : > "$S/work/uefi-virtio/provision.log"; echo x > "$S/work/uefi-virtio/disk.raw"
-printf '#!/bin/sh\necho ran >> %s/ran; exit ${FAKE_RC:-0}\n' "$S" > "$S/ab/tests/rehearse-install"; chmod +x "$S/ab/tests/rehearse-install"
+# committed: run.sh takes tests/ from the commit under test (git archive), not the working tree
+printf '#!/bin/sh\necho ran >> %s/ran; exit ${FAKE_RC:-0}\n' "$S" > "$S/ab/tests/rehearse-install"
+printf '#!/bin/sh\nexit 0\n' > "$S/ab/tests/fleet-run"; chmod +x "$S/ab/tests/rehearse-install" "$S/ab/tests/fleet-run"
 g() { git -C "$S/ab" -c user.name=t -c user.email=t@t "$@"; }
-g init -q -b main; old=$(( $(date +%s) - 7200 ))
-GIT_COMMITTER_DATE="@$old +0000" GIT_AUTHOR_DATE="@$old +0000" g commit -q --allow-empty -m a
+g init -q -b main; old=$(( $(date +%s) - 7200 )); g add tests
+GIT_COMMITTER_DATE="@$old +0000" GIT_AUTHOR_DATE="@$old +0000" g commit -q -m a
 git init -q --bare -b main "$S/origin.git"; g remote add origin "$S/origin.git"; g push -q origin main
 # the dotfiles repo is the same stand-in: one origin, one head
 sed -e "s#^work=.*#work=$S/work#" -e "s#--git-dir=\"\$HOME/.dot\"#-C $S/ab#g" -e 's#origin/master#origin/main#' "$src" > "$S/ab/chores/canary/run.sh"
@@ -34,4 +36,7 @@ flock "$S/work/canary.lock" sleep 3 & sleep 0.3
 r CANARY_SETTLE_MIN=0; check "busy guest: no result recorded" '! ran && [[ $rc == 0 && $(cat "$S/st/canary") == "$before" ]]'
 wait
 r CANARY_SETTLE_MIN=0; check "settled after the busy look: runs" 'ran && [[ $rc == 0 ]]'
+printf '#!/bin/sh\necho live >> %s/ran; exit 1\n' "$S" > "$S/ab/tests/rehearse-install"   # the live checkout's copy, uncommitted
+g commit -q --allow-empty -m c; g push -q origin main
+r CANARY_SETTLE_MIN=0; check "the harness comes from the commit under test, not the live checkout" '[[ $(cat "$S/ran") == ran && $rc == 0 ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))
