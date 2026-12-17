@@ -1282,8 +1282,12 @@ status)
   echo "signing key    $(ssh-keygen -lf "$SIGNKEY.pub" 2>/dev/null | awk '{print $2}')   (the rescue installer asks for its start)"
   repos_report
   ;;
-preflight)
-  net_wait; preflight; exit
+preflight)   # what an agent runs before telling Ben "fpush is ready": the canary's word on these heads, then pre-flight
+  net_wait; canary_line; printf '%s\n' "${SUMMARY[@]}"
+  [[ -z ${CANARY_BLOCK:-} ]] || { nogo "$CANARY_BLOCK"; exit 1; }
+  preflight || exit 1
+  [[ ${SUMMARY[*]} == *"pass at "*"for exactly these heads"* ]] || { attn "not ready: the canary has not passed these heads yet (it runs ~30 min after the last push; fleet preflight again then)"; exit 2; }
+  ok "ready: fpush can go"; exit 0
   ;;
 push)
   stages=("$@")
@@ -1311,8 +1315,12 @@ push)
        echo; echo "note  no approved snapshot yet: reviewing from what $SELF has checked out now"; fi
   gitr sec fetch -q origin 2>/dev/null
   review_all "$b_ab" "$b_dot" "$b_sec"
-  [[ -t 1 ]] && clear
+  [[ $IN == /dev/tty ]] && clear >/dev/tty 2>/dev/null
   stamp approved; n_sum=${#SUMMARY[@]}
+  # From here on (unattended) the screen also goes to a transcript (fleet 39, 2026-12-16: two pre-flight NO-GOs left no
+  # record of their cause). Not before: the review needs the terminal itself. Kept 30 days.
+  find "$STATE" -maxdepth 1 -name 'fpush-*.log' -mtime +30 -delete 2>/dev/null
+  exec > >(umask 077; tee -a "$STATE/fpush-${started:0:16}.log") 2>&1
   echo "approved: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}. The rest runs unattended."
   declare -A result=()
   stamp preflight; PRE_ASK=1 preflight || { [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec" "pre-flight NO-GO"; exit 1; }   # nothing sent anywhere yet
@@ -1344,7 +1352,7 @@ push)
   # 2. For the record (they used to hold the review up 70 s): every hold, the canary, the advisories, a late goldfish.
   stamp holds; show_holds; show_advisories; goldfish_join
   echo; echo "=== after the review"; printf '  %s\n' "${SUMMARY[@]:n_sum}"
-  [[ -t 1 ]] && clear
+  [[ $IN == /dev/tty ]] && clear >/dev/tty 2>/dev/null
   # Pre-flight on the arch-bootstrap commit about to go out (station-maintenance fleet 11): its own tests/stage-steps
   # against its own bootstrap.sh. Catches a function that would end a stage on a failed `a && b` (beast-arch, 2026-11-08).
   # pre-flight ran them on these same heads a few minutes ago (~1 min each): only a head that moved since runs them again
