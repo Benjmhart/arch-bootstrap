@@ -572,6 +572,10 @@ echo local > "$t/home-h2/secrets/unpushed"; git -C "$t/home-h2/secrets" add -A; 
 out=$(fleet preflight 2>&1); rc=$?
 check "pre-flight: a secrets commit not on origin: h2 held, named"  'grep -q "h2: secrets: commit [0-9a-f]* there is not on origin -- push it from h2" <<<"$out" && ! grep -q "h1: secrets: commit" <<<"$out"'
 git -C "$t/home-h2/secrets" reset -q --hard HEAD~1
+mkdir -p "$t/home-h2/secrets/age"; echo age1h2 > "$t/home-h2/secrets/age/h2.pub"; git -C "$t/home-h2/secrets" add -A; git -C "$t/home-h2/secrets" commit -qm "age/h2.pub"
+out=$(fleet preflight 2>&1); rc=$?
+check "...but one that only adds its own age/h2.pub (secrets-open): not held, noted"  '! grep -q "h2: secrets: commit" <<<"$out" && grep -q "h2: secrets: its own age/h2.pub not on origin yet" <<<"$out"'
+git -C "$t/home-h2/secrets" reset -q --hard HEAD~1
 
 # ================= pre-flight: the vault saved on one machine that is not the vault host (fleet 39, 2026-12-10: two NO-GOs)
 for h in self h1 h2; do git -C "$t/home-$h/secrets" pull -q; done; SS=$H/secrets
