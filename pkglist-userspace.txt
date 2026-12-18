@@ -83,6 +83,7 @@ luarocks
 magic-wormhole
 make
 mise
+mingw-w64-gcc        # only: beast-arch, surfboard   # trstn build:windows cross-compiles in the CI sandbox (no Debian image since ab 159481e; beast-arch 161). 1.2 GB
 # "Play on remote" (media-system): a tailnet peer runs `ssh <host> DISPLAY=:0 mpv ...`, so every
 # machine that accepts ssh needs mpv and a logged-in desktop on :0 (verify reports the latter).
 mold                  # fast linker; each Rust/C project opts in itself (Ben 2026-12-05, station-maintenance fleet 66)
