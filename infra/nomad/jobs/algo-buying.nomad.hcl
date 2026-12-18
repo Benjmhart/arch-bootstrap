@@ -64,12 +64,12 @@ job "algo-buying" {
     }
     task "algo-buying" {
       driver = "docker"
+      user   = "1000:1000" # task level: the docker driver config has no user
       config {
         image           = "node:22.24.0-alpine"
         command         = "node"
         args            = ["--experimental-strip-types", "/alloc/data/app/src/server.ts"]
         work_dir        = "/alloc/data/app"
-        user            = "1000:1000"
         volumes         = ["algo-buying:/data"]
         volume_driver   = "local"
         mount {
