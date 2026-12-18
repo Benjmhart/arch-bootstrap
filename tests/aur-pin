@@ -50,6 +50,10 @@ printf 'foo %s\n' "$base" > "$t/list"
 export AUR_PIN_COOLDOWN_DAYS=0
 clean=$(up PKGBUILD 'build() { make; }')
 check "auto: a clean update moves the pin"        'ap auto | grep -q "^move   foo" && grep -q "^foo $clean" "$t/list"'
+mv "$t/aur/foo.git" "$t/aur/foo.gone"   # the AUR unreachable: only a skipped fetch can succeed
+check "auto: a fetch younger than AUR_PIN_FRESH_SECONDS skips the network (aur-fetch, fleet 39)" 'AUR_PIN_FRESH_SECONDS=3600 ap auto >/dev/null 2>&1 && ! ap auto >/dev/null 2>&1'
+mv "$t/aur/foo.gone" "$t/aur/foo.git"
+check "fetch: every pinned repo, no list change" 'ap fetch && grep -q "^foo $clean" "$t/list"'
 npm=$(up PKGBUILD 'prepare() { npm install atomic-lockfile; }')
 check "auto: an added npm install is avoided, pin kept" 'ap auto | grep -q "^avoid  foo.*PKGBUILD adds .npm." && grep -q "^foo $clean" "$t/list"'
 printf 'foo %s\n' "$npm" > "$t/list"; stranger=$(up PKGBUILD '#   Maintainer: Mallory' Mallory)

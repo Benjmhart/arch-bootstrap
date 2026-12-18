@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly on micro: fetch the pinned AUR repos, so fpush's review skips 35-44 s of fetching (arch-bootstrap chores/aur-fetch)
+
+[Timer]
+OnBootSec=10min
+OnCalendar=*:40
+RandomizedDelaySec=60s
+Unit=chore@aur-fetch.service
+
+[Install]
+WantedBy=timers.target

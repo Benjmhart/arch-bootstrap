@@ -18,6 +18,8 @@ Order matters: a package whose dependency is itself an AUR package comes after i
                               a commit whose build fails is never pinned (fleet 53: localsend-bin e615f0a failed
                               in build() mid-fpush, 2026-11-30). Results in the cache: ok, broken, or untested
                               (it failed, but a dependency isn't installed here to tell).
+  aur-pin fetch               fetch every pinned repo now, one at a time (micro's hourly chore aur-fetch: fpush's auto
+                              then skips the network, 35-44 s, fleet 39 2026-12-18; the AUR resets parallel fetches)
   aur-pin auto                move every pin to the AUR's newest commit this cache first saw AUR_PIN_COOLDOWN_DAYS
                               (3) or more days ago, unless its line says "# hold: why" (fpush runs it when the archive
                               date moves and commits both together, Ben 2026-10-21; otherwise only to count; before the
@@ -35,6 +37,8 @@ import os, re, subprocess, sys, time
 
 AUR = os.environ.get("AUR_URL", "https://aur.archlinux.org")
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "aur-pin")
+# auto skips a repo's fetch when the last one is younger than this (the hourly aur-fetch chore keeps them fresh)
+FRESH = float(os.environ.get("AUR_PIN_FRESH_SECONDS", "0"))
 COOLDOWN = float(os.environ.get("AUR_PIN_COOLDOWN_DAYS", "3")) * 86400
 SOFT = float(os.environ.get("AUR_PIN_SOFT_DAYS", "14")) * 86400
 # Tokens an AUR update may not ADD to a file that did not already use them: they fetch or run code no checksum
@@ -52,6 +56,10 @@ def git(repo, *args, check=True):
         sys.exit(f"aur-pin: git {' '.join(args)} in {repo}: {r.stderr.strip()}")
     return r.stdout
 
+def fresh(path):
+    f = os.path.join(path, "FETCH_HEAD")
+    return FRESH > 0 and os.path.exists(f) and time.time() - os.path.getmtime(f) < FRESH
+
 def repo(base, fetch=True):
     path = os.path.join(CACHE, base + ".git")
     if not os.path.isdir(path):
@@ -60,7 +68,7 @@ def repo(base, fetch=True):
         if r.returncode:
             sys.exit(f"aur-pin: cannot clone {AUR}/{base}.git: {r.stderr.strip()}")
         seen(path)
-    elif fetch:
+    elif fetch and not fresh(path):
         git(path, "fetch", "-q", "origin", "+refs/heads/*:refs/heads/*")
         seen(path)
     return path
@@ -286,6 +294,10 @@ def cmd_test(_):
                 f.write(f"{c} {r} {why}".rstrip() + "\n")
             print(f"{r:8} {name} {version(p, c)} ({c[:8]}){': ' + why if why else ''}")
 
+def cmd_fetch(_):
+    for base in sorted({base for _, _, base, _ in entries()}):
+        repo(base)
+
 def cmd_auto(_):
     lines = open(LIST).read().splitlines(keepends=True)
     hold = {m.group(1): m.group(2) or "held" for m in (re.match(r"\s*(\S+)\s[^#]*#\s*hold\b:?\s*(.*)", l) for l in lines) if m}
@@ -318,7 +330,7 @@ def cmd_auto(_):
     open(LIST, "w").write("".join(lines))
 
 if __name__ == "__main__":
-    cmds = {"auto": cmd_auto, "test": cmd_test, "status": cmd_status, "find": cmd_find, "plan": cmd_plan, "bump": cmd_bump, "changes": cmd_changes}
+    cmds = {"fetch": cmd_fetch, "auto": cmd_auto, "test": cmd_test, "status": cmd_status, "find": cmd_find, "plan": cmd_plan, "bump": cmd_bump, "changes": cmd_changes}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         sys.exit(__doc__)
     cmds[sys.argv[1]](sys.argv[2:])
