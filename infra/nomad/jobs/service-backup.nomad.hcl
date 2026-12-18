@@ -129,6 +129,11 @@ job "service-backup" {
         }
         mount {
           type   = "volume"
+          source = "algo-buying" # SQLite price snapshots (the job "algo-buying")
+          target = "/src/algo-buying"
+        }
+        mount {
+          type   = "volume"
           source = "forgejo-data" # repos + SQLite (the job "forgejo")
           target = "/src/forgejo-data"
         }

@@ -116,6 +116,13 @@ job "uptime-kuma" {
       }
       template {
         data        = <<-JSON
+          {"type": "http", "name": "prices.tail3f0ec6.ts.net", "url": "https://prices.tail3f0ec6.ts.net", "interval": 60,
+           "proxy_id": 1, "notification_id_list": {"1": true} }
+        JSON
+        destination = "local/monitors/prices.json"
+      }
+      template {
+        data        = <<-JSON
           {"type": "http", "name": "beszel.tail3f0ec6.ts.net", "url": "https://beszel.tail3f0ec6.ts.net", "interval": 60,
            "proxy_id": 1, "notification_id_list": {"1": true} }
         JSON
