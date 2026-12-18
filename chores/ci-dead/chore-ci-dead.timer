@@ -1,0 +1,11 @@
+[Unit]
+Description=Every 15 min: CI broken under every repo (ci-condor down or every job failing) (arch-bootstrap chores/ci-dead)
+
+[Timer]
+OnBootSec=15min
+OnCalendar=*:0/15
+RandomizedDelaySec=60s
+Unit=chore@ci-dead.service
+
+[Install]
+WantedBy=timers.target
