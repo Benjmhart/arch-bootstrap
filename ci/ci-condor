@@ -97,6 +97,10 @@ def submit(repo, labels, mem):
         # Run it in place, not as a copy in scratch: the job finds ci-sandbox beside its own $0. Copied (HTCondor's default),
         # $0 was scratch/condor_exec.exe and every CI job exited 127 from 15:45 on 2026-12-18 (castiron; beast-arch 161).
         "transfer_executable = false",
+        # Bring nothing back: the log reaches `output`. With the default (every new file in scratch), ci-sandbox's
+        # .resolv.conf went back to Iwd / and every job held "writing to file //.resolv.conf: Permission denied"
+        # (from 17:44 2026-12-18, once transfer_executable let the sandbox run; beast-arch 161)
+        'transfer_output_files = ""',
         f"transfer_input_files = {path}", f"arguments = {os.path.basename(path)}", "should_transfer_files = YES", "when_to_transfer_output = ON_EXIT",
         "+IsCI = true", f'+CiRepo = "{repo}"', f'+CiRunner = "{name}"', f'+CiLabels = "{",".join(labels)}"', "requirements = (HasCI =?= True)",
         "request_cpus = 4", "request_CiSlots = 1",   # CiSlots: CI jobs per host (beast-arch 3, laptops 1)

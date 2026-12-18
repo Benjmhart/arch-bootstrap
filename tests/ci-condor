@@ -22,5 +22,7 @@ check("ci_mem: no history", m.mem_from("") == 12288)
 # ci-runner-job and ci-gitlab-job find ci-sandbox beside their own $0: a copied executable (HTCondor's default) runs from
 # scratch as condor_exec.exe and every CI job exits 127 (2026-12-18, 4b6f9d4).
 check("jobs run in place (transfer_executable = false)", '"transfer_executable = false"' in open(sys.argv[1]).read())
+# ci-sandbox leaves .resolv.conf in scratch; the default output transfer wrote it to Iwd / and held every job (2026-12-18).
+check("no output transfer (transfer_output_files empty)", """'transfer_output_files = ""'""" in open(sys.argv[1]).read())
 sys.exit(not ok)
 PY
