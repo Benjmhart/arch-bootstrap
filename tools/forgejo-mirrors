@@ -101,6 +101,7 @@ def main():
         except urllib.error.HTTPError as e:
             bad += 1
             print(f" FAIL {e.code} {e.read()[:200].decode(errors='replace')}")
+    print(f"forgejo-mirrors: {len(todo) - bad} new mirror(s){f', {bad} FAILED' if bad else ''}")
     sys.exit(1 if bad else 0)
 
 

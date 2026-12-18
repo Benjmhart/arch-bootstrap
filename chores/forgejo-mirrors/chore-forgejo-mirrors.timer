@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily on micro: Forgejo mirrors for new GitHub repos (arch-bootstrap chores/forgejo-mirrors)
+
+[Timer]
+OnCalendar=*-*-* 07:30
+Persistent=true
+RandomizedDelaySec=30min
+Unit=chore@forgejo-mirrors.service
+
+[Install]
+WantedBy=timers.target
