@@ -1,0 +1,11 @@
+[Unit]
+Description=Every 30 min: Hermes cron gone quiet (VM down or jobs not firing) (arch-bootstrap chores/hermes-quiet)
+
+[Timer]
+OnBootSec=15min
+OnCalendar=*:0/30
+RandomizedDelaySec=60s
+Unit=chore@hermes-quiet.service
+
+[Install]
+WantedBy=timers.target
