@@ -462,6 +462,10 @@ move secrets "${FLEET_SEC_BRANCH:-master}" "$sec" 1 git -C "$SECRETS"
 [[ -f $SECRETS/$VAULT ]] && chmod 600 "$SECRETS/$VAULT"
 # The dir too: stage_secrets' chmod 700 (db8c6d9) runs only on a fresh install; done hosts skip the stage (micro 755 on 12-13).
 chmod 700 "$SECRETS"
+# 1b. Open the age-sealed files this host is a recipient of (beast-arch 94 step 3), so a seal arrives with this move.
+if [[ -x $REPO/tools/secrets-open ]]; then
+  SECRETS_DIR=$SECRETS "$REPO/tools/secrets-open" || echo "WARN  tools/secrets-open failed: sealed secrets not opened"
+fi
 
 # 2. Who may log in: only from the reviewed secrets commit (the weekly sync timer is gone).
 if [[ -x $REPO/tools/authorized-keys && -f $SECRETS/ssh/authorized_keys/$HOST ]]; then

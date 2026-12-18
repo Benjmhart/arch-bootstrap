@@ -3334,6 +3334,10 @@ stage_secrets() {
   local fresh_clone=$SECRETS_CLONED_THIS_RUN
   # git checks out at umask 022: the Nomad TLS keys and tokens came out 0644 (fleet 78, 2026-12-11). Owner-only dir.
   [[ -d $SECRETS_DIR ]] && run chmod 700 "$SECRETS_DIR"
+  # The age-sealed files (beast-arch 94 step 3): this host's key, its age/<host>.pub, and PATH from each PATH.age
+  # sealed to it, before any reader (services' rclone, beszel, nomad; .zshrc). fleet-apply runs it after each move too.
+  if (( DRY_RUN )); then info "(dry run) would open the age-sealed secrets (tools/secrets-open)"
+  else SECRETS_DIR=$SECRETS_DIR "$SCRIPT_DIR/tools/secrets-open" || warn "tools/secrets-open failed -- sealed secrets not opened"; fi
 
   (( DRY_RUN )) || {
     local kdbx
