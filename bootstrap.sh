@@ -2430,15 +2430,28 @@ install_keybind_find() {
   [[ -n $tag ]] || { warn "keybind-find: cannot read its newest version tag (network?) -- left as is"; return 0; }
   # || true: not installed yet = grep exits 1, and under set -euo pipefail that silently ended stage 60 (media-center, 2026-10-23).
   local have_kf; have_kf=$(cargo install --list 2>/dev/null | grep '^keybind-find ' || true)
-  if [[ $have_kf == *"?tag=$tag#"* ]]; then
-    ok "keybind-find at $tag"
-  elif [[ $have_kf == *"(/"* ]]; then
+  local mark="$STATE_DIR/keybind-find.tag" v=${tag#v} tmp
+  if [[ $have_kf == *"(/"* ]]; then
     # Installed from a local checkout (`cargo install --path .`, beast-arch where it is developed): never replaced.
     ok "keybind-find from a local checkout, left as is: $have_kf"
+  elif [[ $(cat "$mark" 2>/dev/null) == "$tag" || ( ! -s $mark && $have_kf == *"?tag=$tag#"* ) ]]; then
+    ok "keybind-find at $tag"
   else
+    # The release's static musl binary, checked against its SHA256SUMS: a cargo build took 7m42s on micro (fpush
+    # 2026-12-17 19:08, fleet 39). No binary on the release (CI still building, or an old tag): build it as before.
+    (( DRY_RUN )) && { run "keybind-find $tag: release binary into ~/.cargo/bin"; return 0; }
+    tmp=$(mktemp -d)
+    local base=https://github.com/Benjmhart/keybind-find/releases/download/$tag f=keybind-find-$v-x86_64-unknown-linux-musl.tar.gz
+    if curl -fsSL -o "$tmp/$f" "$base/$f" && curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" \
+      && (cd "$tmp" && grep -F "  $f" SHA256SUMS | sha256sum -c --quiet) && tar xzf "$tmp/$f" -C "$tmp" \
+      && install -Dm755 "$tmp/${f%.tar.gz}/keybind-find" "$HOME/.cargo/bin/keybind-find"; then
+      rm -rf "$tmp"; mkdir -p "$STATE_DIR"; echo "$tag" > "$mark"
+      did "keybind-find at $tag (release binary)"; return 0
+    fi
+    rm -rf "$tmp"; info "keybind-find: no release binary for $tag -- building it"
     # The package by name: the repo holds a second binary crate (keybind-find-toy) and cargo will not pick one.
-    run cargo install --locked --force --git "$KEYBIND_FIND_URL" --tag "$tag" keybind-find \
-      && did "keybind-find at $tag" \
+    run nice -n 19 ionice -c3 cargo install --locked --force --git "$KEYBIND_FIND_URL" --tag "$tag" keybind-find \
+      && { rm -f "$mark"; did "keybind-find at $tag"; } \
       || warn "keybind-find: build failed -- mod-/ writes the keymap but starts nothing"
   fi
 }
