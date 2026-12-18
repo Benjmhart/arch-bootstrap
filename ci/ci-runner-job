@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # ci-runner-job JITFILE -- an HTCondor job (ci-condor, station-maintenance fleet 64): one GitHub Actions job on this host.
 # Runs a just-in-time runner from a fresh (symlinked) copy of the runner in the job's scratch dir (HTCondor's per-job directory, gone
 # after), so jobs never share _work or a registration. It takes one job and exits. The JIT config comes as a file,
@@ -31,7 +31,10 @@ find "$HOME/.cache" -mindepth 2 -maxdepth 2 -type d -name 'condor-*' -mmin +1440
 # Opting in (nihongo-smash e511676): set it in a step with `working-directory: .` when the job's default
 # working-directory is a subfolder (that step runs before checkout, so the subfolder does not exist yet); a per-repo
 # CARGO_HOME can live there too: ${FLEET_CI_CACHE:-$GITHUB_WORKSPACE/../.cache}/<repo>-cargo-home.
-export FLEET_CI_CACHE="$HOME/.cache/ci-slot/${_CONDOR_SLOT:-slot1}"
+# Per repo (beast-arch 161, 2026-12-18): one slot cache shared by every repo let one repo's job plant build output that
+# the next repo's build used. ponytail: branches of one repo still share it; key it on the default branch if that matters.
+repo=$(sed -n 's/^CiRepo = "\(.*\)"$/\1/p' "${_CONDOR_JOB_AD:-/dev/null}" 2>/dev/null | tr / _)
+export FLEET_CI_CACHE="$HOME/.cache/ci-slot/${repo:-unknown}/${_CONDOR_SLOT:-slot1}"
 mkdir -p "$FLEET_CI_CACHE"
 if [ "$(du -sk "$FLEET_CI_CACHE" | cut -f1)" -gt 41943040 ]; then rm -rf "$FLEET_CI_CACHE"; mkdir -p "$FLEET_CI_CACHE"; fi
 cp -R /opt/actions-runner/. ./runner
@@ -39,4 +42,27 @@ cd runner
 # In the environment, not argv: /proc/PID/cmdline is world-readable, environ is owner-only (fleet 78, 2026-12-11: the
 # config showed in `pgrep -a` for every user on surfboard). The runner reads ACTIONS_RUNNER_INPUT_<ARG> as that --arg.
 export ACTIONS_RUNNER_INPUT_JITCONFIG="$jit"
-exec ./run.sh
+# The sandbox (Ben 2026-12-18, beast-arch 161: "Sandbox every CI job"). A branch's own ci.yml picks this runner, so the
+# job is untrusted code. Until then it ran as `ci` on the host: docker group (root), the tailnet and LAN, every
+# 127.0.0.1 service (beast-arch: ollama, browsers' CDP, the desk panel), the ci-condor tokens and ~ci for the next job.
+# Now: pasta gives it its own network namespace, internet only (nft below, loaded before bwrap drops the namespace's
+# admin rights; the rules are the dotfiles `bench` ones); bwrap shows /usr /etc /opt read-only, ~ci through a throwaway
+# overlay (a job installs a toolchain for itself; the next job never sees it), and only this job's scratch dir and its
+# repo's FLEET_CI_CACHE writable. /etc/ci-condor (the GitHub and GitLab tokens) and the spool of other jobs' JIT
+# configs are hidden. No pasta = no job: it fails rather than run unsandboxed.
+command -v pasta >/dev/null || { echo "ci-runner-job: no pasta (passt): not running a CI job unsandboxed" >&2; exit 1; }
+up=$(awk '$1 == "nameserver" {print $2; exit}' /run/systemd/resolve/resolv.conf 2>/dev/null)
+echo 'nameserver 169.254.1.53' > ../resolv.conf
+rules='table inet ci { chain out { type filter hook output priority 0; policy accept;
+  ip daddr 169.254.1.53 meta l4proto { tcp, udp } th dport 53 accept; oifname "lo" accept
+  ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } reject
+  meta nfproto ipv6 reject; }; }'
+hide=(); for d in /etc/ci-condor "$HOME/ci-condor"; do [ -e "$d" ] && hide+=(--tmpfs "$d"); done
+exec pasta --config-net --no-map-gw -q --dns-forward 169.254.1.53 ${up:+--dns-host "$up"} -t none -u none -U none -T none \
+  -- sh -c 'printf %s "$1" | nft -f - || exit 1; shift; exec "$@"' sh "$rules" \
+  bwrap --unshare-all --share-net --die-with-parent --new-session \
+  --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/bin /sbin --symlink usr/lib /lib --symlink usr/lib /lib64 \
+  --ro-bind /etc /etc --ro-bind ../resolv.conf /run/systemd/resolve/stub-resolv.conf --ro-bind-try /opt /opt \
+  --proc /proc --dev /dev --ro-bind /sys /sys --tmpfs /dev/shm --tmpfs /tmp \
+  --overlay-src "$HOME" --tmp-overlay "$HOME" "${hide[@]}" --bind "$FLEET_CI_CACHE" "$FLEET_CI_CACHE" \
+  --bind "$(dirname "$PWD")" "$(dirname "$PWD")" --uid "$(id -u)" --gid "$(id -g)" --chdir "$PWD" ./run.sh
