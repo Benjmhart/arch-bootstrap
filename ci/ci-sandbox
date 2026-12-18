@@ -1,0 +1,36 @@
+#!/bin/bash
+# ci-sandbox SCRATCH [RWDIR...] -- CMD... -- run one CI job's untrusted code (ci-runner-job, and each stage of a GitLab job
+# through ci-gitlab-job's custom executor) in the CI sandbox. The cwd must be inside SCRATCH or an RWDIR.
+# Why (Ben 2026-12-18, beast-arch 161: "Sandbox every CI job"): a branch's own ci.yml picks this runner, so the job is
+# untrusted code. Until then it ran as `ci` on the host: docker group (root), the tailnet and LAN, every 127.0.0.1
+# service (beast-arch: ollama, browsers' CDP, the desk panel), the ci-condor tokens and ~ci for the next job.
+# Now: pasta gives it its own network namespace, internet only (nft below, loaded before bwrap drops the namespace's
+# admin rights; the rules are the dotfiles `bench` ones); bwrap shows /usr /etc /opt read-only, ~ci through a throwaway
+# overlay (a job installs a toolchain for itself; the next job never sees it), and only SCRATCH and the RWDIRs
+# writable. /etc/ci-condor (the GitHub and GitLab tokens) and the spool of other jobs' JIT configs are hidden.
+# No pasta = no job: it fails rather than run unsandboxed.
+# No containers in here (beast-arch 161, 2026-12-18): rootless podman needs newuidmap's file caps, which bwrap's
+# no_new_privs voids ("newuidmap: Could not set caps"), and pasta's user namespace has no subuids to map; a podman
+# outside the sandbox would bind-mount anything ci can read and publish ports on the host's loopback. So a job
+# needing a service runs it from a host package (postgresql), and GitLab jobs run on the host's tools, not an image.
+set -eu
+scratch=$1; rw=(); shift
+while [ $# -gt 0 ] && [ "$1" != -- ]; do rw+=(--bind "$1" "$1"); shift; done
+[ "${1:-}" = -- ] && shift
+[ $# -gt 0 ] || { echo "usage: ci-sandbox SCRATCH [RWDIR...] -- CMD..." >&2; exit 2; }
+command -v pasta >/dev/null || { echo "ci-sandbox: no pasta (passt): not running a CI job unsandboxed" >&2; exit 1; }
+up=$(awk '$1 == "nameserver" {print $2; exit}' /run/systemd/resolve/resolv.conf 2>/dev/null)
+echo 'nameserver 169.254.1.53' > "$scratch/.resolv.conf"
+rules='table inet ci { chain out { type filter hook output priority 0; policy accept;
+  ip daddr 169.254.1.53 meta l4proto { tcp, udp } th dport 53 accept; oifname "lo" accept
+  ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16 } reject
+  meta nfproto ipv6 reject; }; }'
+hide=(); for d in /etc/ci-condor "$HOME/ci-condor"; do [ -e "$d" ] && hide+=(--tmpfs "$d"); done
+exec pasta --config-net --no-map-gw -q --dns-forward 169.254.1.53 ${up:+--dns-host "$up"} -t none -u none -U none -T none \
+  -- sh -c 'printf %s "$1" | nft -f - || exit 1; shift; exec "$@"' sh "$rules" \
+  bwrap --unshare-all --share-net --die-with-parent --new-session \
+  --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/bin /sbin --symlink usr/lib /lib --symlink usr/lib /lib64 \
+  --ro-bind /etc /etc --ro-bind "$scratch/.resolv.conf" /run/systemd/resolve/stub-resolv.conf --ro-bind-try /opt /opt \
+  --proc /proc --dev /dev --ro-bind /sys /sys --tmpfs /dev/shm --tmpfs /tmp \
+  --overlay-src "$HOME" --tmp-overlay "$HOME" "${hide[@]}" --bind "$scratch" "$scratch" "${rw[@]}" \
+  --uid "$(id -u)" --gid "$(id -g)" --chdir "$PWD" "$@"

@@ -1,6 +1,6 @@
 #!/bin/sh
 # ci-gitlab-job TOKENFILE -- an HTCondor job (ci-condor, station-maintenance fleet 64): one GitLab CI job on this host.
-# `gitlab-runner run-single` with the project runner's token, docker executor, one build, then exit; if another runner
+# `gitlab-runner run-single` with the project runner's token, custom executor (each stage in ci-sandbox), one build, then exit; if another runner
 # took the job, it gives up after --wait-timeout. The token comes as a file (condor_q shows arguments to every user).
 set -eu
 tok=$(cat "$1"); rm -f "$1"
@@ -9,14 +9,22 @@ u=$(id -un); export USER="$u" HOME="$(getent passwd "$u" | cut -d: -f6)" PATH=/u
 # GitLab jobs for a while still loses them (beast-arch's disk report 2026-12-09: dungeon-smash-ci 620 G, fleet 74).
 find "$HOME/.cache" -mindepth 2 -maxdepth 2 -type d -name 'condor-*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
 
-# run-single is always concurrent-0, so jobs running at once shared one builds volume and fetched into the same .git
-# ("shallow file has changed", trstn-visualizer 2026-12-05). The docker builds volume is named by a hash of the builds
-# dir, so a dir per HTCondor slot gives each concurrent job its own volume, few in all, each reused (git stays warm).
-# Containers go in ci.slice like the rest of CI (dockerd would put them in system.slice, at full weight while Ben works).
+# Each job stage runs in ci-sandbox (beast-arch 161, Ben 2026-12-18 "Sandbox every CI job"): the custom executor hands
+# every stage's script to the run exec, so gitlab-runner, holding the runner token, stays outside and only the job's
+# code goes in. Until 2026-12-18 this was the docker executor via ci's docker group (= root); no containers now
+# (ci-sandbox says why), so a job runs on the host's tools and its `image:` is ignored: rustup, python, git, curl,
+# unzip, fontconfig are on every CI host. The run exec is `env -u CI_SERVER_TOKEN`: the sandbox never sees the token.
+# Builds in the job's scratch dir (a fresh clone each job: run-single is always concurrent-0, and jobs sharing one
+# builds dir fetched into the same .git, "shallow file has changed", trstn-visualizer 2026-12-05); the GitLab cache
+# per repo, outliving the job (ci-runner-job's FLEET_CI_CACHE reasoning). TMPDIR in scratch: the runner writes each
+# stage's script there, and the sandbox has its own /tmp.
 # The token in the environment, not argv: /proc/PID/cmdline is world-readable, environ owner-only (fleet 78, 2026-12-11).
-# run-single reads --token from $CI_SERVER_TOKEN; the docker executor does not pass the host's environment into a job.
-export CI_SERVER_TOKEN="$tok"
-exec gitlab-runner run-single --url https://gitlab.com --executor docker \
-  --docker-image "${CI_GITLAB_IMAGE:-alpine:3}" --builds-dir "/builds/${_CONDOR_SLOT:-slot1}" \
-  --docker-cgroup-parent ci.slice --docker-service-cgroup-parent ci.slice \
-  --env "CARGO_BUILD_JOBS=${OMP_NUM_THREADS:-4}" --max-builds 1 --wait-timeout 600   # cargo to the job's CPUs (ci-runner-job)
+repo=$(sed -n 's/^CiRepo = "\(.*\)"$/\1/p' "${_CONDOR_JOB_AD:-/dev/null}" 2>/dev/null | tr /: __)
+cache="$HOME/.cache/ci-gitlab/${repo:-unknown}"
+mkdir -p "$cache" tmp builds
+export CI_SERVER_TOKEN="$tok" TMPDIR="$PWD/tmp"
+set --; for a in -u CI_SERVER_TOKEN "$(dirname "$0")/ci-sandbox" "$PWD" "$cache" -- bash; do set -- "$@" --custom-run-args "$a"; done
+exec gitlab-runner run-single --url https://gitlab.com --executor custom --custom-run-exec /usr/bin/env "$@" \
+  --builds-dir "$PWD/builds" --cache-dir "$cache" \
+  --env "CARGO_BUILD_JOBS=${OMP_NUM_THREADS:-4}" --env "RUST_TEST_THREADS=${OMP_NUM_THREADS:-4}" \
+  --max-builds 1 --wait-timeout 600   # cargo and libtest to the job's CPUs (ci-runner-job)

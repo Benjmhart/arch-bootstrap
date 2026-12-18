@@ -65,8 +65,8 @@ if [ -n "$rtgz" ]; then
     fi
   fi
   # Not in docker (Ben 2026-12-18, beast-arch 161: "Yes, now"): the docker group is root, and a branch's own ci.yml
-  # picks this runner, so any pushed branch was root on the host. Jobs needing containers (nihongo-smash's Postgres
-  # service, the GitLab docker executor) fail until CI runs them in rootless podman (beast-arch 161, next step).
+  # picks this runner, so any pushed branch was root on the host. CI has no containers now (ci-sandbox says why): GitLab
+  # jobs use the custom executor (ci-gitlab-job), and nihongo-smash runs Postgres from the host package.
   id -nG ci | grep -qw docker && { gpasswd -d ci docker >/dev/null; said "ci left docker (root-equivalent)"; }
   rv=$(basename "$rtgz" .tar.gz); rv=${rv##*-}
   if [ "$(cat /opt/actions-runner/.version 2>/dev/null)" != "$rv" ]; then
@@ -75,6 +75,7 @@ if [ -n "$rtgz" ]; then
     said "actions runner $rv"
   fi
   chmod 644 /opt/actions-runner/.version   # root's umask made it 600, and ci-runner-job copies the whole folder as ci
+  put /usr/local/lib/ci/ci-sandbox 755 < "$here/../ci/ci-sandbox" || true   # every CI job's sandbox (beast-arch 161)
   put /usr/local/lib/ci/ci-runner-job 755 < "$here/../ci/ci-runner-job" || true
   put /usr/local/lib/ci/ci-gitlab-job 755 < "$here/../ci/ci-gitlab-job" || true   # GitLab jobs (fleet 64, 2026-12-05)
   # ci-condor (on the cm) hands GitLab jobs this host's project-runner token (glrt-, from gitlab-runner's own config);

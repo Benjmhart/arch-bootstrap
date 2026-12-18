@@ -121,6 +121,7 @@ pnpm
 polkit-gnome          # the password dialog polkit asks through: KeePassXC quick unlock had "no agent" (2026-12-07)
 poppler
 poppler-data
+postgresql           # only: beast-arch, surfboard   # CI jobs run Postgres in their sandbox (initdb + pg_ctl in scratch), no service containers (beast-arch 161, ci-sandbox)
 python-adblock        # qutebrowser's Brave ad blocker: the config asks for content.blocking.method "both" (fleet 66)
 python-gobject
 python-pip
