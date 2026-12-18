@@ -6800,6 +6800,15 @@ setup_opensnitch() {
     fi
     did "opensnitch: UI seeded (allow on timeout, no pop-ups: $ui)"
   fi
+  # The UI's connection log defaults to an in-memory database: learning mode's record vanished at every restart (found
+  # 2026-12-18, beast-arch 162). On disk instead, 30 days kept. Added once when the file has no database section yet.
+  if [[ -e $ui ]] && ! grep -q '^\[database\]' "$ui"; then
+    if (( ! DRY_RUN )); then
+      mkdir -p "$HOME/.local/share/opensnitch"
+      printf '\n[database]\ntype=1\nfile=%s\npurge_oldest=true\nmax_days=30\n' "$HOME/.local/share/opensnitch/opensnitch.sqlite3" >>"$ui"
+    fi
+    did "opensnitch: UI keeps its connection log on disk, 30 days ($ui)"
+  fi
   if ! systemctl is-enabled --quiet opensnitchd 2>/dev/null; then
     run sudo systemctl enable --now opensnitchd && did "opensnitchd enabled and started (allow-all, logging)"
   else ok "opensnitchd already enabled"; fi
