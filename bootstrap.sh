@@ -2244,8 +2244,10 @@ newest_tag() {
     [[ $h == "$s" ]] || { attention "$u: tag $t now points at ${h:0:7}, not the pinned ${s:0:7} -- left as is; look before bumping"; return 0; }
     echo "$t"; return 0
   fi
-  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git -c versionsort.suffix=- ls-remote --tags --refs --sort=-v:refname "$1" 'v*' \
-    2>/dev/null </dev/null | sed -n '1s|.*refs/tags/||p'
+  # Unreachable = no tag, never a failure: a 300 s hang then rc 128 under pipefail ended beast-arch's services stage
+  # (fpush 2026-12-18 17:30, fleet 39); every caller already says "network? -- left as is" on an empty answer.
+  { GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true timeout 30 git -c versionsort.suffix=- ls-remote --tags --refs --sort=-v:refname "$1" 'v*' \
+    2>/dev/null </dev/null || true; } | sed -n '1s|.*refs/tags/||p'
 }
 # micro: every Claude plugin marketplace checkout at its pin (tools/micro-pins check); a moved one is an ATTENTION.
 check_micro_pins() {
