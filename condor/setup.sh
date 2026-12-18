@@ -190,6 +190,8 @@ POL
   # `if`, not `a && b`: the group's status is the pipeline's under pipefail, and a false last test there skipped
   # `changed=1`, so execute hosts never got condor_reconfig from 2026-12-07 to 12-12 (fleet 79; tests/stage-steps).
   if [ "$role" = cm ]; then echo 'NEGOTIATOR_PRE_JOB_RANK = (100000000 * (DeskBusy =!= True)) - (5000000 * TotalLoadAvg / TotalCpus) + (10000000 * My.Rank) + (1000000 * (RemoteOwner =?= UNDEFINED)) - (100000 * Cpus) - Memory'; fi
+  # one running CI job per repo (ci/ci-condor tags each job ci.<repo>; Ben 2026-12-18, beast-arch 161)
+  if [ "$role" = cm ]; then echo 'CONCURRENCY_LIMIT_DEFAULT_CI = 1'; fi
   if [ "$role" = cm ] && [ -n "${SUDO_USER:-}" ]; then echo "QUEUE_SUPER_USERS = root, condor, $SUDO_USER"; fi
 } | put /etc/condor/config.d/50-fleet.conf 644 && changed=1 || true
 # A job the stalled schedd will not kill (2026-12-07: condor_rm left 790/791 running): ci-kill-slot SLOT writes that

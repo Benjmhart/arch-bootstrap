@@ -18,7 +18,7 @@ CONF: /etc/ci-condor/repos ("owner/repo label,label,... [mem=MB]" per line). A r
       request instead of learning it. Jobs and history from before CiLabels count as the repo's line without mem=. Token: /etc/ci-condor/github-token (0600, ci);
       github-token.<owner> if present, for an owner the main token cannot reach (an org: one owner per fine-grained token).
 """
-import json, os, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 
 CONF = os.environ.get("CI_CONDOR_REPOS", "/etc/ci-condor/repos")
 TOKEN = os.environ.get("CI_CONDOR_TOKEN", "/etc/ci-condor/github-token")
@@ -97,6 +97,9 @@ def submit(repo, labels, mem):
         f"transfer_input_files = {path}", f"arguments = {os.path.basename(path)}", "should_transfer_files = YES", "when_to_transfer_output = ON_EXIT",
         "+IsCI = true", f'+CiRepo = "{repo}"', f'+CiRunner = "{name}"', f'+CiLabels = "{",".join(labels)}"', "requirements = (HasCI =?= True)",
         "request_cpus = 4", "request_CiSlots = 1",   # CiSlots: CI jobs per host (beast-arch 3, laptops 1)
+        # one running job per repo (CONCURRENCY_LIMIT_DEFAULT_CI on the central manager, condor/setup.sh; Ben 2026-12-18):
+        # 19 dungeon-smash jobs held trstn and leviathans an hour behind them, oldest-first
+        f"concurrency_limits = ci.{re.sub(r'\W', '_', repo)}",
         # Learned per repo (station-maintenance fleet 64, Ben 2026-12-09): CI reserved 12 GB and used 0.26 avg / 1.2 max,
         # so memory, not CPU, kept jobs waiting. 12 GB stays for a repo with no history (castiron's build reached 9.5 GB
         # and 8 GB held it: jobs 142, 233; 2026-12-05). No retry: the job's JIT runner is single-use.
