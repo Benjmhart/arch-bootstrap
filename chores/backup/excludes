@@ -76,3 +76,8 @@ __pycache__
 /home/*/.local/share/bench/*/.cache
 /home/*/.ollama/models
 **/.hf-cache
+# rootless podman image layers (fleet 39, 2026-12-18): re-pulled, and subuid-owned dirs inside them are unreadable,
+# so beast-arch's restic exited 3 (12-18 01:08) and the chore failed. Volumes (storage/volumes) stay IN: they hold data.
+/home/*/.local/share/containers/storage/overlay
+/home/*/.local/share/containers/storage/overlay-images
+/home/*/.local/share/containers/storage/overlay-layers
