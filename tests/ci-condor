@@ -19,5 +19,8 @@ check("each line sees only its own queued job", m.queued_jobs("r", plain) == 1 a
 check("ci_mem: 1.5x the peak", m.mem_from("2000 2931 false\n98 2931 false\n") == 3000)
 check("ci_mem: a memory hold doubles its request", m.mem_from("40 2931 false\n2944 2931 true\n") == 5862)
 check("ci_mem: no history", m.mem_from("") == 12288)
+# ci-runner-job and ci-gitlab-job find ci-sandbox beside their own $0: a copied executable (HTCondor's default) runs from
+# scratch as condor_exec.exe and every CI job exits 127 (2026-12-18, 4b6f9d4).
+check("jobs run in place (transfer_executable = false)", '"transfer_executable = false"' in open(sys.argv[1]).read())
 sys.exit(not ok)
 PY
