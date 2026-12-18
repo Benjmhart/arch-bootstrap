@@ -83,7 +83,7 @@ luarocks
 magic-wormhole
 make
 mise
-mingw-w64-gcc        # only: beast-arch, surfboard   # trstn build:windows cross-compiles in the CI sandbox (no Debian image since ab 159481e; beast-arch 161). 1.2 GB
+mingw-w64-gcc        # only: beast-arch, surfboard, carbon   # trstn build:windows cross-compiles in the CI sandbox (no Debian image since ab 159481e; beast-arch 161). 1.2 GB
 # "Play on remote" (media-system): a tailnet peer runs `ssh <host> DISPLAY=:0 mpv ...`, so every
 # machine that accepts ssh needs mpv and a logged-in desktop on :0 (verify reports the latter).
 mold                  # fast linker; each Rust/C project opts in itself (Ben 2026-12-05, station-maintenance fleet 66)
@@ -108,7 +108,7 @@ pam-u2f
 pandoc-cli
 pango
 papirus-icon-theme
-passt                # only: beast-arch, surfboard   # pasta: each condor CI job (ci-runner-job) and each workbench in its own network namespace, host loopback out of reach (beast-arch 161, dotfiles bench)
+passt                # only: beast-arch, surfboard, carbon   # pasta: each condor CI job (ci-runner-job) and each workbench in its own network namespace, host loopback out of reach (beast-arch 161, dotfiles bench)
 pastebinit
 patchelf
 picom
@@ -122,7 +122,7 @@ pnpm
 polkit-gnome          # the password dialog polkit asks through: KeePassXC quick unlock had "no agent" (2026-12-07)
 poppler
 poppler-data
-postgresql           # only: beast-arch, surfboard   # CI jobs run Postgres in their sandbox (initdb + pg_ctl in scratch), no service containers (beast-arch 161, ci-sandbox)
+postgresql           # only: beast-arch, surfboard, carbon   # CI jobs run Postgres in their sandbox (initdb + pg_ctl in scratch), no service containers (beast-arch 161, ci-sandbox)
 python-adblock        # qutebrowser's Brave ad blocker: the config asks for content.blocking.method "both" (fleet 66)
 python-gobject
 python-pip
@@ -377,7 +377,7 @@ linux-lts-headers     # only: beast-arch
 # specific build dependencies"; each checked for a user before it was kept):
 strace                # only: beast-arch   # dotfiles herdr-lag-watch
 v4l2loopback-utils    # only: beast-arch   # the webcam (beast-arch 97)
-gitlab-runner         # only: beast-arch,surfboard   # GitLab CI jobs (ci-gitlab-job)
+gitlab-runner         # only: beast-arch,surfboard,carbon   # GitLab CI jobs (ci-gitlab-job)
 # castiron's Windows 11 VM (libvirt, last run 2026-11-03)
 libvirt               # only: beast-arch
 qemu-desktop          # only: beast-arch
