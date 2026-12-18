@@ -1,8 +1,8 @@
 # forgejo (fleet 92, Ben 2026-12-17: "i would also like to host a gitea instance", picked Forgejo, the community fork):
 # a git forge, tailnet-only at https://git.tail3f0ec6.ts.net (node "git", tag:svc). Git over HTTPS only: the tailnet
 # grants Ben's machines tcp:443 to tag:svc and nothing else, so no SSH (DISABLE_SSH; adding it needs a policy grant).
-# SQLite; INSTALL_LOCK skips the web installer, and the first account registered becomes the admin (Ben, first visit;
-# tailnet-only, so nobody else can reach the sign-up). Rootless image (uid 1000). Data: volumes forgejo-data (repos,
+# SQLite; INSTALL_LOCK skips the web installer. The first account registered became the admin (benjmhart, 2026-12-18);
+# sign-up is closed since (DISABLE_REGISTRATION); more users only by the admin. Rootless image (uid 1000). Data: volumes forgejo-data (repos,
 # SQLite) and forgejo-config (app.ini with the generated secret keys: needed to read 2FA and tokens after a restore);
 # service-backup carries both.
 job "forgejo" {
@@ -43,6 +43,7 @@ job "forgejo" {
         FORGEJO__server__START_SSH_SERVER = "false"
         FORGEJO__security__INSTALL_LOCK  = "true"
         FORGEJO__service__REQUIRE_SIGNIN_VIEW = "true"
+        FORGEJO__service__DISABLE_REGISTRATION = "true" # Ben's admin account exists (benjmhart, 2026-12-18)
         FORGEJO__log__LEVEL              = "Warn"
       }
       resources {
