@@ -18,6 +18,9 @@ failed=0
 # running (its Sunday check, or one late after a suspend) holds the repo; wait for it rather than fail at once.
 test_one() {
   local repo=$1 h=$2 id t inc=() p
+  # A stale lock (a backup killed mid-way: 2026-12-13 00:33, the 12:00 run then failed) is cleared as chores/backup does;
+  # unlock removes only stale locks, never a live run's.
+  restic -r "$repo" unlock --quiet || true
   id=$(restic -r "$repo" snapshots --retry-lock 1h --host "$h" --latest 1 --json | jq -r '.[0].short_id // empty')
   [[ -n $id ]] || { echo "FAIL  $h ($repo): no snapshot"; failed=1; return; }
   restic -r "$repo" ls --retry-lock 1h --json "$id" | jq -r 'select(.type == "file" and .size > 0 and .size < 20000000) | "\(.size) \(.path)"' \
