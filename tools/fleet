@@ -865,6 +865,12 @@ sign_ask() {
 # "nomad" row and counts it as a failure (Ben 2026-12-10; until then a silent miss: DIR defaulted through `top`, which
 # exists only on the remote side, so no fpush ever deployed a job). Also alone: `fleet nomad`. "check" (pre-flight,
 # fleet 77): only parse each file, warn on any that does not. The token goes in a header file, never in argv (ps).
+NOMAD_DOCKER_KEYS="image image_pull_timeout args auth auth_soft_fail command cgroupns container_exists_attempts
+  dns_search_domains dns_options dns_servers entrypoint extra_hosts force_pull group_add healthchecks hostname init
+  interactive isolation sysctl ulimit privileged ipc_mode ipv4_address ipv6_address labels load logging mac_address
+  memory_hard_limit network_aliases network_mode oom_score_adj pid_mode ports port_map security_opt shm_size storage_opt
+  tty uts_mode userns_mode volumes volume_driver work_dir mount mounts devices cap_add cap_drop cpu_hard_limit
+  cpu_cfs_period advertise_ipv6_address readonly_rootfs runtime pids_limit"
 nomad_jobs() {
   local dir=${1:-$(dirname "$here")/infra/nomad/jobs} mode=${2:-deploy} tok=$SECRETS/nomad/micro.token ca=$SECRETS/nomad/ca.pem
   local f s api= j id d out n=0 msg bad=0 v st i kmaint= down= wait=${FLEET_NOMAD_WAIT:-600}; local -a pending=() restart=()
@@ -891,6 +897,15 @@ nomad_jobs() {
       msg="$(basename "$f" .nomad.hcl) does not parse: $(head -c 200 <<<"$j")"
       if [[ $mode == check ]]; then OPS_WARN+=("nomad: $msg -- fpush will not submit it"); attn "${OPS_WARN[-1]}"
       else printf '%-18s ❌ %s\n' "$(basename "$f" .nomad.hcl)" "${msg#* }"; bad=1; fi
+      continue
+    fi
+    # Docker config keys Nomad's docker driver knows (docs, Nomad 2.1; fleet 39, 2026-12-18): jobs/parse accepts any key,
+    # and the client then fails every allocation ("No argument or block type is named "user"": algo-buying, fpush 15:08).
+    # A key missing here that Nomad does accept: add it to NOMAD_DOCKER_KEYS.
+    if msg=$(jq -r --arg ok "$NOMAD_DOCKER_KEYS" '[$ok | splits("\\s+") | select(. != "")] as $ok | [.TaskGroups[]?.Tasks[]? | select(.Driver == "docker")
+          | .Name as $t | (.Config // {} | keys[]) | select(. as $k | $ok | index([$k]) | not) | "\($t): \(.)"] | join(", ")' <<<"$j") && [[ -n $msg ]]; then
+      msg="$id: not a docker config key ($msg): every allocation would fail (a task-level setting inside config {}?)"
+      if [[ $mode == check ]]; then nogo "nomad: $msg"; bad=1; else printf '%-18s ❌ %s -- not submitted\n' "$id" "${msg#*: }"; bad=1; fi
       continue
     fi
     # check: the plan (read-only) names the jobs this push restarts (fleet 39, 2026-12-12: found by hand before).
