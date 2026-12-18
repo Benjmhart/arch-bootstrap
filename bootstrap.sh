@@ -5863,6 +5863,36 @@ setup_condor() {
   return 0
 }
 
+# The standing confluence-consist runner (beast-arch; hand-installed by its agent, mlabs-haskell repo): deploy.yml from
+# main only, after Ben's "All three" (2026-12-18, station-maintenance beast-arch 161). It was in the docker group (=
+# root) and took every PR's ci.yml (`runs-on: self-hosted`): any pushed branch ran npm postinstall scripts as root-
+# equivalent. Now: out of docker (its workflows use none), and the unit sees the filesystem read-only except its own
+# home, no other home, no tailnet/LAN/loopback but the resolved stub. Forge deploy needs only the internet.
+harden_standing_runner() {
+  local unit user d=
+  for unit in $(systemctl list-unit-files --no-legend 'actions.runner.mlabs-haskell-confluence-consist.*' 2>/dev/null | awk '{print $1}'); do
+    user=$(systemctl show -P User "$unit"); [[ -n $user ]] || continue
+    if id -nG "$user" 2>/dev/null | grep -qw docker; then run sudo gpasswd -d "$user" docker >/dev/null && did "$user left docker (root-equivalent)"; fi
+    put_etc_file "/etc/systemd/system/$unit.d/70-sandbox.conf" "# Written by arch-bootstrap (harden_standing_runner; station-maintenance beast-arch 161)
+[Service]
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindPaths=$(getent passwd "$user" | cut -d: -f6)
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/etc/ci-condor
+IPAddressAllow=127.0.0.53
+IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7" "sandbox for $unit" && d=1
+  done
+  [[ -z $d ]] || { run sudo systemctl daemon-reload; info "the confluence-consist runner takes its sandbox at its next restart (not restarted mid-deploy)"; }
+  return 0
+}
+
 # Nomad (station-maintenance fleet 76, Ben 2026-12-09 "yes lets get nomad set up"): hosted services as jobs that the
 # cluster places and moves across the fleet, as HTCondor does for compute. Profile "nomad" installs it; every such host
 # is a client, and a host whose tailnet address is in NOMAD_SERVERS is a server too (three, so one may be down). All of
@@ -7946,6 +7976,7 @@ stage_services() {
   harden_kernel
   start_dotfile_user_units
   setup_condor
+  harden_standing_runner
   setup_nomad
   setup_ci_desk_yield
   apply_lean_profile
