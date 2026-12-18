@@ -64,7 +64,10 @@ if [ -n "$rtgz" ]; then
       usermod -d "$cih" -m ci && said "ci home -> $cih"
     fi
   fi
-  getent group docker >/dev/null && ! id -nG ci | grep -qw docker && { usermod -aG docker ci; said "ci joins docker"; }
+  # Not in docker (Ben 2026-12-18, beast-arch 161: "Yes, now"): the docker group is root, and a branch's own ci.yml
+  # picks this runner, so any pushed branch was root on the host. Jobs needing containers (nihongo-smash's Postgres
+  # service, the GitLab docker executor) fail until CI runs them in rootless podman (beast-arch 161, next step).
+  id -nG ci | grep -qw docker && { gpasswd -d ci docker >/dev/null; said "ci left docker (root-equivalent)"; }
   rv=$(basename "$rtgz" .tar.gz); rv=${rv##*-}
   if [ "$(cat /opt/actions-runner/.version 2>/dev/null)" != "$rv" ]; then
     rm -rf /opt/actions-runner.new; mkdir -p /opt/actions-runner.new; tar -xzf "$rtgz" -C /opt/actions-runner.new
