@@ -2293,6 +2293,15 @@ install_herdr_decide() {
       systemctl --user try-restart decide-broker.service 2>/dev/null || true; fi
     (( DRY_RUN )) || systemctl --user enable --now decide-broker.service >/dev/null 2>&1 || warn "could not enable decide-broker"
   fi
+  # decide-expire (0.33.0; Ben 2026-12-17, orchestrator brief agent-momentum-2026-12-17 item 1): a card's stated default
+  # is taken at its deadline. agent-decide owns the unit: `decide expire install` rewrites it only when it differs.
+  if grep -q '"expire"' "$d/decide.py" 2>/dev/null; then
+    local eo
+    if (( DRY_RUN )); then info "(dry run) would run decide expire install"
+    # Through the PATH link, which the unit's ExecStart records: a new tag then leaves the unit as is.
+    elif eo=$("$HOME/.local/bin/decide" expire install 2>&1); then [[ $eo == *unchanged* ]] && ok "decide-expire timer on" || did "decide-expire: $eo"
+    else warn "decide expire install failed -- next run: $eo"; fi
+  fi
   # The Claude plugin (the skill agents read) follows the tools' release: beast-arch's sat at 0.19.2 beside 0.23.0
   # tools, so agents never learned errands --after (herdr-queues inbox 20261216-151735, Ben dream 2026-12-16).
   # Applies at each session's restart. Only where the plugin is installed (dotfiles settings.json enables it).
