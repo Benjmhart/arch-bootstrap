@@ -5889,7 +5889,13 @@ InaccessiblePaths=-/etc/ci-condor
 IPAddressAllow=127.0.0.53
 IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7" "sandbox for $unit" && d=1
   done
-  [[ -z $d ]] || { run sudo systemctl daemon-reload; info "the confluence-consist runner takes its sandbox at its next restart (not restarted mid-deploy)"; }
+  [[ -n $d ]] || return 0
+  run sudo systemctl daemon-reload
+  # Restart now unless a job runs (never mid-deploy): Runner.Worker exists only while a job does.
+  for unit in $(systemctl list-unit-files --no-legend 'actions.runner.mlabs-haskell-confluence-consist.*' 2>/dev/null | awk '{print $1}'); do
+    if pgrep -u "$(systemctl show -P User "$unit")" -x Runner.Worker >/dev/null; then info "$unit busy: sandbox at its next restart"
+    elif systemctl is-active -q "$unit"; then run sudo systemctl restart "$unit" && did "$unit restarted in its sandbox"; fi
+  done
   return 0
 }
 
