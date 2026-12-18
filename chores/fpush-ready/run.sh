@@ -10,23 +10,28 @@ st=${FLEET_STATE:-$HOME/.local/state/fleet}
 fleet=${FPUSH_READY_FLEET:-$repo/tools/fleet}
 mine=${XDG_STATE_HOME:-$HOME/.local/state}/fpush-ready
 last=$(jq -cs '[.[] | select(.kind == "fpush" or .kind == "verdict")] | last // {}' "$st/deploys.jsonl" 2>/dev/null)
-if [[ $(jq -r '.kind == "verdict" or .ok == false' <<<"$last") != true ]]; then echo "last fpush ok: nothing to restore"; exit 0; fi
+# After an ok fpush it still runs the pre-flight once the canary has passed the current heads, saying nothing: fpush then
+# shows that verdict before the review and skips its own pre-flight on a GO (fleet 39, Ben 2026-12-18 "yes").
+quiet=; [[ $(jq -r '.kind == "verdict" or .ok == false' <<<"$last") == true ]] || quiet=1
 ps -eo args | grep -q '[t]ools/fleet \(push\|after\)' && { echo "an fpush is running: next look"; exit 0; }
 git -C "$repo" fetch -q origin 2>/dev/null; git --git-dir="${FLEET_DOTDIR:-$HOME/.dot}" fetch -q origin 2>/dev/null
 heads="$(git -C "$repo" rev-parse origin/main) $(git --git-dir="${FLEET_DOTDIR:-$HOME/.dot}" rev-parse origin/master)"
 canary=$(ssh -o BatchMode=yes -o ConnectTimeout=8 "${FLEET_CANARY_HOST:-beast-arch}" 'cat ~/.local/state/fleet/canary' 2>/dev/null | cut -d' ' -f1-4)
 key="$heads $canary"
+[[ -n $quiet && ( ${canary%% *} != "${heads%% *}" || $canary != *" pass" ) ]] && { echo "last fpush ok; the canary has not passed ${heads:0:7} yet"; exit 0; }
 prev=$(tail -1 "$mine" 2>/dev/null)
 if [[ ${prev%%$'\t'*} == "$key" ]]; then
   IFS=$'\t' read -r _ pt prc <<<"$prev"
   [[ $prc == 0 ]] && { echo "ready already said for ${heads:0:7}: fpush"; exit 0; }
+  [[ -n $quiet ]] && { echo "pre-flight already run on ${heads:0:7} (rc $prc)"; exit 0; }
   (( $(date +%s) - pt < 3 * 3600 )) && { echo "nothing moved since the last look (pre-flight rc $prc)"; exit 0; }
 fi
 out=$("$fleet" preflight 2>&1); rc=$?
 mkdir -p "$(dirname "$mine")"; printf '%s\t%s\t%s\n' "$key" "$(date +%s)" "$rc" >> "$mine"
 read -r ab dot <<<"$heads"
 case $rc in
-  0) echo "fpush ready: arch-bootstrap ${ab:0:7}, dotfiles ${dot:0:7} pass pre-flight on every host and the canary (last fpush failed ${last:+$(jq -r '.finished[0:16] + " " + (.why // "")' <<<"$last")})"; exit 75 ;;
+  0) [[ -n $quiet ]] && { echo "pre-flight GO on ${ab:0:7} / ${dot:0:7}: kept for the next fpush"; exit 0; }
+     echo "fpush ready: arch-bootstrap ${ab:0:7}, dotfiles ${dot:0:7} pass pre-flight on every host and the canary (last fpush failed ${last:+$(jq -r '.finished[0:16] + " " + (.why // "")' <<<"$last")})"; exit 75 ;;
   2) echo "not yet: pre-flight GO, the canary has not passed ${ab:0:7} / ${dot:0:7}" ;;
   *) echo "not yet: pre-flight NO-GO (rc $rc): $(grep -aE 'NO-GO|nogo|blocker' <<<"$out" | tail -1 | sed 's/\x1b\[[0-9;]*m//g')" ;;
 esac

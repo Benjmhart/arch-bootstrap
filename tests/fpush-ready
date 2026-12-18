@@ -26,4 +26,11 @@ echo 0 > "$S/rc"; r; check "canary moved, pre-flight exit 0: ready, exit 75" '[[
 r; check "...said once: quiet after" '[[ $rc == 0 ]] && ! ran'
 echo '{"kind":"verdict"}' >> "$S/st/deploys.jsonl"; g commit -q --allow-empty -m b; g push -q origin main
 echo 1 > "$S/rc"; r; check "a verdict counts as failed; new heads, NO-GO: quiet, ran" '[[ $rc == 0 ]] && ran && [[ $out == *"NO-GO"* ]]'
+# After an ok fpush, the pre-flight runs (no notification) once the canary passed exactly the heads (fleet 39, 2026-12-18)
+echo '{"kind":"fpush","ok":true}' >> "$S/st/deploys.jsonl"
+printf '#!/bin/sh\necho "%s y t3 pass"\n' "$(g rev-parse HEAD)" > "$S/bin/ssh"
+echo 0 > "$S/rc"; r; check "ok fpush, canary passed these heads: pre-flight ran, no notification" '[[ $rc == 0 ]] && ran && [[ $out == *"kept for the next fpush"* ]]'
+r; check "...not run again for the same heads" '[[ $rc == 0 ]] && ! ran'
+printf '#!/bin/sh\necho "%s y t4 fail"\n' "$(g rev-parse HEAD)" > "$S/bin/ssh"
+r; check "ok fpush, canary FAILED these heads: no pre-flight" '[[ $rc == 0 ]] && ! ran'
 echo "$pass passed, $fail failed"; (( fail == 0 ))
