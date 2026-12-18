@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# tests/micro-pins -- tools/micro-pins (tag-sha, bump, changes, check) and bootstrap.sh newest_tag on a pinned host:
+# micro takes the pinned tag only while it points at the pinned commit (fleet 39, Ben 2026-12-17 "Pin on micro only").
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+pass=0 fail=0
+check() { if eval "$2"; then echo "pass  $1"; ((++pass)); else echo "FAIL  $1"; ((++fail)); fi; }
+P=$PWD/tools/micro-pins
+g() { git -C "$t/w" -c user.name=t -c user.email=t@t "$@" >/dev/null 2>&1; }
+git init -q --bare "$t/r.git"; git clone -q "$t/r.git" "$t/w" 2>/dev/null
+echo 1 > "$t/w/f"; g add f; g commit -m one; g tag -a v1.0.0 -m v1; g push origin HEAD --tags
+c1=$(git -C "$t/w" rev-parse HEAD)
+echo 2 > "$t/w/f"; g commit -am "two: new code"; g tag v1.1.0; g tag v1.1.0-rc.1; g push origin HEAD --tags
+c2=$(git -C "$t/w" rev-parse HEAD)
+u=file://$t/r.git
+check "tag-sha peels an annotated tag to its commit" '[[ $($P tag-sha "$u" v1.0.0) == "$c1" ]]'
+printf '# head\nx %s v1.0.0 %s\nmkt:m %s - %s\n' "$u" "$c1" "$u" "$c1" > "$t/pins"
+cp "$t/pins" "$t/old"
+out=$(MICRO_PINS=$t/pins $P bump x)
+check "bump x: newest release, not the rc; mkt:m untouched" 'grep -q "^x $u v1.1.0 $c2$" "$t/pins" && grep -q "^mkt:m $u - $c1$" "$t/pins" && grep -q "^# head" "$t/pins" && [[ $out == "x: v1.0.0 ${c1:0:7} -> v1.1.0 ${c2:0:7}" ]]'
+MICRO_PINS=$t/pins $P bump mkt:m >/dev/null
+check "bump a '-' pin: the branch head" 'grep -q "^mkt:m $u - $c2$" "$t/pins"'
+out=$($P changes "$t/old" "$t/pins")
+check "changes: both moves named" 'grep -q "^x: v1.0.0 ${c1:0:7} -> v1.1.0 ${c2:0:7}$" <<<"$out" && grep -q "^mkt:m: - ${c1:0:7} -> - ${c2:0:7}$" <<<"$out"'
+out=$($P changes --diff "$t/old" "$t/pins")
+check "changes --diff: the log and the code diff" 'grep -q "two: new code" <<<"$out" && grep -q "^+2$" <<<"$out"'
+mkdir -p "$t/claude/plugins/marketplaces"; git clone -q "$t/r.git" "$t/claude/plugins/marketplaces/m" 2>/dev/null
+check "check: a checkout at its pin is ok" 'CLAUDE_CONFIG_DIR=$t/claude MICRO_PINS=$t/pins $P check | grep -q "^ok    m at ${c2:0:7}"'
+check "check: a moved checkout is MOVED, exit 1" '! out=$(CLAUDE_CONFIG_DIR=$t/claude MICRO_PINS=$t/old $P check) && grep -q "^MOVED m at ${c2:0:7}, pinned ${c1:0:7}" <<<"$out"'
+
+# bootstrap.sh newest_tag
+mkdir -p "$t/sd/tools"; cp "$P" "$t/sd/tools/"; cp "$t/pins" "$t/sd/pins-micro.txt"
+eval "$(sed -n '/^pinned_here() {/p; /^newest_tag() {/,/^}/p' bootstrap.sh)"
+SCRIPT_DIR=$t/sd LOGF=$t/log; warn() { echo "warn $*" >> "$LOGF"; }; attention() { echo "attention $*" >> "$LOGF"; }
+PINNED_HOSTS=nowhere
+check "not pinned: the newest release tag" '[[ $(newest_tag "$u") == v1.1.0 ]]'
+PINNED_HOSTS=$(uname -n)
+sed -i "s/ v1.1.0 / v1.0.0 /; s/ $c2\$/ $c1/" "$t/sd/pins-micro.txt"; sed -i "/^mkt:/s/ $c1\$/ $c2/" "$t/sd/pins-micro.txt"
+check "pinned: the pinned tag, not the newest" '[[ $(newest_tag "$u") == v1.0.0 ]]'
+g tag -f -a v1.0.0 -m moved "$c2"; git -C "$t/w" push -q -f origin v1.0.0 2>/dev/null
+check "pinned tag moved to another commit: nothing, an ATTENTION" '[[ -z $(newest_tag "$u") ]] && grep -q "attention .*tag v1.0.0 now points at ${c2:0:7}, not the pinned ${c1:0:7}" "$t/log"'
+check "no pin for a URL: nothing, a warning" '[[ -z $(newest_tag "file:///nope") ]] && grep -q "warn file:///nope: no pin" "$t/log"'
+echo; echo "$pass passed, $fail failed"; (( fail == 0 ))

@@ -103,6 +103,7 @@ risk() {  # "<tag> <why>": the tag is shown on the review screen, the rest in th
     sec:Passwords.kdbx) echo "vault the vault" ;;
     # What Claude reads as instructions or runs as hooks: a prompt-injection path into every agent, micro's included
     # (Ben 2026-12-17: "for micro we should be looking for prompt injection before applying it"). Before "you".
+    ab:pins-micro.txt) echo "agent what micro's agents run: read each moved pin's diff (goldfish gets them)" ;;
     ab:*CLAUDE.md|ab:*AGENTS.md|ab:*/skills/*|ab:*.mcp.json|dot:.claude/*|dot:*CLAUDE.md|dot:*AGENTS.md|dot:*/skills/*|dot:*.mcp.json)
       echo "agent steers Claude: read it for prompt injection" ;;
     dot:.zshrc|dot:.zshenv|dot:.zprofile|dot:.xinitrc|dot:.xprofile|dot:bin/*|dot:.local/bin/*|dot:.config/systemd/*|dot:.config/xmonad/*|dot:.xmonad/*)
@@ -147,6 +148,11 @@ list_repo() {  # list_repo <repo> <base>: print its new commits; fills HEADS and
     if [[ $r != sec ]]; then
       while IFS= read -r t; do echo "        !! POSSIBLE SECRET  $t ⚠️"; (( ++SECRET_HITS )); TAGS[$id]+=" SECRET?"; done \
         < <(gitr "$r" show --no-renames --format= -p "$c" | "$here/secret-scan")
+    fi
+    # A moved micro pin is code micro's agents will run (fleet 39): name each move.
+    if [[ $r == ab ]] && printf '%s\n' "${files[@]}" | grep -qx pins-micro.txt; then
+      while IFS= read -r t; do echo "        micro pin  $t"; done \
+        < <("$here/micro-pins" changes <(gitr ab show "$c^:pins-micro.txt" 2>/dev/null) <(gitr ab show "$c:pins-micro.txt") 2>&1)
     fi
     # Invisible or direction-changing characters in added lines: text a reviewer does not see but a model reads
     # (zero-width, bidi overrides, Unicode tags). Prompt injection on micro (Ben 2026-12-17).
@@ -214,7 +220,8 @@ draw() {  # the review screen, fitted to the terminal
 # tools, no memory and no sight of this session reads only the new arch-bootstrap and dotfiles commits (never secrets)
 # and gives one verdict before Ben's review screen. It informs; Ben still approves every commit. FLEET_GOLDFISH=0 = off.
 GOLDFISH_PROMPT='You review commits about to be deployed by root to five personal Linux machines (Arch; bootstrap
-scripts, systemd units, dotfiles). You see only the diffs on stdin ("=== AUR" sections: the AUR packaging diff behind each moved pin; its PKGBUILD and
+scripts, systemd units, dotfiles). You see only the diffs on stdin ("=== MICRO PINS" sections: the code a moved pin brings to the agents on micro, the
+trusted controller; "=== AUR" sections: the AUR packaging diff behind each moved pin; its PKGBUILD and
 .install run at build and install time). Flag, citing the short sha and subject:
 - code fetched and run (curl|sh, new download URLs, new AUR packages or repos, unpinned installs)
 - new keys, tokens, passwords, or files that look like credentials
@@ -236,6 +243,10 @@ goldfish_start() {
     gitr "$r" fetch -q origin 2>/dev/null
     gitr "$r" log --reverse --no-ext-diff -p --stat --format='=== %h %s%n%b' "$b..origin/$(branch "$r")" 2>/dev/null
     [[ $r == ab ]] || continue   # each moved AUR pin's PKGBUILD diff: the commit itself shows only two hashes (fleet 89)
+    for c in $(gitr ab rev-list --reverse "$b..origin/$(branch ab)" -- pins-micro.txt 2>/dev/null); do
+      echo "=== MICRO PINS $(gitr ab log -1 --format='%h %s' "$c"): the code each moved pin brings to micro's agents"
+      "$here/micro-pins" changes --diff <(gitr ab show "$c^:pins-micro.txt" 2>/dev/null) <(gitr ab show "$c:pins-micro.txt") 2>&1
+    done
     for c in $(gitr ab rev-list --reverse "$b..origin/$(branch ab)" -- pkglist-aur.txt 2>/dev/null); do
       echo "=== AUR $(gitr ab log -1 --format='%h %s' "$c"): what the moved pins build and run"
       "$here/aur-pin" changes --diff <(gitr ab show "$c^:pkglist-aur.txt" 2>/dev/null) <(gitr ab show "$c:pkglist-aur.txt") 2>&1

@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# micro-pins: what micro's agents run, pinned to reviewed commits (fleet 39; Ben 2026-12-17 "Pin on micro only").
+# Elsewhere herdr plugins, agent tools and Claude plugin marketplaces follow their newest tag (or main); on micro
+# (PINNED_HOSTS in bootstrap.sh) bootstrap takes only the tag pins-micro.txt names, and only while it still points
+# at the pinned commit. A bump is a commit to pins-micro.txt: fpush's review marks it "agent" and the goldfish reads
+# the code diff behind each moved pin. Prompt-injection resistance: nothing new reaches micro's agents unreviewed.
+#
+# pins-micro.txt lines:  <name> <url> <tag|-> <commit>     name "mkt:<marketplace>" = a Claude plugin marketplace
+#                                                          checkout (~/.claude/plugins/marketplaces/<marketplace>);
+#                                                          tag "-" = follows the default branch on bump
+#   micro-pins tag-sha URL TAG       the commit TAG points at (peeled), empty if none
+#   micro-pins bump [NAME...]        move pins (all, or these) to the newest v* tag (or branch head for "-"); commit
+#                                    and push it yourself, fpush reviews it
+#   micro-pins changes [--diff] OLD NEW   moved pins between two copies of the file, "name: old -> new"; --diff adds
+#                                    each moved pin's log and code diff (the goldfish reads them)
+#   micro-pins check                 this machine's Claude marketplace checkouts vs their pins (exit 1 if any moved)
+set -uo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+PINS=${MICRO_PINS:-$here/../pins-micro.txt}
+export GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true GIT_SSH_COMMAND="ssh -o BatchMode=yes"
+
+tag_sha() {  # the commit a tag points at: the peeled ^{} line of an annotated tag, else the tag's own
+  git ls-remote "$1" "refs/tags/$2" "refs/tags/$2^{}" 2>/dev/null </dev/null \
+    | awk '{ s[$2] = $1 } END { p = s["refs/tags/'"$2"'^{}"]; print (p ? p : s["refs/tags/'"$2"'"]) }'
+}
+newest() {  # "tag sha" of URL's newest v* tag (pre-releases below their release), or "- sha" of its HEAD
+  local t
+  if [[ $2 == - ]]; then echo "- $(git ls-remote "$1" HEAD 2>/dev/null </dev/null | awk '{print $1}')"; return; fi
+  t=$(git -c versionsort.suffix=- ls-remote --tags --refs --sort=-v:refname "$1" 'v*' 2>/dev/null </dev/null | sed -n '1s|.*refs/tags/||p')
+  [[ -n $t ]] && echo "$t $(tag_sha "$1" "$t")"
+}
+
+case ${1:-} in
+  tag-sha) tag_sha "$2" "$3" ;;
+  bump)
+    shift; tmp=$(mktemp)
+    while read -r n u t s rest; do
+      if [[ -z $n || $n == \#* ]] || { (( $# )) && [[ " $* " != *" $n "* ]]; }; then echo "$n${u:+ $u}${t:+ $t}${s:+ $s}${rest:+ $rest}" >> "$tmp"; continue; fi
+      new=$(newest "$u" "$t")
+      if [[ -z $new || ${new#* } == "$new" || -z ${new#* } ]]; then echo "$n: cannot read $u -- pin kept" >&2; echo "$n $u $t $s" >> "$tmp"
+      else echo "$n $u $new" >> "$tmp"; [[ ${new#* } != "$s" ]] && echo "$n: $t ${s:0:7} -> ${new% *} $(cut -c1-7 <<<"${new#* }")"; fi
+    done < "$PINS"
+    mv "$tmp" "$PINS" ;;
+  changes)
+    shift; diff=0; [[ ${1:-} == --diff ]] && { diff=1; shift; }
+    join -a2 -e - -o 0,1.2,1.3,1.4,2.2,2.3,2.4 <(grep -v '^#' "$1" | sort) <(grep -v '^#' "$2" | sort) \
+      | while read -r n _ ot os u nt ns; do
+          [[ $os == "$ns" ]] && continue
+          echo "$n: $ot ${os:0:7} -> $nt ${ns:0:7}"
+          (( diff )) || continue
+          g=$(mktemp -d)
+          if git clone -q --bare --filter=blob:none "$u" "$g" 2>/dev/null </dev/null; then
+            if [[ $os == - ]]; then git -C "$g" show --stat -p "$ns" -- . 2>/dev/null | head -c 100000   # a new pin: what it is
+            else git -C "$g" log --format='  %h %an %s' "$os..$ns" 2>/dev/null; git -C "$g" diff --stat -p "$os" "$ns" 2>/dev/null | head -c 100000; fi
+          else echo "  (could not fetch $u: review by hand)"; fi
+          rm -rf "$g"
+        done ;;
+  check)
+    bad=0; c=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/marketplaces
+    while read -r n u t s; do
+      [[ $n == mkt:* ]] || continue; d=$c/${n#mkt:}
+      [[ -d $d ]] || continue
+      h=$(git -C "$d" rev-parse HEAD 2>/dev/null)
+      if [[ $h == "$s" ]]; then echo "ok    ${n#mkt:} at ${s:0:7}"
+      else echo "MOVED ${n#mkt:} at ${h:0:7}, pinned ${s:0:7}: review it, then bump the pin or put it back"; bad=1; fi
+    done < "$PINS"
+    exit $bad ;;
+  *) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;
+esac

@@ -2130,7 +2130,7 @@ install_tui_plugins() {
   if have herdr && have cargo; then
     for repo in $HERDR_PLUGINS; do
       # A repo not (yet) public makes GitHub ask for a username: no prompt, no askpass window, just no tag.
-      tag=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git ls-remote --tags --refs "https://github.com/$repo" 'v*' 2>/dev/null </dev/null | sed 's#.*/##' | sort -V | tail -1)
+      tag=$(newest_tag "https://github.com/$repo")
       [[ -n $tag ]] || { warn "herdr plugin $repo: no release tag found -- left as is"; continue; }
       # Reinstalling at the newer tag is also how the plugin's own updater upgrades.
       # The list shows "[github:<repo>@<tag>]"; `grep -w 0.3.6` never matched "@v0.3.6", so every fpush rebuilt it.
@@ -2227,10 +2227,38 @@ install_gpu_clis() {
   done
 }
 
+# newest_tag URL: URL's newest v* tag (pre-releases below their release: versionsort.suffix=-). On a host in
+# PINNED_HOSTS (micro; fleet 39, Ben 2026-12-17 "Pin on micro only": prompt injection) the tag pins-micro.txt names
+# instead, and only while it still points at the pinned commit; else empty, and the caller leaves what is installed.
+# A pin moves only by a commit to pins-micro.txt (tools/micro-pins bump), which fpush's review and goldfish read.
+PINNED_HOSTS="${PINNED_HOSTS:-micro}"
+pinned_here() { [[ " $PINNED_HOSTS " == *" $(uname -n) "* ]]; }
+newest_tag() {
+  local u=${1%.git} n pu t s h
+  if pinned_here; then
+    read -r n pu t s < <(awk -v u="$u" '$1 !~ /^(#|mkt:)/ { x = $2; sub(/\.git$/, "", x); if (x == u) { print; exit } }' \
+      "$SCRIPT_DIR/pins-micro.txt" 2>/dev/null) || true
+    [[ -n ${t:-} ]] || { warn "$u: no pin in pins-micro.txt -- left as is (this host takes only reviewed versions)"; return 0; }
+    h=$("$SCRIPT_DIR/tools/micro-pins" tag-sha "$1" "$t")
+    [[ -n $h ]] || { warn "$u: cannot read tag $t (network?) -- left as is"; return 0; }
+    [[ $h == "$s" ]] || { attention "$u: tag $t now points at ${h:0:7}, not the pinned ${s:0:7} -- left as is; look before bumping"; return 0; }
+    echo "$t"; return 0
+  fi
+  GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git -c versionsort.suffix=- ls-remote --tags --refs --sort=-v:refname "$1" 'v*' \
+    2>/dev/null </dev/null | sed -n '1s|.*refs/tags/||p'
+}
+# micro: every Claude plugin marketplace checkout at its pin (tools/micro-pins check); a moved one is an ATTENTION.
+check_micro_pins() {
+  pinned_here || return 0
+  local out l; out=$("$SCRIPT_DIR/tools/micro-pins" check 2>&1) && { ok "Claude plugin marketplaces at their pins"; return 0; }
+  while IFS= read -r l; do [[ $l == MOVED* ]] && attention "Claude plugin marketplace ${l#MOVED }"; done <<<"$out"
+  return 0
+}
+
 # release_checkout NAME DIR URL: DIR checked out at URL's newest v* tag; non-zero (warned) when it could not be.
 release_checkout() {
   local n=$1 d=$2 url=$3 tag
-  tag=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git ls-remote --tags --refs "$url" 'v*' 2>/dev/null </dev/null | sed 's#.*/##' | sort -V | tail -1)
+  tag=$(newest_tag "$url")
   [[ -n $tag ]] || { warn "$n: no release tag found -- left as is"; return 1; }
   [[ -d $d/.git ]] || run git clone -q "$url" "$d" || { warn "$n: clone failed -- next run"; return 1; }
   [[ $(git -C "$d" remote get-url origin) == "$url" ]] || run git -C "$d" remote set-url origin "$url"   # agent-decide's 2026-12-05 rename
@@ -2308,7 +2336,18 @@ install_herdr_decide() {
   local want have_v
   want=$(jq -r .version "$d/.claude-plugin/plugin.json" 2>/dev/null)
   have_v=$(jq -r '.plugins["agent-decide@agent-decide"][0].version // empty' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" 2>/dev/null)
-  if have claude && [[ -n $want && -n $have_v ]]; then
+  if have claude && pinned_here; then
+    # micro: the marketplace at its pin (pins-micro.txt mkt:agent-decide), never main (fleet 39, prompt injection)
+    local mt ms md=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/marketplaces/agent-decide
+    read -r mt ms < <(awk '$1 == "mkt:agent-decide" { print $3, $4 }' "$SCRIPT_DIR/pins-micro.txt" 2>/dev/null) || true
+    if [[ -z ${mt:-} ]]; then warn "agent-decide plugin: no pin in pins-micro.txt -- left as is"
+    elif [[ $(git -C "$md" rev-parse HEAD 2>/dev/null) == "$ms" ]]; then ok "agent-decide plugin at $mt (pinned)"
+    else run claude plugin marketplace remove agent-decide >/dev/null 2>&1 || true
+      run claude plugin marketplace add "Benjmhart/agent-decide#$mt" >/dev/null \
+        && run claude plugin install agent-decide@agent-decide >/dev/null \
+        && did "agent-decide plugin at $mt (pinned; at each session's restart)" || warn "agent-decide plugin: install at $mt failed -- next run"
+    fi
+  elif have claude && [[ -n $want && -n $have_v ]]; then
     # at or past the release (the marketplace follows main, which can be ahead of the tag): leave it
     if [[ $(printf '%s\n' "$want" "$have_v" | sort -V | head -1) == "$want" ]]; then ok "agent-decide plugin at $have_v"
     else run claude plugin marketplace update agent-decide >/dev/null && run claude plugin update agent-decide@agent-decide >/dev/null \
@@ -2332,7 +2371,7 @@ install_agent_upgrade() {
     run systemctl --user disable --now chore-claude-restart.timer && did "chore claude-restart off (agent-upgrade replaces it)"
   fi
   have python3 && have claude || return 0
-  tag=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git ls-remote --tags --refs "$url" 'v*' 2>/dev/null </dev/null | sed 's#.*/##' | sort -V | tail -1)
+  tag=$(newest_tag "$url")
   [[ -n $tag ]] || { warn "agent-upgrade: no release tag found -- left as is"; return 0; }
   [[ -d $d/.git ]] || run git clone -q "$url" "$d" || { warn "agent-upgrade: clone failed -- next run"; return 0; }
   if [[ $(git -C "$d" describe --tags --exact-match 2>/dev/null) == "$tag" ]]; then
@@ -2389,7 +2428,7 @@ install_browser_steering() {
 install_agent_refresh() {
   local d=$HOME/.local/share/agent-refresh url=https://github.com/Benjmhart/agent-refresh tag
   have python3 && have claude && [[ -f $HOME/.local/share/agent-upgrade/agent_upgrade.py ]] || return 0
-  tag=$(GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true git ls-remote --tags --refs "$url" 'v*' 2>/dev/null </dev/null | sed 's#.*/##' | sort -V | tail -1)
+  tag=$(newest_tag "$url")
   [[ -n $tag ]] || { warn "agent-refresh: no release tag found -- left as is"; return 0; }
   [[ -d $d/.git ]] || run git clone -q "$url" "$d" || { warn "agent-refresh: clone failed -- next run"; return 0; }
   if [[ $(git -C "$d" describe --tags --exact-match 2>/dev/null) == "$tag" ]]; then
@@ -2425,8 +2464,7 @@ install_keybind_find() {
   have Xorg || have sway || { info "keybind-find: no window manager here, skipped"; return 0; }
   have cargo || { warn "keybind-find: no cargo -- not installed"; return 0; }
   local tag=${KEYBIND_FIND_TAG:-}
-  [[ -n $tag ]] || tag=$(git -c versionsort.suffix=- ls-remote --tags --refs --sort=-v:refname "$KEYBIND_FIND_URL" 'v*' \
-    2>/dev/null | sed -n '1s|.*refs/tags/||p') || true
+  [[ -n $tag ]] || tag=$(newest_tag "$KEYBIND_FIND_URL")
   [[ -n $tag ]] || { warn "keybind-find: cannot read its newest version tag (network?) -- left as is"; return 0; }
   # || true: not installed yet = grep exits 1, and under set -euo pipefail that silently ended stage 60 (media-center, 2026-10-23).
   local have_kf; have_kf=$(cargo install --list 2>/dev/null | grep '^keybind-find ' || true)
@@ -8011,6 +8049,7 @@ stage_services() {
   install_agent_refresh
   install_browser_steering
   install_herdr_decide
+  check_micro_pins
   install_keybind_find
   install_idle_games
   install_voxl
