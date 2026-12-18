@@ -31,6 +31,7 @@ FIELDS = {  # long but everyday values, in each script's markup (its output on m
     "inbox": "<fn=1>\U000f01ee</fn> 99 !12",  # "99 !12": 12 older than 3 days (the live "8 (2 over 3d)" overflowed
     # beast-arch's vertical bar while "99" passed, 2026-12-09)
     "decide": "<fn=1></fn> 12 <fn=1></fn> 25",
+    "fpush": "<fc=#50fa7b,#3a3c4e:3><fn=1>\uf135</fn></fc>",  # micro only, in the inbox's place (fleet 39)
     "dunstwait": "<fn=1>\U000f009b</fn> Off 12",
     "traypad": "<hspace=74/>"}   # bin/tray-pad with 4 tray icons (16 px each, + 10)
 
