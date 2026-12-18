@@ -1,0 +1,10 @@
+[Unit]
+Description=Monthly on beast-arch: every Uptime Kuma notification sends a test message (arch-bootstrap chores/alert-drill)
+
+[Timer]
+OnCalendar=Mon *-*-01..07 10:00
+Persistent=true
+Unit=chore@alert-drill.service
+
+[Install]
+WantedBy=timers.target

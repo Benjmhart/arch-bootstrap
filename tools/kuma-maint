@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# kuma-maint on|off [TITLE] [HOURS] -- an Uptime Kuma maintenance window over every monitor, so planned fleet work
+# kuma-maint on|off [TITLE] [HOURS] | test -- (test: every Kuma notification sends its test message; chores/alert-drill) an Uptime Kuma maintenance window over every monitor, so planned fleet work
 # (tools/fleet-reboot, fpush's Nomad restarts) does not page Ben's phone through ntfy (fleet 39, audit 2026-12-12: 16
 # monitors, maxretries 0-1, no window ever). "on" replaces any window of the same TITLE (default "fleet maintenance")
 # with one that ends by itself after HOURS (default 2): a run that dies cannot silence the alerts for long. "off" ends it.
@@ -8,7 +8,7 @@
 # only its arguments (login included) go over stdin, never argv. Exit 1 when Kuma did not take it.
 set -euo pipefail
 mode=${1:-}; title=${2:-fleet maintenance}; hours=${3:-2}
-[[ $mode == @(on|off) && $hours =~ ^[0-9]+$ ]] || { echo "usage: kuma-maint on|off [TITLE] [HOURS]" >&2; exit 2; }
+[[ $mode == @(on|off|test) && $hours =~ ^[0-9]+$ ]] || { echo "usage: kuma-maint on|off [TITLE] [HOURS] | test" >&2; exit 2; }
 SECRETS=${FLEET_SECRETS:-${SECRETS_DIR:-$HOME/secrets}}
 nq() { local s; for s in $(sed -n 's/^NOMAD_SERVERS="\(.*\)".*/\1/p' "$SECRETS/arch-bootstrap/bootstrap.conf" 2>/dev/null); do
   curl -sf -m8 --cacert "$SECRETS/nomad/ca.pem" -H @<(printf 'X-Nomad-Token: %s\n' "$(< "$SECRETS/nomad/micro.token")") \
