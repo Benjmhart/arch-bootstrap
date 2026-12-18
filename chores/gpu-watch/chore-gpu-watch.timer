@@ -1,0 +1,10 @@
+[Unit]
+Description=Every 5 minutes where an Nvidia GPU answers: page when it falls off the bus (arch-bootstrap chores/gpu-watch)
+
+[Timer]
+OnBootSec=3min
+OnCalendar=*:0/5
+Unit=chore@gpu-watch.service
+
+[Install]
+WantedBy=timers.target

@@ -27,4 +27,13 @@ CURL_RC=28 run okc; rc=$?
 check "curl fails: the chore still ok"  '(( rc == 0 ))'
 rm -f "$t/push"; run okc; rc=$?
 check "no push file: ok, silent"  '(( rc == 0 ))'
+# A hold (gpu-watch's) reports the host down with its reason, ok run or not, until it goes.
+mkdir -p "$t/run/chore-hold"; echo "GPU fault on x: fell off the bus" > "$t/run/chore-hold/gpu-watch"
+printf '%s https://k/api/push/HOST\n' "$h" > "$t/push"
+: > "$t/pings"; XDG_RUNTIME_DIR=$t/run run okc
+check "hold: an ok run reports down, with the reason"  '[[ $(cat "$t/pings") == "https://k/api/push/HOST?status=down&msg=GPU%20fault%20on%20x%3A%20fell%20off%20the%20bus" ]]'
+: > "$t/pings"; XDG_RUNTIME_DIR=$t/run run badc
+check "hold: a failed run reports down too"  '[[ $(cat "$t/pings") == *status=down* ]]'
+rm -r "$t/run/chore-hold"; : > "$t/pings"; XDG_RUNTIME_DIR=$t/run run okc
+check "hold gone: up again"  '[[ $(cat "$t/pings") == *status=up* ]]'
 echo; echo "$pass passed, $fail failed"; (( fail == 0 ))

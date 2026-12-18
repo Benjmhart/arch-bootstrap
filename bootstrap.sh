@@ -4846,6 +4846,7 @@ install_chores() {
   [[ $(uname -n) == "${FLEET_CANARY_HOST:-beast-arch}" ]] && extra+=" canary"   # the KVM host: the nightly VM canary (fleet 11)
   [[ $(uname -n) == "${TESTVM_HOST:-surfboard}" ]] && extra+=" testvm-idle"   # the shared test VMs: stopped when idle (fleet 37/39)
   command -v steam >/dev/null && extra+=" steam-watch"   # a runaway steamwebhelper is stopped (fleet 39, 2026-11-30)
+  timeout 30 nvidia-smi -L >/dev/null 2>&1 && extra+=" gpu-watch"   # an Nvidia GPU off the bus pages Ben (surfboard 13, 2026-12-17)
   [[ $(uname -n) == "${COMMS_CHECK_HOST:-beast-arch}" ]] && extra+=" comms-check"   # the morning /comms-check in the personal-comms pane (fleet 53)
   [[ $(uname -n) == "${IMAGE_BUMP_HOST:-beast-arch}" ]] && extra+=" image-bump"   # Mondays: the station-maintenance agent bumps Nomad images (fleet 78)
   if [[ $(uname -n) == "${PROJECT_BOARD_HOST:-beast-arch}" ]]; then extra+=" project-board compute-board"   # BMAD plan/CI/deploy page (fleet 39); HTCondor page (fleet 66)

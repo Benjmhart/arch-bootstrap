@@ -54,10 +54,14 @@ jq -n --arg n "$name" --arg s "$started" --arg f "$finished" --argjson rc "$rc" 
 # Missed-run alarm (fleet 77, Ben 2026-12-10): a run that ends ok (0 or 75) pings Uptime Kuma's push monitor for this
 # host, and the chore's own monitor if it has one; Kuma alarms when the pings stop. The file (secrets, fleet-wide) has
 # "<host> <push URL>" and "<host>/<chore> <push URL>" lines. Never changes the outcome: 10 s at most, errors dropped.
-if [[ $rc -eq 0 || $rc -eq 75 ]]; then
-  h=$(uname -n)
+# A hold (a file in $XDG_RUNTIME_DIR/chore-hold/, e.g. gpu-watch's) reports the host DOWN with its text on every run
+# until it goes (a reboot clears /run): a fault no ok run can paper over (surfboard 13, 2026-12-17).
+held=$(cat "${XDG_RUNTIME_DIR:-/run/user/$UID}"/chore-hold/* 2>/dev/null | head -1)
+if [[ -n $held || $rc -eq 0 || $rc -eq 75 ]]; then
+  h=$(uname -n) q="status=up&msg=$name"
+  [[ -n $held ]] && q="status=down&msg=$(jq -rn --arg m "$held" '$m | @uri')"
   awk -v h="$h" -v c="$h/$name" '$1 == h || $1 == c { print $2 }' "${KUMA_PUSH_FILE:-$HOME/secrets/kuma/chore-push}" 2>/dev/null |
-    while read -r url; do curl -fsS -m 10 -o /dev/null "$url?status=up&msg=$name" 2>/dev/null || true; done
+    while read -r url; do curl -fsS -m 10 -o /dev/null "$url?$q" 2>/dev/null || true; done
 fi
 # A chore with a quiet-ok file (low-disk, hourly) notifies only when it is not ok.
 if [[ $rc -eq 0 && -e $here/$name/quiet-ok ]]; then rm -f "$state/unsent/$name"
