@@ -223,13 +223,6 @@ job "uptime-kuma" {
       }
       template {
         data        = <<-JSON
-          {"type": "http", "name": "monica.tail3f0ec6.ts.net", "url": "https://monica.tail3f0ec6.ts.net/login", "interval": 60,
-           "proxy_id": 1, "notification_id_list": {"1": true} }
-        JSON
-        destination = "local/monitors/monica.json"
-      }
-      template {
-        data        = <<-JSON
           {"type": "http", "name": "git.tail3f0ec6.ts.net", "url": "https://git.tail3f0ec6.ts.net", "interval": 60,
            "proxy_id": 1, "notification_id_list": {"1": true} }
         JSON

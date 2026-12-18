@@ -144,21 +144,6 @@ job "service-backup" {
         }
         mount {
           type   = "volume"
-          source = "monica-dumps" # monica's hourly mariadb-dump (the job "monica")
-          target = "/src/monica-dumps"
-        }
-        mount {
-          type   = "volume"
-          source = "monica-storage" # uploaded photos and documents
-          target = "/src/monica-storage"
-        }
-        mount {
-          type   = "volume"
-          source = "monica-secrets" # APP_KEY: decrypts what Monica encrypted
-          target = "/src/monica-secrets"
-        }
-        mount {
-          type   = "volume"
           source = "algo-buying" # SQLite price snapshots (the job "algo-buying")
           target = "/src/algo-buying"
         }
