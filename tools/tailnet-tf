@@ -8,4 +8,13 @@ mkdir -p "$st" && chmod 700 "$st"
 export TF_DATA_DIR=$st/data
 tf=(terraform -chdir="$(dirname "$(readlink -f "$0")")/../infra/tailnet")
 [[ -d $TF_DATA_DIR/providers ]] || "${tf[@]}" init -input=false -backend-config="path=$st/terraform.tfstate" >&2
+# ~/secrets on micro moves only at fpush: a plan from a stale copy would undo pushed policy (fleet 77, 2026-12-17).
+if [[ ${1-} == plan || ${1-} == apply ]] && [[ " $* " != *policy_file=* ]]; then
+  s=$HOME/secrets
+  git -C "$s" fetch -q origin 2>/dev/null || { echo "tailnet-tf: cannot fetch $s; pass -var policy_file=PATH" >&2; exit 1; }
+  git -C "$s" diff --quiet "@{upstream}" -- tailnet_access.json || {
+    echo "tailnet-tf: $s/tailnet_access.json differs from origin (behind until fpush, or uncommitted)." >&2
+    echo "  Use a current clone: tailnet-tf $1 -var policy_file=\$HOME/projects/secrets-dev/tailnet_access.json" >&2
+    exit 1; }
+fi
 exec "${tf[@]}" "$@"
