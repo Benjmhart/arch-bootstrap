@@ -75,12 +75,6 @@ job "homepage" {
               - Grocy:
                   href: https://grocy.tail3f0ec6.ts.net
                   description: groceries and household stock
-              - Mealie:
-                  href: https://mealie.tail3f0ec6.ts.net
-                  description: recipes, meal plans, shopping lists
-              - Ghostfolio:
-                  href: https://ghostfolio.tail3f0ec6.ts.net
-                  description: net worth and holdings
               - Navidrome:
                   href: https://music.tail3f0ec6.ts.net
                   description: music (trial)
