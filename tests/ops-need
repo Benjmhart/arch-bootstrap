@@ -77,4 +77,23 @@ out=$(printf 'pw-ok\n' | env -u HERDR_PANE_ID -u OPS_VIA PATH="$t/bin:$PATH" XDG
   OPS="$t" OPS_SECRET_IN=/dev/stdin bash "$t/s2.sh" 2>&1)
 check "a script with its own ops_need login: one ask, then root, no BUG" 'grep -qx local-root <<<"$out" && ! grep -q "asking now\|touch the YubiKey\|BUG" <<<"$out"'
 check "...the password checked before the script's own work began" '[[ $(head -1 "$t/ssh.log") == *unix_chkpwd* ]]'
+# Ben 2026-12-17: a script starts with what it does and why, and asks only for what its code uses (a comment that
+# says sudo is not a reason to ask).
+cat > "$t/s3.sh" <<EOF
+#!/usr/bin/env bash
+# Moves the widgets, because the old place is full.
+# NEEDS-BEN: nothing.
+. '$root/lib/ops.sh' || exit 1
+ops_log s3-test
+# no sudo needed here, and ops_root_on h1 is only mentioned
+echo no-root-work
+EOF
+: > "$t/ssh.log"; rm -f "$t/ticket"
+out=$(printf '' | env -u HERDR_PANE_ID -u OPS_VIA PATH="$t/bin:$PATH" XDG_RUNTIME_DIR="$t/run" PEER_KEY=/nonexistent \
+  OPS="$t" OPS_SECRET_IN=/dev/stdin bash "$t/s3.sh" 2>&1)
+check "ops_log opens with the script's own what-and-why"  'grep -q "what this does and why" <<<"$out" && grep -q "Moves the widgets, because the old place is full." <<<"$out"'
+check "...sudo/ops_root_on only in comments: nothing asked" 'grep -qx no-root-work <<<"$out" && ! grep -q "🔑" <<<"$out" && [[ ! -s $t/ssh.log ]]'
+out=$(printf 'pw-ok\n' | env -u HERDR_PANE_ID -u OPS_VIA PATH="$t/bin:$PATH" XDG_RUNTIME_DIR="$t/run" PEER_KEY=/nonexistent \
+  OPS="$t" OPS_SECRET_IN=/dev/stdin bash "$t/s.sh" 2>&1)
+check "...the what-and-why comes before the first ask"   '[[ $(grep -n "what this does" <<<"$out" | cut -d: -f1) -lt $(grep -n "🔑" <<<"$out" | head -1 | cut -d: -f1) ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

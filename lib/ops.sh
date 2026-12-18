@@ -23,36 +23,51 @@ nogo()   { printf '%s!!!  ❌ NO-GO: %s%s\n' "$_R" "$*" "$_0"; }   # a blocker f
 finish() { if [[ -n ${_OPS_ATTN:-} ]]; then printf '\n%s⚠️  %s, BUT: %s%s\n' "$_Y" "$*" "$_OPS_ATTN" "$_0"
            else printf '\n%s🎉 %s%s\n' "$_G" "$*" "$_0"; fi; }
 # ops_log NAME: everything from here also goes to $OPS/NAME.log, colours kept (read it with `less -R`).
-ops_log() { OPS_LOG=$OPS/$1.log; OPS_COLOR=1; _ops_colors; exec > >(tee -a "$OPS_LOG") 2>&1; step "🦄 start (log: $OPS_LOG)"; _ops_upfront; }
+ops_log() { OPS_LOG=$OPS/$1.log; OPS_COLOR=1; _ops_colors; exec > >(tee -a "$OPS_LOG") 2>&1; step "🦄 start (log: $OPS_LOG)"; _ops_about; _ops_upfront; }
+# _ops_about: the script's opening comment (what it does and why), shown before anything is asked (Ben 2026-12-17,
+# fleet 75: "it should start with a description of what it's doing and why").
+_ops_about() {
+  local f=$0 l
+  [[ -r $f ]] || return 0
+  step "📜 what this does and why"
+  while IFS= read -r l; do
+    [[ $l == '#!'* ]] && continue
+    [[ $l == '#'* ]] || break
+    l=${l#\#}; note "${l# }"
+  done < "$f"
+}
 # _ops_upfront: every script asks for its rights at its start, then runs unattended (Ben 2026-12-09, fleet 75: "another
 # ops script was waiting to ask for credentials. they all need to get authorization upfront"). It reads the script
 # itself: root here (sudo, sudo_login) = the sudo ticket now, kept fresh in the background; ops_root_on = the login
 # password, checked now and used on every host later; ask_secret/with_secret NAME = that password now. OPS_UPFRONT=0
 # turns it off (a script that calls ops_need itself is fine either way).
 _ops_upfront() {
-  local f=$0 need=() k
+  local f=$0 need=() k code
   [[ ${OPS_UPFRONT:-1} == 1 && -r $f ]] || return 0
+  # Only what the code uses: comments don't count (Ben 2026-12-17: "ask only for the credentials it needs"; a comment
+  # that said "sudo" cost a password before). ops_check is sudo outside a rehearsal.
+  code=$(sed -E -e 's/^[[:space:]]*#.*//' -e 's/[[:space:]]#[[:space:]].*//' "$f")
   # A script that names `ops_need ... login` itself gets sudo from that password: no touch first, then the password too.
-  if grep -qE '(^|[;&|({[:space:]])(sudo|sudo_login)([[:space:]]|$)' "$f" \
-     && ! grep -qE '^[[:space:]]*ops_need(.*[[:space:]])?login([[:space:]]|$)' "$f"; then
-    step "🔑 asking now, so the rest runs unattended"
+  if grep -qE '(^|[;&|({[:space:]])(sudo|sudo_login|ops_check)([[:space:]]|$)' <<<"$code" \
+     && ! grep -qE '^[[:space:]]*ops_need(.*[[:space:]])?login([[:space:]]|$)' <<<"$code"; then
+    step "🔑 root on $(uname -n): it runs sudo here; asking now, so the rest runs unattended"
     sudo_login || fail "no sudo here: nothing done"
     ( while kill -0 $$ 2>/dev/null; do sudo -n -v 2>/dev/null; sleep 60; done ) >/dev/null 2>&1 &
   fi
   # ops_root_on HOST: one touch per host now starts its root helper (fleet 75 A2); a host named by a variable, or a
   # helper that would not start: the login password up front, as before.
   local hosts=() h
-  mapfile -t hosts < <(grep -oE '(^|[^_[:alnum:]])ops_root_on[[:space:]]+[^[:space:]]+' "$f" | awk '{print $NF}' | sort -u)
+  mapfile -t hosts < <(grep -oE '(^|[^_[:alnum:]])ops_root_on[[:space:]]+[^[:space:]]+' <<<"$code" | awk '{print $NF}' | sort -u)
   if (( ${#hosts[@]} )); then
-    step "🔑 asking now, so the rest runs unattended: one touch per machine"
+    step "🔑 root on ${hosts[*]}: asking now, so the rest runs unattended: one touch per machine"
     for h in "${hosts[@]}"; do
       [[ $h =~ ^[a-z0-9.-]+$ ]] && ops_root_helper "$h" || need+=(login)
     done
   fi
-  for k in $(grep -oE '(ask_secret|with_secret)[[:space:]]+[a-z]+' "$f" | awk '{print $2}' | sort -u); do
+  for k in $(grep -oE '(ask_secret|with_secret)[[:space:]]+[a-z]+' <<<"$code" | awk '{print $2}' | sort -u); do
     [[ -n ${SECRET_NAMES[$k]:-} ]] && need+=("$k")
   done
-  (( ${#need[@]} )) && { step "🔑 asking now, so the rest runs unattended"; ops_need "${need[@]}"; }
+  (( ${#need[@]} )) && { step "🔑 the script uses: $(printf '%s ' "${need[@]}" | xargs -n1 | sort -u | xargs); asking now, so the rest runs unattended"; ops_need "${need[@]}"; }
   _OPS_UPFRONT=1
 }
 
@@ -430,5 +445,5 @@ if [[ ${OPS_REHEARSE:-} == 1 ]]; then
   ops_report()     { :; }
   _ops_upfront()   { :; }
   ops_log() { OPS_LOG=$OPS/$1.rehearse.log; : > "$OPS_LOG"; OPS_COLOR=1; _ops_colors; exec > >(tee -a "$OPS_LOG") 2>&1
-              step "🎭 rehearsal: no root, no passwords (log: $OPS_LOG)"; }
+              step "🎭 rehearsal: no root, no passwords (log: $OPS_LOG)"; _ops_about; }
 fi
