@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""forgejo-mirrors [--dry-run]: pull mirrors on Forgejo (https://git.tail3f0ec6.ts.net) of Ben's own GitHub repos
+(Benjmhart/*, forks skipped), one per repo that has none yet; re-runnable (fleet 92, Ben 2026-12-17: "Mirror GitHub
+repos"; GitHub stays primary). Forgejo pulls each mirror every 8h on its own.
+
+Runs on micro: tokens come from the Nomad variable nomad/jobs/forgejo (micro's Nomad token, $SECRETS/nomad):
+micro_token (Forgejo, benjmhart, write:repository) and, once it exists, github_token (read-only GitHub token: lists
+and clones the private repos too). Without github_token only public repos are listed.
+"""
+import json, os, sys, urllib.request, urllib.error
+
+FORGEJO = os.environ.get("FORGEJO_URL", "https://git.tail3f0ec6.ts.net")
+GH_USER = "Benjmhart"
+OWNER = "benjmhart"
+SECRETS = os.environ.get("FLEET_SECRETS", os.path.expanduser("~/secrets"))
+NOMADS = ["media-center", "beast-arch", "surfboard"]
+
+
+def plan(gh_repos, existing):
+    """GitHub repo dicts -> the ones to mirror: own (not forks), not already on Forgejo (names compared case-blind)."""
+    have = {n.lower() for n in existing}
+    return [r for r in gh_repos if not r["fork"] and r["name"].lower() not in have]
+
+
+def req(url, headers=None, data=None, method=None, ctx=None, timeout=30):
+    body = json.dumps(data).encode() if data is not None else None
+    h = {"Accept": "application/json", **(headers or {})}
+    if body is not None:
+        h["Content-Type"] = "application/json"
+    r = urllib.request.Request(url, data=body, headers=h, method=method)
+    with urllib.request.urlopen(r, timeout=timeout, context=ctx) as f:
+        return json.load(f), f.headers
+
+
+def nomad_var():
+    import ssl
+    ctx = ssl.create_default_context(cafile=f"{SECRETS}/nomad/ca.pem")
+    tok = open(f"{SECRETS}/nomad/micro.token").read().strip()
+    for s in NOMADS:
+        try:
+            v, _ = req(f"https://{s}:4646/v1/var/nomad/jobs/forgejo", {"X-Nomad-Token": tok}, ctx=ctx, timeout=10)
+            return v["Items"]
+        except (urllib.error.URLError, OSError):
+            continue
+    sys.exit("forgejo-mirrors: no Nomad server answered")
+
+
+def github_repos(gh_tok):
+    h = {"Authorization": f"Bearer {gh_tok}"} if gh_tok else {}
+    base = ("https://api.github.com/user/repos?affiliation=owner" if gh_tok
+            else f"https://api.github.com/users/{GH_USER}/repos?type=owner")
+    out, page = [], 1
+    while True:
+        rs, _ = req(f"{base}&per_page=100&page={page}", h)
+        out += rs
+        if len(rs) < 100:
+            return out
+        page += 1
+
+
+def forgejo_repos(h):
+    out, page = [], 1
+    while True:
+        rs, _ = req(f"{FORGEJO}/api/v1/user/repos?limit=50&page={page}", h)
+        out += [r["name"] for r in rs]
+        if len(rs) < 50:
+            return out
+        page += 1
+
+
+def selftest():
+    gh = [{"name": "a", "fork": False}, {"name": "B", "fork": False}, {"name": "c", "fork": True}]
+    assert [r["name"] for r in plan(gh, ["b"])] == ["a"]
+    assert plan(gh, ["A", "b"]) == []
+    print("selftest ok")
+
+
+def main():
+    if "--selftest" in sys.argv:
+        return selftest()
+    dry = "--dry-run" in sys.argv
+    items = nomad_var()
+    fh = {"Authorization": f"token {items['micro_token']}"}
+    gh_tok = items.get("github_token")
+    todo = plan(github_repos(gh_tok), forgejo_repos(fh))
+    print(f"forgejo-mirrors: {len(todo)} to mirror{'' if gh_tok else ' (public only: no github_token yet)'}")
+    bad = 0
+    for r in todo:
+        print(f"  {r['name']}{' (private)' if r['private'] else ''}", end="", flush=True)
+        if dry:
+            print()
+            continue
+        d = {"clone_addr": r["clone_url"], "repo_name": r["name"], "repo_owner": OWNER, "mirror": True,
+             "mirror_interval": "8h", "private": r["private"], "description": r.get("description") or "",
+             "service": "git"}
+        if gh_tok and r["private"]:
+            d["auth_token"] = gh_tok
+        try:
+            req(f"{FORGEJO}/api/v1/repos/migrate", fh, d, "POST", timeout=900)
+            print(" ok")
+        except urllib.error.HTTPError as e:
+            bad += 1
+            print(f" FAIL {e.code} {e.read()[:200].decode(errors='replace')}")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

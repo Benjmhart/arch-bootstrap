@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# tests/forgejo-mirrors -- which GitHub repos get a mirror (no network).
+exec "$(dirname "$0")/../tools/forgejo-mirrors" --selftest
