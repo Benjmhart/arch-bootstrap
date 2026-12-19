@@ -62,6 +62,8 @@ HOST=${FLEET_HOST:-$(uname -n)}
 # Ben 2026-12-18 (fleet 39 Q1). ponytail: git + ssh only; curl calls are first-install, add CURL_HOME if one hangs.
 export GIT_HTTP_LOW_SPEED_LIMIT=${GIT_HTTP_LOW_SPEED_LIMIT:-1000} GIT_HTTP_LOW_SPEED_TIME=${GIT_HTTP_LOW_SPEED_TIME:-30}
 export GIT_SSH_COMMAND=${GIT_SSH_COMMAND:-ssh -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3}
+# What a network stop looks like in a stage's log (git, curl, ssh), for the one retry below (fleet 39 Q2).
+NET_ERR="fatal: unable to access|Could not resolve host|Operation too slow|Operation timed out|Connection timed out|Failed to connect to|early EOF|RPC failed|Temporary failure in name resolution|Network is unreachable|Connection reset by peer|kex_exchange_identification|curl: \((6|7|28)\)"
 ALLOWED="packages aur toolchains services xmonad verify"
 DEFAULT="packages aur services xmonad verify"
 die() { echo "FAIL  $*"; exit 1; }
@@ -493,14 +495,28 @@ fi
 mkdir -p "$STATE"
 rc=0
 if (( ${#stages[@]} )); then
-  only=$(IFS=,; echo "${stages[*]}")
-  exec 3<<<"$pw"
-  unset pw
   # Then, as root in the same pty, restart what still runs replaced code (its NEVER list stays; what fails reaches fpush's
   # "needs you" list; fleet 30). The stages' exit code stays the run's.
-  script -qfec "sudo -S -p '' -v <&3 && exec 3<&- && cd '$REPO' && PACMAN_IGNORE='$ignore' BOOTSTRAP_UNATTENDED=1 ./bootstrap.sh --only $only; r=\$?; [ -x tools/restart-check ] && sudo -n tools/restart-check --restart; exit \$r" \
-    "$STATE/last.log" </dev/null || rc=$?
-  exec 3<&-
+  run_stages() {   # $1: comma list; $2 "append": add to the log, not replace it
+    exec 3<<<"$pw"
+    script -qfe ${2:+-a} -c "sudo -S -p '' -v <&3 && exec 3<&- && cd '$REPO' && PACMAN_IGNORE='$ignore' BOOTSTRAP_UNATTENDED=1 ./bootstrap.sh --only $1; r=\$?; [ -x tools/restart-check ] && sudo -n tools/restart-check --restart; exit \$r" \
+      "$STATE/last.log" </dev/null
+    local r=$?; exec 3<&-; return "$r"
+  }
+  run_stages "$(IFS=,; echo "${stages[*]}")" || rc=$?
+  # A stage stopped by the network (git 128 or curl 6/7/28, with a network error in the log) runs again once, with the
+  # stages after it; a code failure does not (Ben 2026-12-19, fleet 39 Q2). Stages that finished are not repeated.
+  stopped= net=
+  if (( rc )); then
+    stopped=$(grep -aoE "stage '[a-z0-9]+' did not complete cleanly \(exit (128|6|7|28)[,)]" "$STATE/last.log" | tail -1 | cut -d"'" -f2 || true)
+    net=$(grep -aiE -m1 "$NET_ERR" "$STATE/last.log" || true)
+  fi
+  if [[ -n $stopped && -n $net ]]; then
+    left=(); for s in "${stages[@]}"; do grep -aqE "stage $s took [0-9]+s" "$STATE/last.log" || left+=("$s"); done
+    echo "retry stage $stopped once, it stopped on the network: ${net//$'\r'/} (again: ${left[*]})"
+    rc=0; run_stages "$(IFS=,; echo "${left[*]}")" append || rc=$?
+  fi
+  unset pw
 else
   unset pw
   if (( keys_only )); then echo "info  keys only: no stages run"; else echo "info  no stages left to run"; fi

@@ -30,6 +30,9 @@ setup_nomad() { :; }   # what pre-flight reads as managed: setup_nomad, /etc/nom
 [ -e "$HOME/bootstrap.sleep" ] && { date +%s.%N > "$HOME/bootstrap.start"; sleep 4; date +%s.%N > "$HOME/bootstrap.end"; }
 [ -e "$HOME/bootstrap.aur" ] && { mkdir -p "$HOME/.cache/aur-pin/built/pkg-a@2222"; echo built > "$HOME/.cache/aur-pin/built/pkg-a@2222/pkg-a-2-1-x86_64.pkg.tar.zst"; }
 [ -e "$HOME/bootstrap.attn" ] && echo "!!   ATTENTION: $(cat "$HOME/bootstrap.attn")" >&2
+# a stage stopped once, as bootstrap's on_exit reports it: STOP holds "<exit> <error line>" (fleet 39 Q2)
+[ -e "$HOME/bootstrap.stop" ] && { read -r code msg < "$HOME/bootstrap.stop"; rm "$HOME/bootstrap.stop"
+  echo "info  stage packages took 2s"; echo "$msg"; echo "!!   stage 'aur' did not complete cleanly (exit $code, at line 9 in x: git)"; exit "$code"; }
 [ ! -e "$HOME/bootstrap.fail" ]
 EOF
 mkdir -p "$t/ab-seed/tools"; cp "$root/tools/fleet-apply" "$root/tools/fleet" "$root/tools/secret-scan" "$root/tools/pkg-advisories" "$t/ab-seed/tools/"
@@ -146,6 +149,17 @@ check "hold ignore-pkgs: packages stage runs, PACMAN_IGNORE passed" 'grep -qx "a
 echo "ignore-pkgs: linux;rm -rf /" > "$H/.config/fleet/hold"
 check "...a malformed ignore-pkgs is refused"                '! echo pw-ok | fa self apply "$ab2" "$dot2" "$sec2" >/dev/null 2>&1'
 rm "$H/.config/fleet/hold"
+# a network stop is retried once with the stages it did not finish; a code failure or a 128 without a network error is not
+echo "128 fatal: unable to access 'https://github.com/x/': Operation too slow. Less than 1000 bytes/sec" > "$H/bootstrap.stop"; rm -f "$t/ticket" "$H/bootstrap.calls"
+out=$(echo pw-ok | fa self apply "$ab2" "$dot2" "$sec2" 2>&1); rc=$?
+check "network stop: retried once, the stages left, rc 0"   '(( rc == 0 )) && grep -q "retry stage aur once, it stopped on the network: fatal: unable to access" <<<"$out" && [[ $(grep -c "^args:" "$H/bootstrap.calls") == 2 ]] && grep -qx "args: --only aur,services,xmonad,verify" "$H/bootstrap.calls" && grep -q "sudo: cached" <(tail -3 "$H/bootstrap.calls")'
+check "...both runs in last.log, applied rc=0"            'grep -q "Operation too slow" "$H/.local/state/fleet/last.log" && [[ $(fa self status) == *" rc=0 "* ]]'
+echo "1 error: target not found: pkg-x" > "$H/bootstrap.stop"; rm -f "$t/ticket" "$H/bootstrap.calls"
+out=$(echo pw-ok | fa self apply "$ab2" "$dot2" "$sec2" 2>&1); rc=$?
+check "code failure: not retried, rc 1"                   '(( rc == 1 )) && ! grep -q "^retry" <<<"$out" && [[ $(grep -c "^args:" "$H/bootstrap.calls") == 1 ]]'
+echo "128 fatal: bad revision 'x'" > "$H/bootstrap.stop"; rm -f "$t/ticket" "$H/bootstrap.calls"
+out=$(echo pw-ok | fa self apply "$ab2" "$dot2" "$sec2" 2>&1); rc=$?
+check "git 128 without a network error: not retried"      '(( rc == 128 )) && ! grep -q "^retry" <<<"$out"'
 # changed stages (fleet 39, 2026-12-13): a default run adds what `bootstrap.sh --changed` lists; held ones stay out
 printf 'tailnet\nsecrets\n' > "$H/bootstrap.changed"; echo "secrets: not tonight" > "$H/.config/fleet/hold"; rm -f "$t/ticket" "$H/bootstrap.calls"
 out=$(echo pw-ok | fa self apply "$ab2" "$dot2" "$sec2" 2>&1)
