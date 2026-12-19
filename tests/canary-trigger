@@ -62,4 +62,10 @@ g commit -q --allow-empty -m j; g push -q origin main
 r CANARY_SETTLE_MIN=0 FAKE_ROLE_FAIL=micro; check "a failed role: canary FAIL, exit 75" '[[ $rc == 75 ]] && grep -q " FAIL " "$S/st/canary" && grep -q "^FAIL role micro" "$(cut -d" " -f5 "$S/st/canary")"'
 g commit -q --allow-empty -m k; g push -q origin main
 r CANARY_SETTLE_MIN=0 FAKE_RC=1; check "a failed canary runs no role" '[[ $rc == 75 && -z $(roles) ]]'
+g commit -q --allow-empty -m l; g push -q origin main
+r;                 check "a push just now waits (before canary now)" '! ran && [[ $out == *"waiting"* ]]'
+touch "$S/st/canary-now"
+r;                 check "fleet canary now: the flag skips the settle once, then is gone" 'ran && [[ $rc == 0 && ! -e $S/st/canary-now ]]'
+touch "$S/st/canary-now"
+r;                 check "canary now on heads already passed: no run, flag cleared" '! ran && [[ ! -e $S/st/canary-now ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

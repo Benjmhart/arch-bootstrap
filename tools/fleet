@@ -1435,6 +1435,13 @@ warm)        # fill the package cache ahead of the fpush, every machine: for the
       [[ -x $here/aur-prebuild ]] && { mkdir -p "$STATE"; [[ -f $STATE/aur-mark-pre ]] || touch "$STATE/aur-mark-pre"; "$here/aur-prebuild" "$f"; }; }
   rm -f "$f"
   ;;
+canary)   # `fleet canary now`: the canary on origin's heads now, without its 30 min settle (Ben 2026-12-19, fleet 39)
+  [[ ${1:-} == now ]] || die "usage: fleet canary now"
+  h=${FLEET_CANARY_HOST:-beast-arch}
+  pre_run "$h" 'mkdir -p ~/.local/state/fleet && touch ~/.local/state/fleet/canary-now && systemctl --user start --no-block chore@canary.service' \
+    || die "could not start the canary on $h"
+  ok "canary started on $h (a few minutes; then: fleet preflight)"; exit 0
+  ;;
 preflight)   # what an agent runs before telling Ben "fpush is ready": the canary's word on these heads, then pre-flight
   net_wait; canary_line; printf '%s\n' "${SUMMARY[@]}"
   [[ -z ${CANARY_BLOCK:-} ]] || { nogo "$CANARY_BLOCK"; exit 1; }
@@ -1653,5 +1660,5 @@ nomad) nomad_jobs "$@" ;;
 sign) sign_nodes "$@" ;;
 sign-pending) sign_pending "$@" ;;
 dora) exec "$here/dora" "$@" ;;
-*) die "usage: fleet status | push [stage ...|keys] | verify | checks | nomad | sign NAME... | rollback [all] | stick | setup | dora [--days N] [--line]" ;;
+*) die "usage: fleet status | push [stage ...|keys] | verify | checks | nomad | sign NAME... | rollback [all] | stick | setup | canary now | dora [--days N] [--line]" ;;
 esac

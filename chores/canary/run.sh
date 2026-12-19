@@ -21,7 +21,7 @@ git -C "$repo" fetch -q origin && git --git-dir="$HOME/.dot" fetch -q origin || 
 ab=$(git -C "$repo" rev-parse origin/main) dot=$(git --git-dir="$HOME/.dot" rev-parse origin/master)
 if [[ -f $state ]] && read -r lab ldot lt lres _ < "$state" && [[ $lab == "$ab" && $ldot == "$dot" ]] &&
    { [[ $lres == pass ]] || (( $(date +%s) - $(date -d "$lt" +%s) < 12 * 3600 )); }; then
-  echo "canary: nothing new since $lt ($lres for ${ab:0:7} / ${dot:0:7})"; exit 0
+  rm -f "$state-now"; echo "canary: nothing new since $lt ($lres for ${ab:0:7} / ${dot:0:7})"; exit 0
 fi
 ta=$(git -C "$repo" log -1 --format=%ct "$ab") td=$(git --git-dir="$HOME/.dot" log -1 --format=%ct "$dot")
 wait_s=$(( (ta > td ? ta : td) + ${CANARY_SETTLE_MIN:-30} * 60 - $(date +%s) ))
@@ -30,6 +30,8 @@ wait_s=$(( (ta > td ? ta : td) + ${CANARY_SETTLE_MIN:-30} * 60 - $(date +%s) ))
 first=$( { git -C "$repo" log --format=%ct "${lab:+$lab..}$ab" 2>/dev/null | tail -1
            git --git-dir="$HOME/.dot" log --format=%ct "${ldot:+$ldot..}$dot" 2>/dev/null | tail -1; } | sort -n | head -1)
 (( ${first:-0} > 0 && $(date +%s) - first >= ${CANARY_SETTLE_MAX_MIN:-60} * 60 )) && wait_s=0
+# `fleet canary now` (Ben 2026-12-19, fleet 39): a flag file skips the settle once.
+[[ -f $state-now ]] && { rm -f "$state-now"; wait_s=0; }
 (( wait_s <= 0 )) || { echo "canary: new heads, waiting $(( wait_s / 60 + 1 )) min more for pushes to settle"; exit 0; }
 mkdir -p "$OPS" "$(dirname "$state")"
 log=$OPS/$(uname -n)-canary-$(date +%F-%H%M).log
