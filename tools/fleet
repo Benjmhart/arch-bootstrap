@@ -640,6 +640,21 @@ warm_cache() {   # warm_cache <ab|DATE> <hosts...>
   return 0
 }
 
+# prefetch_all DATE AB <hosts...>: after the warm, each machine downloads its own files for DATE from the LAN cache into
+# a dir of its own, as its user (fleet-apply prefetch), all at once; the packages stage installs from there, so the fpush
+# waits on installs, not downloads (Ben 2026-12-19 "Q2 prefetch: yes, build it", fleet 39). Best effort: a machine
+# offline, or whose fleet-apply predates `prefetch`, downloads in the fpush as before.
+prefetch_all() {
+  local date=$1 ab=$2 h pl; shift 2; local -a pids=()
+  pl=$(gitr ab show "$ab:pkglist-userspace.txt" 2>/dev/null)
+  echo "=== 📥 each machine downloads its packages for the archive of $date ..."
+  for h in "$@"; do
+    { printf '%s\n' "$pl" | on "$h" prefetch "$date" 2>&1 | tail -1 | sed "s/^/     $h: /"; } &
+    pids+=($!)
+  done
+  wait "${pids[@]}"
+}
+
 # send_aur HOST: the AUR packages micro built in this apply, to HOST before its own apply, so it installs them instead of
 # building each again (fleet 39, Ben 2026-12-12 "Reliability: all four"; bootstrap.sh aur_build_pinned). Best effort:
 # what does not arrive, HOST builds as before (a fleet-apply older than aur-take refuses it).
@@ -1466,12 +1481,18 @@ status)
   ;;
 warm)        # fill the package cache ahead of the fpush, every machine: for the date bump_date will move to (the newest
   # archive day LAG days old; its security exception is not followed here), else AB's own (default origin/main)
+  # Outside an fpush there is no fleet-key agent and no SUFFIX (fssh): each machine's fleet-apply through the peer login,
+  # as pre_run does (the fssh `on` stopped at the first other machine: SUFFIX unbound, so only micro was warmed).
+  # shellcheck disable=SC2088  # the remote shell expands the ~
+  on() { local h=$1; shift; if [[ $h == "$SELF" ]]; then "$here/fleet-apply" "$@"
+         else ssh -o BatchMode=yes -o ConnectTimeout=8 "$h" '~/projects/arch-bootstrap/tools/fleet-apply' "$@"; fi; }
   cur=$(gitr ab show "${1:-origin/main}:repo-date" 2>/dev/null) || exit 0; new=
   lag=${FLEET_ARCHIVE_LAG_DAYS:-2}
   for new in "$(date -d "$TODAY - $lag day" +%F)" "$(date -d "$TODAY - $(( lag + 1 )) day" +%F)" ""; do
     [[ -n $new ]] && curl -sfI --max-time 30 "$ALA/${new//-//}/core/os/x86_64/core.db" >/dev/null && break; done
   [[ -n $new && $new > $cur ]] || new=$cur
   warm_cache "$new" "$SELF" "${hosts[@]}"
+  prefetch_all "$new" "${1:-origin/main}" "$SELF" "${hosts[@]}"
   # micro's AUR builds too: the pins as this push will carry them (they move only with the date, aur_pins)
   f=$(mktemp); gitr ab show "${1:-origin/main}:pkglist-aur.txt" > "$f" 2>/dev/null &&
     { [[ $new == "$cur" ]] || AUR_PIN_LIST="$f" AUR_PIN_FRESH_SECONDS=${AUR_PIN_FRESH_SECONDS:-5400} "$here/aur-pin" auto >/dev/null 2>&1

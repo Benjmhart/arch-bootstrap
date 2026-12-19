@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# tests/fleet-prefetch -- tools/fleet-apply `prefetch DATE` (fleet-control fleet 39, Ben 2026-12-19 "Q2 prefetch: yes"):
+# the upgrades and this machine's missing list names at DATE are downloaded with their .sig (mirror repo first, then the
+# archive), what a cachedir holds is not, other dates' dirs go, a list name pacman cannot resolve costs only itself,
+# and under 10 GB free after the download nothing is fetched. Offline: stub pacman, pacman-conf, curl, df.
+# Run: tests/fleet-prefetch
+set -uo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd); S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
+mkdir -p "$S/bin" "$S/sys" "$S/srv/mirror/extra/os/x86_64" "$S/srv/archive/2026/12/18/"{core,extra}/os/x86_64 "$S/db/local"
+A=$S/srv/archive/2026/12/18
+for r in core extra; do echo db > "$A/$r/os/x86_64/$r.db"; done
+for f in up-2-1 new-1-1 cached-2-1; do for s in "" .sig; do echo "$f$s" > "$A/extra/os/x86_64/$f-x86_64.pkg.tar.zst$s"; done; done
+for s in "" .sig; do echo m > "$S/srv/mirror/extra/os/x86_64/up-2-1-x86_64.pkg.tar.zst$s"; done   # up: the mirror still has it
+for s in "" .sig; do echo c > "$S/sys/cached-2-1-x86_64.pkg.tar.zst$s"; done
+printf 'new\nother\nconflicty\n' > "$S/avail"
+cat > "$S/bin/pacman-conf" <<EOF
+#!/bin/sh
+case \$1 in --repo-list) printf 'core\nextra\n' ;; CacheDir) echo $S/sys/ ;; esac
+EOF
+cat > "$S/bin/pacman" <<EOF
+#!/bin/bash
+case \$1 in -Slq) cat $S/avail; exit ;; esac
+shift; while [[ \$1 == -* ]]; do [[ \$1 == --dbpath || \$1 == --logfile || \$1 == --print-format ]] && shift; shift; done
+for t in "\$@"; do [[ \$t == conflicty ]] && exit 1; done
+echo "extra up-2-1-x86_64.pkg.tar.zst 1048576"; echo "extra cached-2-1-x86_64.pkg.tar.zst 1048576"
+for t in "\$@"; do echo "extra \$t-1-1-x86_64.pkg.tar.zst 1048576"; done
+EOF
+cat > "$S/bin/curl" <<EOF
+#!/bin/bash
+while (( \$# )); do case \$1 in -o) o=\$2; shift ;; http*) u=\$1 ;; esac; shift; done
+echo "\$u" >> $S/curl.log; f=$S/srv/\${u#http://cache/repo/}; [[ -f \$f ]] && cp "\$f" "\$o"
+EOF
+printf '#!/bin/sh\necho Avail; echo "$(cat %s/free)M"\n' "$S" > "$S/bin/df"
+chmod +x "$S/bin/"*
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+P=$S/pf/2026-12-18
+r() { rm -f "$S/curl.log"; out=$(PATH="$S/bin:$PATH" FLEET_HOST=carbon FLEET_PREFETCH_DIR=$S/pf FLEET_PACMAN_DB=$S/db \
+  FLEET_PKG_CACHE_URL=http://cache/repo/archive FLEET_STATE=$S/st bash "$here/tools/fleet-apply" prefetch "$@" 2>&1); rc=$?; [[ -n ${DEBUG:-} ]] && echo "$out"; }
+list='new          # only: carbon
+other        # only: micro
+absent'
+echo 12000 > "$S/free"; mkdir -p "$S/pf/2026-12-10"
+r 2026-12-18 <<<"$list"
+check "upgrade + missing list name fetched with .sig" '[[ -f $P/up-2-1-x86_64.pkg.tar.zst && -f $P/up-2-1-x86_64.pkg.tar.zst.sig && -f $P/new-1-1-x86_64.pkg.tar.zst.sig ]]'
+check "the mirror first: up from the mirror" '[[ $(cat $P/up-2-1-x86_64.pkg.tar.zst) == m ]]'
+check "...the archive when the mirror lacks it" '[[ $(cat $P/new-1-1-x86_64.pkg.tar.zst) == new-1-1 ]]'
+check "a cachedir holding it: not fetched" '[[ ! -e $P/cached-2-1-x86_64.pkg.tar.zst ]] && ! grep -q cached "$S/curl.log"'
+check "only: another host's name: not fetched" '[[ ! -e $P/other-1-1-x86_64.pkg.tar.zst ]]'
+check "other dates' dirs pruned" '[[ ! -d $S/pf/2026-12-10 ]]'
+check "no .part left, summary said" '! ls $P | grep -q part && [[ $out == "prefetch: 2 package(s), 2 MB"* && $rc == 0 ]]'
+r 2026-12-18 <<<"$list"
+check "second run: nothing fetched again" '! grep -q pkg.tar "$S/curl.log" && [[ $out == "prefetch: 0 package(s)"* ]]'
+rm -rf "$S/pf"; r 2026-12-18 <<<"conflicty"
+check "an unresolvable list name: the upgrades alone" '[[ -f $P/up-2-1-x86_64.pkg.tar.zst ]]'
+rm -rf "$S/pf"; echo 10241 > "$S/free"; r 2026-12-18 <<<"$list"
+check "under 10 GB free after the download: nothing fetched" '[[ $out == *skipped* ]] && ! grep -q pkg.tar "$S/curl.log"'
+echo 50000 > "$S/free"; r 2026-12-19 <<<"$list"
+check "no database for the date: nothing fetched, exit 0" '[[ $rc == 0 && $out == *"no core database"* ]]'
+r '2026-12-18;x' <<<"$list"
+check "a bad date refused" '[[ $rc != 0 && $out == *"needs a date"* ]]'
+echo "$pass passed, $fail failed"; (( fail == 0 ))

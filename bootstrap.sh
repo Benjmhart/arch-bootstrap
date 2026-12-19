@@ -1376,6 +1376,14 @@ stage_packages() {
     # the machine to them -- forward after a reviewed date bump, BACK after a rollback (-uu).
     # The database never changes under a pinned date, so a refresh here is no partial upgrade.
     pin_repo_date "$date" || return 1
+    # What `fleet warm` downloaded ahead for this date (fleet-apply prefetch; fleet-control fleet 39, Ben 2026-12-19):
+    # one more cachedir, after pacman.conf's own, so pacman finds those files and still downloads into its own. A
+    # --cachedir on the command line replaces pacman.conf's, hence those again first.
+    local pf=${XDG_CACHE_HOME:-$HOME/.cache}/fleet-pkg/$date c; local -a pfcache=()
+    if [[ -d $pf ]]; then
+      while read -r c; do pfcache+=(--cachedir "$c"); done < <(pacman-conf CacheDir)
+      pfcache+=(--cachedir "$pf"); info "pre-downloaded: $(find "$pf" -name '*.pkg.tar.*' ! -name '*.sig' | wc -l) package(s) in $pf"
+    fi
     # -yy, FORCED: pacman downloads a database only when the server's is newer than the local
     # copy, and the archive's copy of a day is OLDER than one fetched later from a live mirror
     # (or from a later day, after a rollback). With -y the first pinned fpush on 2026-10-09 kept
@@ -1388,14 +1396,15 @@ stage_packages() {
       # One retry: a single stalled download ends the transaction with nothing installed ("Operation too slow", chromium
       # from both media-center:9129 and the archive, 2026-11-25 01:29: micro's fpush failed, Ben -2). The files already
       # fetched stay in the cache, so the second try fetches only what failed.
-      run sudo pacman -Suu --needed --noconfirm ${ignore:+--ignore "$ignore"} ${missing[@]+"${missing[@]}"} || {
+      run sudo pacman -Suu --needed --noconfirm ${pfcache[@]+"${pfcache[@]}"} ${ignore:+--ignore "$ignore"} ${missing[@]+"${missing[@]}"} || {
         # The retry waits out slow downloads (2026-12-01 14:51: beast-arch, carbon, media-center and surfboard all asked
         # media-center's pacoloco for the same 276 changes at once; it fetches each file once from the slow archive while
         # the others' pacman gave up after 10 s at <1 B/s, on both tries: packages failed on three hosts and their later
         # stages, chores among them, never ran; station-maintenance fleet 39).
         warn "pacman's upgrade failed (above); trying once more in 30 s, without the download timeout"; sleep 30
-        run sudo pacman -Suu --needed --noconfirm --disable-download-timeout ${ignore:+--ignore "$ignore"} ${missing[@]+"${missing[@]}"}
+        run sudo pacman -Suu --needed --noconfirm --disable-download-timeout ${pfcache[@]+"${pfcache[@]}"} ${ignore:+--ignore "$ignore"} ${missing[@]+"${missing[@]}"}
       } || return 1
+      [[ -d $pf ]] && run rm -rf "$pf"   # installed: its files are no longer needed (other dates: the next prefetch)
       did "packages at the archive of $date${missing[0]:+; installed ${#missing[@]}: ${missing[*]}}"
     elif (( ${#missing[@]} == 0 )) && synced_since_pin; then
       # The archive down (2026-11-21, hours, fleet-wide): a date this machine already holds needs no sync, so an
