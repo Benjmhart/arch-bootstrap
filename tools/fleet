@@ -931,6 +931,14 @@ nomad_jobs() {
       if [[ $mode == check ]]; then nogo "nomad: $msg"; bad=1; else printf '%-18s ❌ %s -- not submitted\n' "$id" "${msg#*: }"; bad=1; fi
       continue
     fi
+    # A named volume ("name:/path", no slash in the source) without volume_driver: Nomad binds an empty folder of that
+    # name in the task dir, not the Docker volume (ghostfolio and monica, fpush 2026-12-19 11:47; fleet 39).
+    if msg=$(jq -r '[.TaskGroups[]?.Tasks[]? | select(.Driver == "docker" and ((.Config.volume_driver // "") == ""))
+          | .Name as $t | (.Config.volumes // [])[] | select(split(":")[0] | test("^[A-Za-z0-9][A-Za-z0-9_.-]*$")) | "\($t): \(.)"] | join(", ")' <<<"$j") && [[ -n $msg ]]; then
+      msg="$id: named volume without volume_driver = \"local\" ($msg): it would mount an empty task-dir folder"
+      if [[ $mode == check ]]; then nogo "nomad: $msg"; bad=1; else printf '%-18s ❌ %s -- not submitted\n' "$id" "${msg#*: }"; bad=1; fi
+      continue
+    fi
     # check: the plan (read-only) names the jobs this push restarts (fleet 39, 2026-12-12: found by hand before).
     # A group the plan cannot place is a blocker: fpush would stop the old allocation and start nothing (2026-12-16:
     # changedetection pinned to NOMAD_SMALL surfboard asked 2944 of its 2048 MB and stayed blocked).

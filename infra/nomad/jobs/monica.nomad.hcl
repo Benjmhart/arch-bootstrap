@@ -77,7 +77,8 @@ job "monica" {
         # the image's own entrypoint (migrations, then apache) with the init task's secrets in the environment
         entrypoint   = ["/bin/sh", "-c"]
         args         = ["export APP_KEY=\"$(cat /s/app_key)\" DB_PASSWORD=\"$(cat /s/db_password)\"; exec entrypoint.sh apache2-foreground"]
-        volumes      = ["monica-secrets:/s:ro", "monica-storage:/var/www/html/storage"]
+        volumes       = ["monica-secrets:/s:ro", "monica-storage:/var/www/html/storage"]
+        volume_driver = "local"   # without it both are empty task-dir folders, not the Docker volumes (fpush 12-19)
         security_opt = ["no-new-privileges"]
         pids_limit   = 256
       }

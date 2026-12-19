@@ -98,7 +98,8 @@ job "ghostfolio" {
         # the image's own entrypoint (migrate, seed, node main) with the init task's secrets in the environment
         entrypoint   = ["/bin/sh", "-c"]
         args         = ["set -a; . /s/gf.env; set +a; exec /ghostfolio/entrypoint.sh"]
-        volumes      = ["ghostfolio-secrets:/s:ro"]
+        volumes       = ["ghostfolio-secrets:/s:ro"]
+        volume_driver = "local"   # without it Nomad binds an empty task-dir folder named ghostfolio-secrets (fpush 12-19)
         security_opt = ["no-new-privileges"]
         pids_limit   = 512
       }
