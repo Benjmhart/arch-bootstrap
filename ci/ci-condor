@@ -131,7 +131,7 @@ HELD34 = "(HoldReasonCode =?= 34 || LastHoldReasonCode =?= 34)"   # history keep
 
 
 def ci_mem(repo, labels):
-    """MB to request: 1.5x the peak CiMemPeakMB (anon + shmem, chirped by ci-runner-job) of this repo's CI jobs in condor_history (up to 200, failed ones too: a
+    """MB to request: HEADROOM x the peak CiMemPeakMB (anon + shmem, chirped by ci-runner-job) of this repo's CI jobs in condor_history (up to 200, failed ones too: a
     rare cold build is the one that needs it; castiron's last 20 peaked at 1.7 GB, its 12-06/07 builds 9.5), between
     2048 and 12288 (never more than before); 12288 with no history.
     A job held for going over its memory (HoldReasonCode 34 in condor_q, LastHoldReasonCode in condor_history) counts as needing twice its
@@ -154,16 +154,22 @@ def ci_mem(repo, labels):
     return mem_from("")
 
 
+# 1.3, not 1.5 (orchestrator 2026-12-19): CiMemPeakMB is memory the job holds, not page cache, so less slack does;
+# dungeon-smash's 3.0 GB peak then asks ~3900, under beast-arch's DeskCiMemMB 4096 (it may run there while Ben is at the
+# desk). A peak the 5 s sampling misses still ends in a memory hold, which doubles the request.
+HEADROOM = 1.3
+
+
 def mem_from(rows):
     """ci_mem's rule over `-af CiMemPeakMB RequestMemory HELD34` rows."""
     peaks = []
     for row in rows.splitlines():
         use, req, code = (row.split() + ["", "", ""])[:3]
         if code == "true" and req.isdigit():
-            peaks.append(int(req) * 2 / 1.5)   # the 1.5x below then makes it 2x the request that was too small
+            peaks.append(int(req) * 2 / HEADROOM)   # HEADROOM below then makes it 2x the request that was too small
         elif use.isdigit():
             peaks.append(int(use))
-    return min(12288, max(2048, int(max(peaks) * 1.5))) if peaks else 12288
+    return min(12288, max(2048, round(max(peaks) * HEADROOM))) if peaks else 12288
 
 
 def remove(repo, job, runner):

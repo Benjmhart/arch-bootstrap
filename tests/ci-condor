@@ -16,7 +16,7 @@ check("prune: runner labels distinguish lines", m.same_labels(["self-hosted", "l
 jobs = {"plain": ["self-hosted", "linux", "x64", "castiron"], "light": ["self-hosted", "linux", "x64", "castiron-light"]}
 m.gh = lambda p: {"workflow_runs": [{"id": 1}]} if "runs?" in p else {"jobs": [{"status": "queued", "labels": l} for l in jobs.values()]}
 check("each line sees only its own queued job", m.queued_jobs("r", plain) == 1 and m.queued_jobs("r", light) == 1)
-check("ci_mem: 1.5x the peak", m.mem_from("2000 2931 false\n98 2931 false\n") == 3000)
+check("ci_mem: 1.3x the peak", m.mem_from("2000 2931 false\n98 2931 false\n") == 2600)
 check("ci_mem: a memory hold doubles its request", m.mem_from("40 2931 false\n2944 2931 true\n") == 5862)
 check("ci_mem: no history", m.mem_from("") == 12288)
 class R: pass
@@ -25,9 +25,9 @@ def fake(rows):   # rows per -af attribute: what condor_history/condor_q would p
         r = R(); r.stdout = rows.get(cmd[cmd.index("-af") + 1], ""); return r
     return run
 m.subprocess.run = fake({"MemoryUsage": "8000 12288 false\n", "CiMemPeakMB": "3000 12288 false\n"})
-check("ci_mem: CiMemPeakMB rows win over MemoryUsage", m.ci_mem("r", plain) == 4500)
+check("ci_mem: CiMemPeakMB rows win over MemoryUsage", m.ci_mem("r", plain) == 3900)
 m.subprocess.run = fake({"MemoryUsage": "3000 12288 false\n"})
-check("ci_mem: no CiMemPeakMB yet keeps the old rule", m.ci_mem("r", plain) == 4500)
+check("ci_mem: no CiMemPeakMB yet keeps the old rule", m.ci_mem("r", plain) == 3900)
 # ci-runner-job and ci-gitlab-job find ci-sandbox beside their own $0: a copied executable (HTCondor's default) runs from
 # scratch as condor_exec.exe and every CI job exits 127 (2026-12-18, 4b6f9d4).
 check("jobs run in place (transfer_executable = false)", '"transfer_executable = false"' in open(sys.argv[1]).read())
