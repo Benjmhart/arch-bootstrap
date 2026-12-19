@@ -27,6 +27,10 @@ CURL_RC=28 run okc; rc=$?
 check "curl fails: the chore still ok"  '(( rc == 0 ))'
 rm -f "$t/push"; run okc; rc=$?
 check "no push file: ok, silent"  '(( rc == 0 ))'
+mkdir -p "$t/home/.config/fleet"; printf '%s/okc https://k/api/push/LOCAL\n' "$h" > "$t/home/.config/fleet/chore-push"
+: > "$t/pings"; run okc; rc=$?
+check "no secrets file, host-only file: its monitor still pinged"  '(( rc == 0 )) && [[ $(cat "$t/pings") == "https://k/api/push/LOCAL?status=up&msg=okc" ]]'
+rm -r "$t/home/.config/fleet"
 # A hold (gpu-watch's) reports the host down with its reason, ok run or not, until it goes.
 mkdir -p "$t/run/chore-hold"; echo "GPU fault on x: fell off the bus" > "$t/run/chore-hold/gpu-watch"
 printf '%s https://k/api/push/HOST\n' "$h" > "$t/push"

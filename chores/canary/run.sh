@@ -25,6 +25,11 @@ if [[ -f $state ]] && read -r lab ldot lt lres _ < "$state" && [[ $lab == "$ab" 
 fi
 ta=$(git -C "$repo" log -1 --format=%ct "$ab") td=$(git --git-dir="$HOME/.dot" log -1 --format=%ct "$dot")
 wait_s=$(( (ta > td ? ta : td) + ${CANARY_SETTLE_MIN:-30} * 60 - $(date +%s) ))
+# The settle never holds a run more than CANARY_SETTLE_MAX_MIN (60) after the first commit it has not tested: a steady
+# stream of agent pushes kept resetting it (2026-12-18: no run 13:02-14:45). Ben 2026-12-18 (fleet 39 Q4).
+first=$( { git -C "$repo" log --format=%ct "${lab:+$lab..}$ab" 2>/dev/null | tail -1
+           git --git-dir="$HOME/.dot" log --format=%ct "${ldot:+$ldot..}$dot" 2>/dev/null | tail -1; } | sort -n | head -1)
+(( ${first:-0} > 0 && $(date +%s) - first >= ${CANARY_SETTLE_MAX_MIN:-60} * 60 )) && wait_s=0
 (( wait_s <= 0 )) || { echo "canary: new heads, waiting $(( wait_s / 60 + 1 )) min more for pushes to settle"; exit 0; }
 mkdir -p "$OPS" "$(dirname "$state")"
 log=$OPS/$(uname -n)-canary-$(date +%F-%H%M).log

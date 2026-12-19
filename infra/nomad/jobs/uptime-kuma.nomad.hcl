@@ -114,6 +114,16 @@ job "uptime-kuma" {
         JSON
         destination = "local/monitors/budget.json"
       }
+      template { # micro's nightly backup: chore-run pings it on an ok run (micro's ~/.config/fleet/chore-push), so a
+        # missed or failed night alarms by the next morning (Ben 2026-12-18, fleet 39 Q3: 2 failed nights of 7, both found
+        # late). Token in the job's own variable: a change to nomad/jobs would restart every job that reads it.
+        data        = <<-JSON
+          {"type": "push", "name": "chore backup (micro)", "interval": 93600,
+           "push_token": "{{ with nomadVar "nomad/jobs/uptime-kuma" }}{{ .backup_push_token }}{{ end }}",
+           "notification_id_list": {"1": true} }
+        JSON
+        destination = "local/monitors/backup-micro.json"
+      }
       template {
         data        = <<-JSON
           {"type": "http", "name": "prices.tail3f0ec6.ts.net", "url": "https://prices.tail3f0ec6.ts.net", "interval": 60,

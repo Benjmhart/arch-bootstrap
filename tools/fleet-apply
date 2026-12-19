@@ -57,6 +57,11 @@ SECRETS=${FLEET_SECRETS:-$HOME/secrets}
 VAULT=Passwords.kdbx
 VAULT_HOST=${FLEET_VAULT_HOST:-beast-arch}
 HOST=${FLEET_HOST:-$(uname -n)}
+# A stalled GitHub or network ends a git call in ~1 min instead of hanging a stage to its 300 s timeout (fpush 17:30
+# 2026-12-18: beast-arch services rc 128 on a hung git ls-remote). Callers already warn "left as is" on failure.
+# Ben 2026-12-18 (fleet 39 Q1). ponytail: git + ssh only; curl calls are first-install, add CURL_HOME if one hangs.
+export GIT_HTTP_LOW_SPEED_LIMIT=${GIT_HTTP_LOW_SPEED_LIMIT:-1000} GIT_HTTP_LOW_SPEED_TIME=${GIT_HTTP_LOW_SPEED_TIME:-30}
+export GIT_SSH_COMMAND=${GIT_SSH_COMMAND:-ssh -o ConnectTimeout=20 -o ServerAliveInterval=15 -o ServerAliveCountMax=3}
 ALLOWED="packages aur toolchains services xmonad verify"
 DEFAULT="packages aur services xmonad verify"
 die() { echo "FAIL  $*"; exit 1; }
