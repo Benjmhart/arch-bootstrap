@@ -1366,9 +1366,16 @@ PRE_LIST")
 }
 # The last pre-flight's verdict on exactly these heads, at most PRE_GO_MAX seconds old (fleet 39, Ben 2026-12-18 "yes"):
 # fpush shows it before the review, and a GO with no machine held is not run again after it. Anything else: it runs.
+# hosts_up: every machine online on the tailnet answers ssh now (a reused pre-flight GO's one recheck; an offline one is
+# skipped by fpush anyway); names the first that does not.
+hosts_up() {
+  local h off; off=$(tailscale status --json 2>/dev/null | jq -r '.Peer[] | select(.Online == false) | .DNSName | split(".")[0]' 2>/dev/null || true)
+  for h in "${hosts[@]}"; do grep -qxF "$h" <<<"$off" || pre_run "$h" true || { attn "$h does not answer now: pre-flight runs again"; return 1; }; done
+}
 pre_last() {  # pre_last <ab> <dot> <sec>: prints "<go|held|nogo> <minutes ago>"; 1 = none fresh for these heads
   local a d s t v; read -r a d s t v < "$STATE/preflight-last" 2>/dev/null || return 1
-  [[ "$a $d $s" == "$1 $2 $3" ]] && (( $(date +%s) - t < ${PRE_GO_MAX:-1800} )) || return 1
+  # 2 h (Ben 2026-12-19, fleet 39 round 3 Q3; 30 min before): fpush rechecks only that each machine answers (hosts_up)
+  [[ "$a $d $s" == "$1 $2 $3" ]] && (( $(date +%s) - t < ${PRE_GO_MAX:-7200} )) || return 1
   echo "$v $(( ($(date +%s) - t) / 60 ))"
 }
 # pre_verify HOST COMMIT: that commit's verify stage, dry run, on a machine whose last apply failed (memory item 15: its
@@ -1558,8 +1565,8 @@ push)
   echo "approved: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}. The rest runs unattended."
   declare -A result=()
   stamp preflight
-  if v=$(pre_last "$ab" "$dot" "$sec") && [[ $v == go\ * ]]; then
-    ok "pre-flight: GO ${v#* } min ago on exactly these heads, no machine held: not run again"; AB_TESTED="$ab $dot"
+  if v=$(pre_last "$ab" "$dot" "$sec") && [[ $v == go\ * ]] && hosts_up; then
+    ok "pre-flight: GO ${v#* } min ago on exactly these heads, no machine held, every machine answers: not run again"; AB_TESTED="$ab $dot"
     mapfile -t -s 1 OPS_WARN < "$STATE/preflight-last"; for v in "${OPS_WARN[@]}"; do attn "$v"; done
   else PRE_ASK=1 preflight || { [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec" "pre-flight NO-GO"; exit 1; }   # nothing sent anywhere yet
   fi

@@ -638,6 +638,10 @@ check "pre-flight GO kept: said before the review, not run after it" 'grep -q "p
 echo "x y z $(date +%s) go" > "$H/.local/state/fleet/preflight-last"; rm -f "$t/ticket"; printf 'y\n' > "$t/answers"
 out=$(echo pw-ok | pf 2026-10-09 2>&1); rc=$?
 check "...other heads: it runs" 'grep -q "no recent pre-flight on these heads" <<<"$out" && grep -q "self: checked" <<<"$out"'
+echo "$(git -C "$t/ab.git" rev-parse main) $(git -C "$t/dot.git" rev-parse master) $(git -C "$t/sec.git" rev-parse master) $(date +%s) go" > "$H/.local/state/fleet/preflight-last"
+rm -f "$t/ticket"; printf 'y\n' > "$t/answers"; mv "$t/home-h2" "$t/home-h2.down"
+out=$(echo pw-ok | pf 2026-10-09 2>&1); rc=$?; mv "$t/home-h2.down" "$t/home-h2"
+check "...same heads but a machine down since (Q3, 2026-12-19): it runs again" 'grep -q "h2 does not answer now: pre-flight runs again" <<<"$out" && ! grep -q "every machine answers: not run again" <<<"$out" && grep -q "NO-GO: h2: online on the tailnet but does not answer" <<<"$out" && grep -q "self: checked" <<<"$out"'
 
 # ================= sudo locked by pam_faillock: said so, before the password is asked (micro, 2026-10-17)
 touch "$t/locked"
