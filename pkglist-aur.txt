@@ -13,7 +13,7 @@ cbonsai                              6a643ecb56b91b3ef5f54f4fbfd69c9745b8437c   
 dracula-gtk-theme                    3f4c6f263e23a97a63e5be911474541053946456
 eww                                  756d212e04e2909b7408f33a8fee16e186d38aa5   # only: micro,beast-arch,carbon,media-center   # the dashboard (fleet 28, Ben 2026-11-14); PKGBUILD read: signed upstream commit (validpgpkeys, verified) + b2sums
 espanso-x11                          f66257bbb59116dea6d002ab486be930c06c6d19 espanso
-google-chrome                        43e5959787a0282ed0cf9eaba5f4338aca029902   # not: media-center
+google-chrome                        3d70e37835387ee6872ed687f2992b85e2d8ea6b   # not: media-center
 google-cloud-cli                     bc1fadc9de32d2f5f21dd94df021e85970542170   # only: beast-arch   # gcloud for the GCP credits (fleet 82, Ben 2026-12-13 "get it on the bootstrap"); PKGBUILD read: Google's tarball + sha256, system python; the split's gke-auth-plugin half runs `gcloud components install` at build (Google's server, HTTPS, not checksummed here; not installed)
 handy-bin                            f7d6f29052701da5aeb52c9586463b2117fabecd
 # surfboard's Quadro M600M (Maxwell): the 580xx legacy driver, utils before the DKMS module and lib32 (both depend
@@ -30,7 +30,7 @@ sunshine                             28deb52da8498102b32a46e792676b27c73a1c01   
 # catt for CastIron's Chromecast backend (station-maintenance media-center 7): /usr/bin/catt, readable by its service user
 # (media-system's catt is in a venv under ~ben, mode 700). Its dependencies are all in the repos.
 catt                                 832f34616aba26531d35938d182e7c02f9654f68   # only: media-center
-localsend-bin                        f43fffaa683a92982173ef4498739e3cdd1d2b49
+localsend-bin                        f86a6e2fde308378ccf0cccc16299689dc1f16cb
 otf-hasklig                          4284295c6f73dcf3ffd60e00662159eb9a1f0a11
 pacmixer                             138b40fef079b75acc8a812811e2a7fde99cab3b
 pam_rssh                             88dedd0b7b7f1ff2e3f69d357efff676826c4769
@@ -82,7 +82,7 @@ taisei                               0d962abac0d81077b00c1e4189891f8089a4439d   
 # OCRmyPDF 17.14.2 (Ben 2026-12-05, fleet 59: "have agents run it rather than directly loading pdfs to save tokens"):
 # the dotfiles' pdf-text Read hook OCRs a scanned PDF and hands the agent pdftotext's text. PyPI sdist + sha256; its
 # install hook only echoes. python-fpdf2 (its one AUR dependency): PyPI sdist + sha256, no hooks. Where agents run.
-python-fpdf2                         b9d3b8f9c50f183ed4006f12b4e8ae47c53fa0f7   # only: beast-arch,carbon,micro
+python-fpdf2                         cbd2d5adad989541ebcddd19254032d458ac74a3   # only: beast-arch,carbon,micro
 ocrmypdf                             b808e6c290a1cd3d5c8bd3cb455bb48906673af6   # only: beast-arch,carbon,micro
 # Tales of Maj'Eyal 1.7.6 (Ben 2026-11-28: a roguelike with auto-explore, after Brogue). te4.org's source tarball +
 # sha256; two build-only patches (premake defines, C23 bool); a launcher script, no install hooks. Container build OK.
@@ -109,8 +109,8 @@ zen-browser-bin                      98764ca9b1d194993dcb81fbfc22fd3d16a33bce   
 # Workbench tools (orchestrator briefs/workbenches-2026-12-13.md; run sandboxed by dotfiles `bench`, bwrap). PKGBUILDs
 # read 2026-12-13: vendor tarballs from the vendor's own download host (prod.download.cli.kiro.dev, downloads.cursor.com),
 # sha256/b2 pinned. cursor-cli's patch only blocks self-update. Pins are the newest past the 3-day cooldown.
-kiro-cli                             69a7015605c00699ed774565d3818f0a429357ab   # only: beast-arch
-cursor-cli                           c6a0cf5bac7f129802b53326e4beeeb853239b39   # only: beast-arch
+kiro-cli                             532e710bd49dc63c1b85bc4010945c71f33a9537   # only: beast-arch
+cursor-cli                           c7f6c1fe1d4ee7b2f4702f73d5d10c502be2a619   # only: beast-arch
 # Grok Build (`grok`, the `other` workbench; Ben: free Grok plan only). PKGBUILD read 2026-12-13: binary from x.ai/cli,
 # sha512 pinned; newest commit past the 3-day cooldown.
 grok-build                           69d0ffcde951e0e4ebb9a73594989747b83d2d2c   # only: beast-arch
