@@ -669,7 +669,9 @@ apply_all() {
     rm -f "$STATE/result-$h"
     if [[ $h == "$SELF" ]]; then
       printf '=== %-13s applying ...\n' "$h"
-      touch "$STATE/aur-mark"
+      # what `fleet warm` prebuilt is shipped too: the mark from its first run since the last fpush
+      if [[ -f $STATE/aur-mark-pre ]]; then touch -r "$STATE/aur-mark-pre" "$STATE/aur-mark"; rm -f "$STATE/aur-mark-pre"
+      else touch "$STATE/aur-mark"; fi
       apply_one "$h" || micro_ok=0
       result[$h]=$(< "$STATE/result-$h")
     else
@@ -1427,6 +1429,11 @@ warm)        # fill the package cache ahead of the fpush, every machine: for the
     [[ -n $new ]] && curl -sfI --max-time 30 "$ALA/${new//-//}/core/os/x86_64/core.db" >/dev/null && break; done
   [[ -n $new && $new > $cur ]] || new=$cur
   warm_cache "$new" "$SELF" "${hosts[@]}"
+  # micro's AUR builds too: the pins as this push will carry them (they move only with the date, aur_pins)
+  f=$(mktemp); gitr ab show "${1:-origin/main}:pkglist-aur.txt" > "$f" 2>/dev/null &&
+    { [[ $new == "$cur" ]] || AUR_PIN_LIST="$f" AUR_PIN_FRESH_SECONDS=${AUR_PIN_FRESH_SECONDS:-5400} "$here/aur-pin" auto >/dev/null 2>&1
+      [[ -x $here/aur-prebuild ]] && { mkdir -p "$STATE"; [[ -f $STATE/aur-mark-pre ]] || touch "$STATE/aur-mark-pre"; "$here/aur-prebuild" "$f"; }; }
+  rm -f "$f"
   ;;
 preflight)   # what an agent runs before telling Ben "fpush is ready": the canary's word on these heads, then pre-flight
   net_wait; canary_line; printf '%s\n' "${SUMMARY[@]}"
