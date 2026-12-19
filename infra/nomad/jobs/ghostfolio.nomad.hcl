@@ -70,8 +70,12 @@ job "ghostfolio" {
     }
     task "redis" {
       driver = "docker"
+      # poststart, not prestart: two prestart sidecars start in any order, and redis joining postgres's namespace
+      # before it exists is an unrecoverable Driver Failure (fleet-control nomad-smoke, 2 of 3 runs, 2026-12-18).
+      # ghostfolio retries redis: started without it, it reconnected cache and bull queues once redis came up
+      # (docker rehearsal on beast-arch 2026-12-18, health OK).
       lifecycle {
-        hook    = "prestart"
+        hook    = "poststart"
         sidecar = true
       }
       config {
