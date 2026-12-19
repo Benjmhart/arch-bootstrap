@@ -1,4 +1,6 @@
-# algo-buying (Ben 2026-12-18 via orchestrator: "host on media-center for now but long-term cloudflare will be the host"):
+# algo-buying (Ben 2026-12-18 via orchestrator: "host on media-center for now but long-term cloudflare will be the host";
+# moved to beast-arch 2026-12-19, Ben: media-center's internet goes out through cryptostorm and the chains' Akamai answers
+# that exit 403 on every page, so no refresh ever cached a price; beast-arch's home line gets 200s):
 # grocery price search PWA + scrapers (github.com/Benjmhart/algo-buying, private), tailnet-only at
 # https://prices.tail3f0ec6.ts.net (node "prices", tag:svc). No public route until the app has anonymous accounts.
 # Code: the prestart task fetches the pinned commit REF over ssh with a READ-ONLY deploy key (Nomad var
@@ -11,7 +13,7 @@ job "algo-buying" {
   datacenters = ["home"]
   constraint {
     attribute = "${node.unique.name}"
-    value     = "media-center"
+    value     = "beast-arch"
   }
   update {
     health_check     = "task_states"

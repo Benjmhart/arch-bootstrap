@@ -129,11 +129,6 @@ job "service-backup" {
         }
         mount {
           type   = "volume"
-          source = "algo-buying" # SQLite price snapshots (the job "algo-buying")
-          target = "/src/algo-buying"
-        }
-        mount {
-          type   = "volume"
           source = "forgejo-data" # repos + SQLite (the job "forgejo")
           target = "/src/forgejo-data"
         }
@@ -199,7 +194,7 @@ job "service-backup" {
       }
     }
   }
-  group "beast-arch" { # the volumes that live on beast-arch (mealie, ghostfolio, monica: media-center had no memory for
+  group "beast-arch" { # the volumes that live on beast-arch (mealie, ghostfolio, monica, algo-buying: media-center had no memory for
     # them, Ben 2026-12-18); micro's chores/backup carries beast-arch's $HOME, ~/service-backups with it
     constraint {
       attribute = "${node.unique.name}"
@@ -247,6 +242,11 @@ job "service-backup" {
           type   = "volume"
           source = "monica-secrets" # APP_KEY: decrypts what Monica encrypted
           target = "/src/monica-secrets"
+        }
+        mount {
+          type   = "volume"
+          source = "algo-buying" # SQLite price snapshots (the job "algo-buying")
+          target = "/src/algo-buying"
         }
         volumes      = ["/home/ben/service-backups:/out"] # docker creates it if missing
         security_opt = ["no-new-privileges"]
