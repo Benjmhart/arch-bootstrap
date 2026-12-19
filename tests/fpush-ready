@@ -11,21 +11,22 @@ g init -q -b main; g commit -q --allow-empty -m a; git init -q --bare -b main "$
 git clone -q --bare "$S/o.git" "$S/dot"; git -C "$S/dot" symbolic-ref HEAD refs/heads/main
 git -C "$S/dot" update-ref refs/remotes/origin/master "$(g rev-parse HEAD)"
 printf '#!/bin/sh\necho "x y t pass"\n' > "$S/bin/ssh"
-printf '#!/bin/sh\necho ran >> %s/ran; exit $(cat %s/rc)\n' "$S" "$S" > "$S/bin/fleet"; chmod +x "$S/bin/"*
+printf '#!/bin/sh\necho ran >> %s/ran; exit $(cat %s/rc)\n' "$S" "$S" > "$S/bin/fleet"; printf '#!/bin/sh\necho "$*" >> %s/warm\n' "$S" > "$S/bin/systemd-run"; chmod +x "$S/bin/"*
 pass=0 fail=0
 check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
-r() { rm -f "$S/ran"; out=$(PATH="$S/bin:$PATH" XDG_STATE_HOME="$S/xdg" FLEET_STATE="$S/st" FLEET_DOTDIR="$S/dot" FPUSH_READY_FLEET="$S/bin/fleet" "$S/ab/chores/fpush-ready/run.sh" 2>&1); rc=$?; }
+warmed() { [[ -f $S/warm ]] && grep -q -- "--unit=fleet-warm .* warm $(g rev-parse origin/main)\$" "$S/warm"; }
+r() { rm -f "$S/ran" "$S/warm"; out=$(PATH="$S/bin:$PATH" XDG_STATE_HOME="$S/xdg" FLEET_STATE="$S/st" FLEET_DOTDIR="$S/dot" FPUSH_READY_FLEET="$S/bin/fleet" "$S/ab/chores/fpush-ready/run.sh" 2>&1); rc=$?; }
 ran() { [[ -f $S/ran ]]; }
 echo '{"kind":"fpush","ok":true}' > "$S/st/deploys.jsonl"
 r; check "last fpush ok: quiet, no pre-flight" '[[ $rc == 0 ]] && ! ran'
 echo '{"kind":"fpush","ok":false,"finished":"2026-12-16T21:58:30","why":"nomad"}' >> "$S/st/deploys.jsonl"
-echo 2 > "$S/rc"; r; check "failed, canary pending (2): quiet, pre-flight ran" '[[ $rc == 0 ]] && ran && [[ $out == *"not yet"* ]]'
+echo 2 > "$S/rc"; r; check "failed, canary pending (2): quiet, pre-flight ran, cache fill started" '[[ $rc == 0 ]] && ran && [[ $out == *"not yet"* ]] && warmed'
 r; check "...nothing moved: pre-flight not run again" '[[ $rc == 0 ]] && ! ran'
 printf '#!/bin/sh\necho "x y t2 pass"\n' > "$S/bin/ssh"
-echo 0 > "$S/rc"; r; check "canary moved, pre-flight exit 0: ready, exit 75" '[[ $rc == 75 ]] && ran && [[ $out == *"fpush ready"* ]]'
+echo 0 > "$S/rc"; r; check "canary moved, pre-flight exit 0: ready, exit 75, cache fill started" '[[ $rc == 75 ]] && ran && [[ $out == *"fpush ready"* ]] && warmed'
 r; check "...said once: quiet after" '[[ $rc == 0 ]] && ! ran'
 echo '{"kind":"verdict"}' >> "$S/st/deploys.jsonl"; g commit -q --allow-empty -m b; g push -q origin main
-echo 1 > "$S/rc"; r; check "a verdict counts as failed; new heads, NO-GO: quiet, ran" '[[ $rc == 0 ]] && ran && [[ $out == *"NO-GO"* ]]'
+echo 1 > "$S/rc"; r; check "a verdict counts as failed; new heads, NO-GO: quiet, ran, no cache fill" '[[ $rc == 0 ]] && ran && [[ $out == *"NO-GO"* ]] && [[ ! -f $S/warm ]]'
 # After an ok fpush, the pre-flight runs (no notification) once the canary passed exactly the heads (fleet 39, 2026-12-18)
 echo '{"kind":"fpush","ok":true}' >> "$S/st/deploys.jsonl"
 printf '#!/bin/sh\necho "%s y t3 pass"\n' "$(g rev-parse HEAD)" > "$S/bin/ssh"

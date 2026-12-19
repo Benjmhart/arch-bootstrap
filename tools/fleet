@@ -623,11 +623,21 @@ apply_one() {
 # time, BEFORE they upgrade together. Four machines pulling the same uncached files at once stalled pacoloco's archive
 # fetches past pacman's 10-s timeout: every machine but micro failed (2026-11-28, 11-30, 12-01; fleet 63). Best effort.
 CACHE_URL=${FLEET_CACHE_URL-http://media-center:9129/repo/archive}
+# `fleet warm` runs it ahead, when fpush-ready sees a GO (Ben 2026-12-19 "proactively before the fpush", fleet 39): a
+# fill that finished with no failed file for this archive date and these hosts ($STATE/warmed) is not repeated.
 warm_cache() {
-  local ab=$1 h date; shift; [[ -n $CACHE_URL ]] || return 0
+  local ab=$1 h date out; shift; [[ -n $CACHE_URL ]] || return 0
   date=$(gitr ab show "$ab:repo-date" 2>/dev/null) || return 0
+  local wd wh miss=0
+  if read -r wd wh 2>/dev/null < "$STATE/warmed" && [[ $wd == "$date" ]]; then
+    for h in "$@"; do [[ " $wh " == *" $h "* ]] || miss=1; done
+    (( miss )) || { echo "=== 📦 package cache already filled for $* (archive of $date)"; return 0; }
+  fi
   echo "=== 📦 filling the package cache for $* (archive of $date) ..."
-  { for h in "$@"; do on "$h" pkgs 2>/dev/null; done; } | timeout 1800 "$here/cache-warm" "$CACHE_URL" "$date" || true
+  out=$({ for h in "$@"; do on "$h" pkgs 2>/dev/null; done; } | timeout 1800 "$here/cache-warm" "$CACHE_URL" "$date")
+  echo "     ${out:-cache-warm: stopped at its 30-min limit}"
+  [[ $out == "cache warmed:"* && $out != *failed* ]] && { mkdir -p "$STATE"; echo "$date $*" > "$STATE/warmed"; }
+  return 0
 }
 
 # send_aur HOST: the AUR packages micro built in this apply, to HOST before its own apply, so it installs them instead of
@@ -647,6 +657,8 @@ send_aur() {
 apply_all() {
   local ab=$1 dot=$2 sec=$3; shift 3; local h st micro_ok=1; local -a par=()
   rm -f "$STATE/aur-mark"
+  # every machine, micro too, before micro goes first (12-19: micro alone stalled 28 min on uncached archive files)
+  warm_cache "$ab" "$@"
   for h in "$@"; do
     if (( ! micro_ok )); then result[$h]="not attempted ($SELF failed)"; continue; fi
     [[ ${result[$h]:-} == "skip (offline"* ]] && { printf '=== %-13s skip (offline on the tailnet)\n' "$h"; continue; }
@@ -665,7 +677,6 @@ apply_all() {
     fi
   done
   (( ${#par[@]} )) || return 0
-  warm_cache "$ab" "${par[@]}"
   for h in "${par[@]}"; do
     rm -f "$STATE/block-$h"
     { send_aur "$h"; apply_one "$h" > "$STATE/block-$h.part"; mv "$STATE/block-$h.part" "$STATE/block-$h"; } &
@@ -1407,6 +1418,9 @@ status)
   if [[ -s $SNAPS ]]; then read -r t a d s _ < <(tail -1 "$SNAPS"); echo "approved       ${a:0:7} ${d:0:7} ${s:0:7} $t"; else echo "approved       none yet"; fi
   echo "signing key    $(ssh-keygen -lf "$SIGNKEY.pub" 2>/dev/null | awk '{print $2}')   (the rescue installer asks for its start)"
   repos_report
+  ;;
+warm)        # fill the package cache ahead of the fpush for the archive date of AB (default origin/main), every machine
+  warm_cache "${1:-$(gitr ab rev-parse origin/main)}" "$SELF" "${hosts[@]}"
   ;;
 preflight)   # what an agent runs before telling Ben "fpush is ready": the canary's word on these heads, then pre-flight
   net_wait; canary_line; printf '%s\n' "${SUMMARY[@]}"

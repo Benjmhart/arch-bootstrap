@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# tests/fleet-warm -- tools/fleet warm_cache (fleet-control fleet 39, 2026-12-19): a fill that finished clean for this
+# archive date and these hosts is not repeated (fpush after `fleet warm`); another date, a host not covered, a failed
+# file or the 30-min stop fills again. Offline: stub cache-warm and `on`. Run: tests/fleet-warm
+set -uo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd); S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
+eval "$(sed -n '/^warm_cache() {/,/^}/p' "$here/tools/fleet")"
+STATE=$S/st CACHE_URL=http://cache D=2026-12-17
+gitr() { echo "$D"; }
+on() { echo "pkg-$1 1"; }
+here=$S; printf '#!/bin/sh\ncat > /dev/null; echo run >> %s/runs; cat %s/says\n' "$S" "$S" > "$S/cache-warm"; chmod +x "$S/cache-warm"
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+w() { rm -f "$S/runs"; out=$(warm_cache ab "$@" 2>&1); [[ -n ${DEBUG:-} ]] && echo "$out"; }
+runs() { [[ -f $S/runs ]]; }
+echo "cache warmed: 3 package(s) at $D" > "$S/says"
+w micro beast-arch carbon;  check "first fill runs and is recorded" 'runs && grep -qx "$D micro beast-arch carbon" "$S/st/warmed"'
+w beast-arch carbon;        check "same date, hosts covered: not repeated" '! runs && [[ $out == *"already filled"* ]]'
+w beast-arch surfboard;     check "a host not covered: fills again" 'runs'
+D=2026-12-18; w micro;   check "a new archive date: fills again" 'runs'
+echo "cache warmed: 3 package(s) at $D, 1 file(s) failed: x" > "$S/says"; D=2026-12-19
+w micro;                    check "a failed file: not recorded" 'runs && ! grep -q "^2026-12-19 " "$S/st/warmed"'
+w micro;                    check "...so the next one fills again" 'runs'
+: > "$S/says"; w micro;     check "stopped at the limit: said, not recorded" 'runs && [[ $out == *"30-min limit"* ]] && ! grep -q "^2026-12-19 " "$S/st/warmed"'
+echo "$pass passed, $fail failed"; (( fail == 0 ))

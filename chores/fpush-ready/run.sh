@@ -32,6 +32,12 @@ read -r ab dot <<<"$heads"
 # A canary bookmark (tools/fleet canary_line, Ben 2026-12-18): pre-flight GO on the last pass, not origin's newest.
 bm=$(grep -ao 'BOOKMARK [0-9a-f]* / [0-9a-f]*' <<<"$out" | head -1)
 [[ -n $bm ]] && { read -r _ ab _ dot <<<"$bm"; bm=" (the canary BOOKMARK: origin's newer commits wait for their canary)"; }
+# Pre-flight GO: fill the package cache for these heads now, not in the fpush (Ben 2026-12-19 "proactively before the
+# fpush", fleet 39). Its own user unit, so this look ends at once; a fill still running is left to finish.
+if (( rc == 0 || rc == 2 )) && [[ -z ${FPUSH_READY_NO_WARM:-} ]]; then
+  systemd-run --user --quiet --collect --unit=fleet-warm nice -n 10 "$fleet" warm "$ab" 2>/dev/null \
+    && echo "package cache: filling for ${ab:0:7} (journalctl --user -u fleet-warm)"
+fi
 case $rc in
   0) [[ -n $quiet ]] && { echo "pre-flight GO on ${ab:0:7} / ${dot:0:7}: kept for the next fpush"; exit 0; }
      echo "fpush ready: arch-bootstrap ${ab:0:7}, dotfiles ${dot:0:7}${bm} pass pre-flight on every host and the canary (last fpush failed ${last:+$(jq -r '.finished[0:16] + " " + (.why // "")' <<<"$last")})"; exit 75 ;;
