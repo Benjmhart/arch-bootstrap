@@ -105,6 +105,22 @@ if [ "$role" != submit ]; then
     rpm -q git gcc clang >/dev/null 2>&1 || { dnf install -y -q git gcc clang >/dev/null && said "cloud: git gcc clang" || said "cloud: FAILED dnf install git gcc clang"; }
     # mold: castiron links with it (.cargo/config.toml); only EPEL has it for AlmaLinux 10
     rpm -q mold >/dev/null 2>&1 || { dnf install -y -q epel-release >/dev/null && dnf install -y -q mold >/dev/null && said "cloud: mold (EPEL)" || said "cloud: FAILED dnf install mold (EPEL)"; }
+    # CI here too (Ben 2026-12-19, fleet 82: "yes. set it up use RPM fusion"; castiron only, the repos line's `cloud`):
+    # ci-sandbox's bwrap/pasta/nft; ffmpeg, which castiron's tests run, only from RPM Fusion on EL (needs EPEL + CRB);
+    # mise, which installs castiron's pinned rust/node/deno/pnpm into ~ci, a pinned release checked against its sha256.
+    rpm -q bubblewrap passt nftables >/dev/null 2>&1 || { dnf install -y -q bubblewrap passt nftables >/dev/null && said "cloud: bubblewrap passt nftables" || said "cloud: FAILED dnf install bubblewrap passt nftables"; }
+    if ! rpm -q ffmpeg >/dev/null 2>&1; then
+      dnf config-manager --set-enabled crb >/dev/null 2>&1 || true
+      rpm -q rpmfusion-free-release >/dev/null 2>&1 || dnf install -y -q "https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-$(rpm -E %rhel).noarch.rpm" >/dev/null || said "cloud: FAILED RPM Fusion release"
+      dnf install -y -q ffmpeg >/dev/null && said "cloud: ffmpeg (RPM Fusion)" || said "cloud: FAILED dnf install ffmpeg"
+    fi
+    mv=2026.12.10 msum=9de5b9bcd0b7e06762581ec0294a6b3bca49da30833a63256287a6ef87572470
+    if [ "$(/usr/local/bin/mise --version 2>/dev/null | cut -d' ' -f1)" != "$mv" ]; then
+      t=$(mktemp)
+      curl -fsSL -o "$t" "https://github.com/jdx/mise/releases/download/v$mv/mise-v$mv-linux-x64" && echo "$msum  $t" | sha256sum -c --quiet &&
+        install -m 755 "$t" /usr/local/bin/mise && said "cloud: mise $mv" || said "cloud: mise FAILED (download or checksum)"
+      rm -f "$t"
+    fi
     if [ ! -x "$fjh/.cargo/bin/rustup" ]; then
       u=https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init t=$(mktemp -d)
       curl -fsSL -o "$t/rustup-init" "$u" && curl -fsSL "$u.sha256" | awk '{print $1"  rustup-init"}' > "$t/sum" &&
@@ -181,7 +197,8 @@ POL
   # It takes jobs asked for by name (fleet-run --host NAME sets FleetHostWanted) and Rust jobs (fleet-run sets FleetRust
   # for a cargo command in a repo with a Cargo.toml; Ben 2026-12-14, fleet 82: "Rust jobs automatically"). Nothing else:
   # it has no Godot or ffmpeg, and the negotiator, which prefers hosts with no desk, would send those there to fail.
-  [ -e /etc/condor/cloud-node ] && echo 'START = ($(START)) && ((TARGET.FleetHostWanted =?= FleetHost) || (TARGET.FleetRust =?= true))'
+  # CI jobs too when their repos line says `cloud` (ci-condor +CiCloud; Ben 2026-12-19: castiron).
+  [ -e /etc/condor/cloud-node ] && echo 'START = ($(START)) && ((TARGET.FleetHostWanted =?= FleetHost) || (TARGET.FleetRust =?= true) || (TARGET.CiCloud =?= true))'
   # Ben's sessions may remove any job, CI's included, without sudo (fleet 64, Ben 2026-12-07, option a: agents clear a
   # stuck queue themselves instead of waiting for his `sudo condor_rm`).
   # Where a job goes (fleet 79, Ben 2026-12-11: "prefer idle machines, or where there isn't a user actively working"):
