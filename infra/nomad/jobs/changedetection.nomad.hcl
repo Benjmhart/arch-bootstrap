@@ -32,7 +32,7 @@ job "changedetection" {
         pids_limit   = 512
       }
       env {
-        BASE_URL              = "https://changes.tail3f0ec6.ts.net"
+        BASE_URL              = "https://changes.devproductive.dev"
         PLAYWRIGHT_DRIVER_URL = "ws://127.0.0.1:3000" # the browser task below, same network namespace
       }
       resources {
@@ -61,6 +61,34 @@ job "changedetection" {
       resources {
         cpu        = 1000
         memory = 2048 # hard: one Chrome (MAX_CONCURRENT_CHROME_PROCESSES=1); one Chrome OOMed in 1 GiB (2026-12-17)
+      }
+    }
+    task "cloudflared" {
+      # Public route (fleet 93, Ben 2026-12-19: "Public, behind a login"): https://changes.devproductive.dev through Cloudflare
+      # Tunnel changedetection a3c21791 (remotely managed: ingress set by micro over the API), behind Cloudflare Access (one-time PIN,
+      # Ben's email only; the Access app existed before the DNS name). Connects out only; reaches only this namespace.
+      driver = "docker"
+      lifecycle {
+        hook    = "poststart"
+        sidecar = true
+      }
+      config {
+        image           = "cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254"
+        args            = ["tunnel", "--no-autoupdate", "run"]
+        network_mode    = "container:changedetection-${NOMAD_ALLOC_ID}"
+        readonly_rootfs = true
+        cap_drop        = ["ALL"]
+        security_opt    = ["no-new-privileges"]
+        pids_limit      = 64
+      }
+      template {
+        data        = "{{ with nomadVar \"nomad/jobs/changedetection\" }}TUNNEL_TOKEN={{ .cf_tunnel_token }}{{ end }}"
+        destination = "secrets/cf.env"
+        env         = true
+      }
+      resources {
+        cpu    = 50
+        memory = 64 # RSS 34 MB, peak 48 MB (cal's and umami's on media-center, 2026-12-19)
       }
     }
     task "tailscale" {

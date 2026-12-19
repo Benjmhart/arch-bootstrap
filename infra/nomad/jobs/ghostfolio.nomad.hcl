@@ -109,7 +109,7 @@ job "ghostfolio" {
         REDIS_HOST   = "127.0.0.1"
         REDIS_PORT   = "6379"
         DATABASE_URL = "postgresql://ghostfolio@127.0.0.1:5432/ghostfolio?connect_timeout=300" # waits for postgres
-        ROOT_URL     = "https://ghostfolio.tail3f0ec6.ts.net"
+        ROOT_URL     = "https://ghostfolio.devproductive.dev"
         TZ           = "America/Toronto"
       }
       resources {
@@ -136,6 +136,34 @@ job "ghostfolio" {
       resources {
         cpu    = 100
         memory = 128
+      }
+    }
+    task "cloudflared" {
+      # Public route (fleet 93, Ben 2026-12-19: "Public, behind a login"): https://ghostfolio.devproductive.dev through Cloudflare
+      # Tunnel ghostfolio ad6f4115 (remotely managed: ingress set by micro over the API), behind Cloudflare Access (one-time PIN,
+      # Ben's email only; the Access app existed before the DNS name). Connects out only; reaches only this namespace.
+      driver = "docker"
+      lifecycle {
+        hook    = "poststart"
+        sidecar = true
+      }
+      config {
+        image           = "cloudflare/cloudflared:2026.12.0@sha256:cfe98613e211b393c5dd7dfd7adc4d302a16d87d7601b5f193edf343cc1e0254"
+        args            = ["tunnel", "--no-autoupdate", "run"]
+        network_mode    = "container:postgres-${NOMAD_ALLOC_ID}"
+        readonly_rootfs = true
+        cap_drop        = ["ALL"]
+        security_opt    = ["no-new-privileges"]
+        pids_limit      = 64
+      }
+      template {
+        data        = "{{ with nomadVar \"nomad/jobs/ghostfolio\" }}TUNNEL_TOKEN={{ .cf_tunnel_token }}{{ end }}"
+        destination = "secrets/cf.env"
+        env         = true
+      }
+      resources {
+        cpu    = 50
+        memory = 64 # RSS 34 MB, peak 48 MB (cal's and umami's on media-center, 2026-12-19)
       }
     }
     task "tailscale" {
