@@ -50,3 +50,12 @@ nitrogen              # only: beast-arch,carbon,media-center,micro
 neofetch              # only: beast-arch
 # Rambox: replaced by Zen everywhere (Ben 2026-12-16, fleet 67); it runs every app page without Chromium's sandbox.
 rambox-pro-bin
+# The Haskell swap (fleet 39, Ben 2026-12-19): pandoc-bin and shellcheck-bin (AUR, static) replace pandoc-cli and
+# shellcheck, ghcup's stack replaces pacman's (stage toolchains), and nothing needs the system xmonad: .xinitrc runs the
+# config ~/.xmonad builds with stack, and ~/.local/bin/xmonad (stage xmonad) is the `xmonad` a restart execs. -Rns takes
+# ghc and every haskell-* library only these held. xmobar stays until xmonad.hs stops naming /usr/bin/xmobar.
+pandoc-cli
+shellcheck
+stack
+xmonad-contrib
+xmonad

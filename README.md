@@ -155,13 +155,13 @@ Each pause accepts Enter to continue or `s` to skip that step.
 20-aur         build yay from source first (needs base-devel, from stage 10),
                then the rest of the AUR list, checked with pacman afterwards;
                (Rambox retired 2026-12-16: its old pacman hooks are removed)
-25-toolchains  rustup (stable+nightly), stack, go, nvm+node (pinned), mise + its
+25-toolchains  rustup (stable+nightly), stack (ghcup), go, nvm+node (pinned), mise + its
                declared tools, luarocks, gem, global npm packages, herdr, claude;
                reports binaries it cannot install
 30-dotfiles    bare clone, collision-safe checkout into $HOME, fix repo config
 35-secrets     clone the secrets repo; prompt to unlock the vault; clone wallpapers
 40-session     login shell, NetworkManager, font cache, .xinitrc check
-50-xmonad      stack build + xmonad --recompile  (slow: GHC from scratch)
+50-xmonad      stack build + xmonad --recompile, ~/.local/bin/xmonad (slow: GHC from scratch)
 60-services    enable system daemons (bluetooth/docker/earlyoom/tailscaled),
                sshd, /tmp, login-keyring PAM
 70-obsidian    NEEDS X -- deferred from a TTY, resume from a terminal in X:

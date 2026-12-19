@@ -4,7 +4,7 @@
 # needing X/Wayland/GTK/Qt/Electron, fonts, themes, drivers = out), then by hand: btop/cmake/ffmpeg/vifm/poppler are
 # CLI despite a graphics dep; out on purpose: clipboard tools, gnome-keyring, pipewire/alsa, networkmanager (cloud-init
 # owns networking), YubiKey tools (no USB), dracut (would change the image's initramfs), adsb_deku (radio hardware).
-# Languages: rustup, stack, go, ruby, luarocks, clang, bun here; rust stable, ghcup's ghc+cabal, nvm's node + npm globals
+# Languages: rustup, go, ruby, luarocks, clang, bun here; rust stable, ghcup's ghc+cabal+stack, nvm's node + npm globals
 # are installed as ben in build-in-guest. A smaller server / Proxmox template may come later (Ben).
 # Ben 2026-11-05 added, and nothing else: nix (daemon socket on at boot, nix-command + flakes, as beast-arch's
 # /etc/nix/nix.conf), docker started at boot (the desktop lean profile still turns it off), bun, and from AUR at their
@@ -34,7 +34,6 @@ luarocks
 magic-wormhole
 nix
 ollama
-pandoc-cli
 pastebinit
 patchelf
 pkgconf
@@ -48,10 +47,8 @@ restic
 ripgrep-all
 ruby
 rustup
-shellcheck
 shfmt
 squashfs-tools
-stack
 tealdeer
 texlive-basic
 texlive-fontsrecommended

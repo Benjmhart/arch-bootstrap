@@ -34,6 +34,11 @@ localsend-bin                        f86a6e2fde308378ccf0cccc16299689dc1f16cb
 otf-hasklig                          4284295c6f73dcf3ffd60e00662159eb9a1f0a11
 pacmixer                             138b40fef079b75acc8a812811e2a7fde99cab3b
 pam_rssh                             88dedd0b7b7f1ff2e3f69d357efff676826c4769
+# The Haskell swap (fleet 39, Ben 2026-12-19): static release binaries instead of pandoc-cli and shellcheck, which with
+# stack and xmonad held ~180 haskell-* libraries every Arch upgrade rebuilt and re-registered. Same /usr/bin paths.
+# PKGBUILD read (both): upstream GitHub release tarball + sha256/sha512, package() only copies files; no build step.
+pandoc-bin                           bd03d552bfc328a147f7cd3d196407875e4e98fd
+shellcheck-bin                       093f4987af440a25816424651791e31b44dbe844
 python-elgato-streamdeck             8d104c56189aa8973453605b23a331d31e92a882   # only: beast-arch
 streamdeck-ui                        fd887de11f6eaa3265e2fdc7645712136b3fc640   # only: beast-arch
 # Zen (Firefox-based) replaced Rambox for the chat/social apps (Ben 2026-12-16, fleet 67: Rambox runs its pages unsandboxed).

@@ -1864,11 +1864,30 @@ remove_rambox_hooks() {
 
 # --------------------------------------------------------------------------- 25
 
+# stack from ghcup, not pacman (fleet 39, Ben 2026-12-19): pacman's stack held ~190 haskell-* libraries that every
+# Arch upgrade re-registered. `ghcup install stack` adds no stack hook (only the installer script does), so stack still
+# fetches its own GHC. Linked into ~/.local/bin: non-interactive shells, fpush and beast-arch's X session (PATH
+# ~/.local/bin:/usr/local/bin:/usr/bin, no ~/.ghcup/bin) find it there.
+stack_from_ghcup() {
+  local g=$HOME/.ghcup/bin/ghcup
+  if [[ ! -x $HOME/.ghcup/bin/stack ]]; then
+    [[ -x $g ]] || { warn "no ghcup -- cannot install stack"; return 1; }
+    run "$g" install stack || return 1
+    did "stack $("$HOME/.ghcup/bin/stack" --numeric-version 2>/dev/null) installed by ghcup"
+  fi
+  if [[ $(readlink "$HOME/.local/bin/stack" 2>/dev/null) != "$HOME/.ghcup/bin/stack" ]]; then
+    run mkdir -p "$HOME/.local/bin" && run ln -sfn "$HOME/.ghcup/bin/stack" "$HOME/.local/bin/stack" || return 1
+    did "stack linked into ~/.local/bin (-> ~/.ghcup/bin/stack)"
+  fi
+  have stack || export PATH="$HOME/.local/bin:$PATH"
+  ok "stack $(stack --numeric-version 2>/dev/null) (ghcup)"
+}
+
 stage_toolchains() {
   stage_banner "25 toolchains"
 
-  # rustup / stack / go / ruby / python-pip / luarocks / mise arrive from pacman in
-  # stage 10. What they still need is per-user initialisation. ghcup does not come
+  # rustup / go / ruby / python-pip / luarocks / mise arrive from pacman in
+  # stage 10. What they still need is per-user initialisation. ghcup (and the stack it installs) do not come
   # from pacman; it is installed below.
 
   # stable AND nightly (Ben, 2026-08-24). beast-arch also carries pinned 1.97.1 and
@@ -1909,19 +1928,13 @@ stage_toolchains() {
     warn "rustup missing -- did stage 10 run?"
   fi
 
-  if have stack; then
-    ok "stack present ($(stack --version 2>/dev/null | head -1 | cut -d, -f1))"
-    info "GHC itself is fetched by the xmonad stage's build"
-  else
-    warn "stack missing -- the xmonad stage will fail"
-  fi
-
   # ghcup: GHC and cabal for Haskell work outside xmonad (Ben, 2026-10-01). Not in
   # the Arch repos (only the AUR's ghcup-hs-bin), so the official installer is used,
   # the way nvm is. Non-interactive, it installs the recommended GHC and cabal, and
   # it does NOT edit shell rc files: .zshrc already sources ~/.ghcup/env. NO_STACK
-  # keeps it off stack, which is pacman's. xmonad's build relies on stack fetching
-  # its own GHC (the resolver in ~/.xmonad/stack.yaml, no system-ghc), and ghcup's stack hook would change that.
+  # keeps the installer from setting up stack with its hook: xmonad's build relies on stack fetching its own GHC (the
+  # resolver in ~/.xmonad/stack.yaml, no system-ghc), and ghcup's stack hook would change that. stack_from_ghcup
+  # installs stack itself, without the hook.
   if [[ -x $HOME/.ghcup/bin/ghc && -x $HOME/.ghcup/bin/cabal ]]; then
     ok "ghcup: ghc $("$HOME/.ghcup/bin/ghc" --numeric-version) and cabal $("$HOME/.ghcup/bin/cabal" --numeric-version) present"
   else
@@ -1931,6 +1944,7 @@ stage_toolchains() {
       bash -c "set -o pipefail; curl --proto '=https' --tlsv1.2 -sSf https://get-ghcup.haskell.org | sh"
     did "ghcup installed (ghc + cabal)"
   fi
+  stack_from_ghcup || warn "stack missing -- the xmonad stage will fail"
 
   have go && ok "go present ($(go version))" || warn "go missing"
 
@@ -4032,7 +4046,7 @@ xmonad_restart_running() {
   pid=$(pgrep -u "$USER" -o -x xmonad-x86_64-l) || { info "no xmonad running -- the next login starts the new one"; return 0; }
   (( DRY_RUN )) && { info "(dry run) would restart xmonad (pid $pid)"; return 0; }
   env=$(tr '\0' '\n' < "/proc/$pid/environ" | grep -E '^(DISPLAY|XAUTHORITY)=') || { warn "xmonad pid $pid has no DISPLAY -- restart it by hand (mod-q)"; return 0; }
-  if env $env xmonad --restart; then
+  if env $env "$HOME/.local/bin/xmonad" --restart; then
     did "running xmonad restarted in place (pid $pid)"
     handy_restart_running
   else
@@ -4085,7 +4099,8 @@ stage_xmonad() {
     info "$XMONAD_DIR not present -- skipping (not an xmonad setup, or dotfiles not checked out)"
     return 0
   fi
-  have stack || die "stack missing -- run the toolchains stage first"
+  stack_from_ghcup || die "stack missing -- run the toolchains stage first"
+  xmonad_on_path
 
   warn "this stage is SLOW. The resolver pins a specific GHC, which stack downloads"
   warn "and builds against from scratch -- budget 20-40 minutes on a cold cache."
@@ -4139,16 +4154,30 @@ stage_xmonad() {
   ( cd "$XMONAD_DIR" && stack build "${jobs[@]}" )
   did "xmonad config project compiled"
 
-  if have xmonad; then
-    if ( cd "$XMONAD_DIR" && xmonad --recompile ); then
-      did "xmonad --recompile clean"
-      xmonad_restart_running
-    else
-      warn "recompile failed -- see $XMONAD_DIR/xmonad.errors"
-      return 1
-    fi
+  # The compiled config does --recompile itself (it runs ./build); before the first build there is none, and ./build
+  # with the binary's path is what --recompile runs.
+  if ( cd "$XMONAD_DIR" && if [[ -x $built ]]; then "$built" --recompile; else ./build "$built"; fi ); then
+    did "xmonad --recompile clean"
+    xmonad_restart_running
   else
-    warn "xmonad binary not on PATH yet; recompile after the next login"
+    warn "recompile failed -- see $XMONAD_DIR/xmonad.errors"
+    return 1
+  fi
+}
+
+# `xmonad` on PATH without the system package (fleet 39, Ben 2026-12-19): a restart (`--restart`, mod-q, fpush's bar
+# reload) makes the running xmonad exec "xmonad" from its PATH (xmonad 0.18 Main.hs: restart "xmonad" True), and
+# .xinitrc falls back to it. /usr/bin/xmonad recompiled before every such exec; this runs the compiled config directly,
+# as .xinitrc does at login. ~/.local/bin is on every host's X session PATH (beast-arch's is ~/.local/bin:/usr/bin...).
+xmonad_on_path() {
+  local w=$HOME/.local/bin/xmonad body
+  body=$'#!/bin/sh\n# arch-bootstrap stage xmonad: the config ~/.xmonad compiles, in place of the system xmonad package\nexec "$HOME/.xmonad/xmonad-$(uname -m)-linux" "$@"'
+  [[ -f $w && $(<"$w") == "$body" && -x $w ]] && return 0
+  if (( DRY_RUN )); then info "(dry run) would write $w"; return 0; fi
+  if mkdir -p "${w%/*}" && printf '%s\n' "$body" > "$w" && chmod 755 "$w"; then
+    did "wrote $w (runs ~/.xmonad's compiled config)"
+  else
+    warn "could not write $w: a restart finds no xmonad"
   fi
 }
 

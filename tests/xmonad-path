@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# tests/xmonad-path: without the system xmonad and stack (fleet 39), bootstrap's xmonad_on_path puts an `xmonad` in
+# ~/.local/bin that runs ~/.xmonad's compiled config, and stack_from_ghcup links ghcup's stack there.
+# shellcheck disable=SC2016,SC2034,SC2329  # checks are eval strings; the stubs are called by the functions under test
+set -u
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+b=$(dirname "$0")/../bootstrap.sh
+eval "$(awk '/^(xmonad_on_path|stack_from_ghcup)\(\) \{/,/^}/' "$b")"
+HOME=$t; DRY_RUN=0; n=0; did() { n=$((n+1)); }; ok() { :; }; warn() { echo "warn $*"; }; info() { :; }; run() { "$@"; }; have() { command -v "$1" >/dev/null; }
+mkdir -p "$t/.xmonad" "$t/.ghcup/bin"
+printf '#!/bin/sh\necho "config $*"\n' > "$t/.xmonad/xmonad-$(uname -m)-linux"
+printf '#!/bin/sh\necho "ghcup $*"; printf "#!/bin/sh\\necho 3.11.1\\n" > "%s"; chmod +x "%s"\n' "$t/.ghcup/bin/stack" "$t/.ghcup/bin/stack" > "$t/.ghcup/bin/ghcup"
+chmod +x "$t/.xmonad/xmonad-$(uname -m)-linux" "$t/.ghcup/bin/ghcup"
+bad=0
+check() { if eval "$2"; then echo "pass  $1"; else echo "FAIL  $1"; bad=1; fi; }
+xmonad_on_path
+check "wrapper runs the compiled config, args passed"   '[[ $("$t/.local/bin/xmonad" --restart) == "config --restart" ]]'
+n=0; xmonad_on_path
+check "...a second run writes nothing"                  '(( n == 0 ))'
+out=$(stack_from_ghcup)
+check "stack: ghcup installs it, linked into ~/.local/bin" '[[ $out == "ghcup install stack" && $(readlink "$t/.local/bin/stack") == "$t/.ghcup/bin/stack" ]]'
+n=0; out=$(stack_from_ghcup; echo "n=$n")
+check "...present: nothing installed or linked again"    '[[ $out == "n=0" ]]'
+exit $bad

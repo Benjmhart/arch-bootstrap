@@ -105,7 +105,6 @@ openbsd-netcat
 openssh
 pacman-contrib
 pam-u2f
-pandoc-cli
 pango
 papirus-icon-theme
 passt                # only: beast-arch, surfboard, carbon   # pasta: each condor CI job (ci-runner-job) and each workbench in its own network namespace, host loopback out of reach (beast-arch 161, dotfiles bench)
@@ -137,13 +136,11 @@ ruby
 rustup
 sccache
 cargo-sweep           # chores/build-prune trims target/ dirs by artifact age (station-maintenance fleet 66)
-shellcheck
 shfmt
 signal-desktop   # not: media-center
 slurp
 smartmontools
 squashfs-tools
-stack
 stalonetray
 starship
 sway
@@ -203,8 +200,6 @@ xdg-desktop-portal-wlr
 xdotool
 xorg-xprop           # keybind-find reads the focused window with it
 xmobar
-xmonad
-xmonad-contrib
 xorg-server
 xorg-server-xvfb     # off-screen X: agents open and screenshot GUI changes without taking the screen (Ben 2026-11-08)
 vulkan-swrast        # not: micro, media-center # lavapipe: Godot forward_plus (Vulkan) under xvfb for agent captures; a real display still picks the GPU (game-dev, 2026-12-10)
