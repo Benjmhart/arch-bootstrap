@@ -139,8 +139,9 @@ def ci_mem(repo, labels):
     5860 -> 2931 MB and its frontend Tests step then hit the cgroup limit, clusters 8928/8937, 2026-12-17).
     Only jobs with CiMemRule 2 (2026-12-19, fleet 64): MemoryUsage counts reclaimable page cache, so its 1.5x climbed to
     the slot (dungeon-smash 12288 for 3 GB of real use), and the holds before then were the sandbox's tmpfs home, not
-    the build. Until a repo has one such job, the old MemoryUsage rule stands (no jump to 12288 meanwhile)."""
-    for use, rule in (("CiMemPeakMB", "CiMemRule =?= 2"), ("MemoryUsage", "CiMemRule =?= undefined")):
+    the build. Until a repo has one such job, the old MemoryUsage rule over all its jobs stands (no jump to 12288);
+    GitLab jobs (ci-gitlab-job runs no sampler) and runners that found no job stay on it (2026-12-19)."""
+    for use, rule in (("CiMemPeakMB", "CiMemRule =?= 2"), ("MemoryUsage", "true")):
         out = ""
         for cmd in (["condor_history", "-limit", "200"], ["condor_q", "-allusers"]):
             try:
