@@ -1478,7 +1478,7 @@ warm)        # fill the package cache ahead of the fpush, every machine: for the
       [[ -x $here/aur-prebuild ]] && { mkdir -p "$STATE"; [[ -f $STATE/aur-mark-pre ]] || touch "$STATE/aur-mark-pre"; "$here/aur-prebuild" "$f"; }; }
   rm -f "$f"
   ;;
-canary)   # `fleet canary now`: the canary on origin's heads now, without its 30 min settle (Ben 2026-12-19, fleet 39)
+canary)   # `fleet canary now`: the canary on origin's heads now, without its 15 min settle (Ben 2026-12-19, fleet 39)
   [[ ${1:-} == now ]] || die "usage: fleet canary now"
   h=${FLEET_CANARY_HOST:-beast-arch}
   pre_run "$h" 'mkdir -p ~/.local/state/fleet && touch ~/.local/state/fleet/canary-now && systemctl --user start --no-block chore@canary.service' \
@@ -1489,7 +1489,7 @@ preflight)   # what an agent runs before telling Ben "fpush is ready": the canar
   net_wait; canary_line; printf '%s\n' "${SUMMARY[@]}"
   [[ -z ${CANARY_BLOCK:-} ]] || { nogo "$CANARY_BLOCK"; exit 1; }
   preflight || exit 1
-  [[ ${SUMMARY[*]} == *"pass at "*"for exactly these heads"* ]] || { attn "not ready: the canary has not passed these heads yet (it runs ~30 min after the last push; fleet preflight again then)"; exit 2; }
+  [[ ${SUMMARY[*]} == *"pass at "*"for exactly these heads"* ]] || { attn "not ready: the canary has not passed these heads yet (it runs ~15 min after the last push; fleet preflight again then)"; exit 2; }
   ok "ready: fpush can go"; exit 0
   ;;
 push)
@@ -1508,7 +1508,7 @@ push)
   canary_line
   if [[ ${CANARY_BLOCK:-} && -z ${stages[*]:-} ]]; then
     record_deploy fpush "$started" "$(gitr ab rev-parse origin/main)" "$(gitr dot rev-parse origin/master)" "$(gitr sec rev-parse HEAD)" "canary FAIL"
-    die "$CANARY_BLOCK: nothing applied. Fix and push; the canary reruns 30 min after the last push"; fi
+    die "$CANARY_BLOCK: nothing applied. Fix and push; the canary reruns 15 min after the last push"; fi
   # The review first, then the password and the touch, in one sitting with nothing to wait for after them (Ben
   # 2026-12-18, fleet 39, replacing 12-09's credentials-first: the review used to wait ~50 s behind them).
   stamp date; bump_date

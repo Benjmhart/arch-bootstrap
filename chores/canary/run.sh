@@ -4,9 +4,11 @@
 # guest (station-maintenance fleet 11; Ben 2026-11-10). Result: ~/.local/state/fleet/canary, one line
 # "<ab> <dot> <time> pass|FAIL <log>", which fleet-apply's `canary` request hands to fleet push. Log in $OPS.
 # Every 15 min it looks; it runs once origin's heads differ from the last tested and the newest commit on either is
-# CANARY_SETTLE_MIN (30) old, so a burst of pushes is tested once. Two fpushes a day made the nightly run test what had
+# CANARY_SETTLE_MIN (15; Ben 2026-12-19, was 30) old, so a burst of pushes is tested once. Two fpushes a day made the nightly run test what had
 # already shipped (Ben 2026-12-08: "re-think how we do canaries"; fleet-control fleet 39). Same heads: a pass is not
 # rerun, a FAIL or HUNG is retried after 12 h. A passing canary becomes the next one's baseline (tests/rehearse-install).
+# Heads pushed while a run is going are queued, never interrupt it (fleet-control fleet 39, 2026-12-19; Ben left the
+# choice to the agents): a finished pass is a bookmark fpush can ship, and the next 15-min look tests the newer heads.
 # At nice 19 / idle I/O: beast-arch is Ben's desk machine, and these runs now come in the day.
 # Exit 75 (notify) on FAIL or when there is no provisioned guest.
 # The guest: ~/.cache/vm-rehearsal/uefi-virtio, made once by `tests/rehearse-install install` then `... provision`.
@@ -24,7 +26,7 @@ if [[ -f $state ]] && read -r lab ldot lt lres _ < "$state" && [[ $lab == "$ab" 
   rm -f "$state-now"; echo "canary: nothing new since $lt ($lres for ${ab:0:7} / ${dot:0:7})"; exit 0
 fi
 ta=$(git -C "$repo" log -1 --format=%ct "$ab") td=$(git --git-dir="$HOME/.dot" log -1 --format=%ct "$dot")
-wait_s=$(( (ta > td ? ta : td) + ${CANARY_SETTLE_MIN:-30} * 60 - $(date +%s) ))
+wait_s=$(( (ta > td ? ta : td) + ${CANARY_SETTLE_MIN:-15} * 60 - $(date +%s) ))
 # The settle never holds a run more than CANARY_SETTLE_MAX_MIN (60) after the first commit it has not tested: a steady
 # stream of agent pushes kept resetting it (2026-12-18: no run 13:02-14:45). Ben 2026-12-18 (fleet 39 Q4).
 first=$( { git -C "$repo" log --format=%ct "${lab:+$lab..}$ab" 2>/dev/null | tail -1

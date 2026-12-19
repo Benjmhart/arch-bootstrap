@@ -74,4 +74,6 @@ touch "$S/st/canary-now"
 r;                 check "fleet canary now: the flag skips the settle once, then is gone" 'ran && [[ $rc == 0 && ! -e $S/st/canary-now ]]'
 touch "$S/st/canary-now"
 r;                 check "canary now on heads already passed: no run, flag cleared" '! ran && [[ ! -e $S/st/canary-now ]]'
+t20=$(( $(date +%s) - 1200 )); GIT_COMMITTER_DATE="@$t20 +0000" g commit -q --allow-empty -m m; g push -q origin main
+r;                 check "a push 20 min old runs (settle 15 min since 2026-12-19)" 'ran && [[ $out != *"waiting"* ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))
