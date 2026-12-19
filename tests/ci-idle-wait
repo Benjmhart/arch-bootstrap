@@ -16,3 +16,10 @@ out=$(PATH=$t/bin:$PATH bash -c '. lib/ops.sh; ci_idle_wait' 2>&1)
 printf '#!/bin/bash\nexit 1\n' > "$t/bin/fleet-docker"
 out=$(PATH=$t/bin:$PATH bash -c '. lib/ops.sh; ci_idle_wait' 2>&1); rc=$?
 [[ $rc != 0 && $out == *"can't list docker"* ]] && echo "ok: no docker access refuses" || { echo "FAIL no-access: rc=$rc $out"; exit 1; }
+# fleet-reboot ships its functions to each host with `declare -f`: the list must hold every helper they call
+# (Ben's 12-19 reboot: _ci_containers was missing, "can't list docker containers as root").
+cp "$t/bin/docker" "$t/bin/fleet-docker"; echo 9 > "$t/n"
+list=$(grep -o 'declare -f [^)]*ci_idle_wait' tools/fleet-reboot | sed 's/declare -f //')
+fn=$(bash -c ". lib/ops.sh; declare -f $list")
+out=$(PATH=$t/bin:$PATH bash -c "$fn; ci_idle_wait" 2>&1); rc=$?
+[[ $rc == 0 ]] && echo "ok: fleet-reboot's shipped functions run alone" || { echo "FAIL shipped: rc=$rc $out"; exit 1; }

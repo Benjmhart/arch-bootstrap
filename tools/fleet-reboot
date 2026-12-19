@@ -202,7 +202,7 @@ if [[ " ${HOSTS[*]} " == *" $CM "* ]]; then
 fi
 
 step "CI: no job running on any machine (ci_idle_wait; as root where docker needs it)"
-CIFN="$(declare -f ok attn fail ci_jobs ci_idle_wait)"
+CIFN="$(declare -f ok attn fail _ci_containers ci_jobs ci_idle_wait)"
 for h in "${HOSTS[@]}"; do
   if (( DRY )); then
     j=$(r "$h" "bash -c $(printf '%q' "$CIFN; ci_jobs")" 2>/dev/null); rc=$?
