@@ -6877,6 +6877,13 @@ setup_opensnitch() {
     fi
     did "opensnitch: UI keeps its connection log on disk, 30 days ($ui)"
   fi
+  # No notifications (Ben 2026-12-19, fleet-control: "the opensnitch alerts are very annoying"): with pop-ups off,
+  # opensnitch-ui 1.7 raises an "allow action applied" notification for every new connection instead. The log and the
+  # weekly review stay; only the notifications go.
+  if [[ -e $ui ]] && ! grep -q '^\[notifications\]' "$ui"; then
+    (( DRY_RUN )) || printf '\n[notifications]\nenabled=false\n' >>"$ui"
+    did "opensnitch: UI notifications off ($ui; restart opensnitch-ui to apply)"
+  fi
   # 2 days, not 30: the log grew 440 MB a day on beast-arch (2026-12-19). chores/opensnitch-review keeps what each program
   # reached in a small file of its own, daily, so the UI's database is only the raw feed.
   if [[ -e $ui ]] && grep -q '^max_days=30$' "$ui"; then
