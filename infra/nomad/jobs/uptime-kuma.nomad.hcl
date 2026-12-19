@@ -247,9 +247,11 @@ job "uptime-kuma" {
       }
 
       template {
-        # CI heartbeat (Ben 2026-12-18): arch-bootstrap chores/ci-dead pushes up/down every 15 min from beast-arch.
+        # CI heartbeat (Ben 2026-12-18): arch-bootstrap chores/ci-dead pushes up/down every 15 min from beast-arch
+        # (its URL in beast-arch's ~/.config/fleet/ci-push; token = Nomad var nomad/jobs/uptime-kuma ci_push_token).
         data        = <<-JSON
-          {"type": "push", "name": "CI", "push_token": "dc9a12b3d3f80dd8e7d58459", "interval": 1800,
+          {"type": "push", "name": "CI", "interval": 1800,
+           "push_token": "{{ with nomadVar "nomad/jobs/uptime-kuma" }}{{ .ci_push_token }}{{ end }}",
            "notification_id_list": {"1": true} }
         JSON
         destination = "local/monitors/ci.json"

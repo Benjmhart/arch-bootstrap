@@ -9,8 +9,10 @@
 # its counts: with them, 2026-12-18 20:45-21:55 notified every 15 min for one outage.
 # Each run also pushes the verdict to Uptime Kuma's push monitor "CI" (infra/nomad/jobs/uptime-kuma.nomad.hcl), which
 # alerts through Kuma's ntfy like every service; no push for 30 min (beast-arch down, this timer dead) is down too.
-# The token is in this public repo on purpose: the endpoint is tailnet-only, and a forged push can only hide one alert.
-KUMA_PUSH=${KUMA_PUSH:-https://status.tail3f0ec6.ts.net/api/push/dc9a12b3d3f80dd8e7d58459}
+# Its push URL is in a host-only file (~/.config/fleet/ci-push, mode 600, not in the dotfiles): the token sits in Nomad
+# variable nomad/jobs/uptime-kuma (ci_push_token), never in this public repo, where anyone could push "up" over an
+# outage (fleet-control, 2026-12-18; the first token, in 63ad4d3, is burnt). No file: no push, said in the output.
+KUMA_PUSH=${KUMA_PUSH:-$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/fleet/ci-push" 2>/dev/null || true)}
 set -euo pipefail
 last=${XDG_STATE_HOME:-$HOME/.local/state}/chores/ci-dead.last
 bad= why=
@@ -28,8 +30,9 @@ else
   fi
 fi
 st=up; [[ -z $bad ]] || st=down
-curl -fsS -m 15 -o /dev/null -G "$KUMA_PUSH" --data-urlencode "status=$st" --data-urlencode "msg=${bad:-ok}${why:+ ($why)}" ||
-  echo "could not reach Kuma's push monitor (it goes down by itself after 30 min)"
+if [[ -z $KUMA_PUSH ]]; then echo "no ~/.config/fleet/ci-push: Kuma's CI monitor not pushed"
+else curl -fsS -m 15 -o /dev/null -G "$KUMA_PUSH" --data-urlencode "status=$st" --data-urlencode "msg=${bad:-ok}${why:+ ($why)}" ||
+  echo "could not reach Kuma's push monitor (it goes down by itself after 30 min)"; fi
 was=$(cat "$last" 2>/dev/null || true)
 echo "$bad" > "$last"
 if [[ $bad != "$was" ]]; then
