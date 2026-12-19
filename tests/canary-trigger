@@ -53,6 +53,12 @@ mkdir -p "$S/ab/tools" "$S/ab/infra/nomad/jobs"; echo 'job "j" {}' > "$S/ab/infr
 printf '#!/bin/sh\necho "smoked $*" >> %s/ran; echo "FAIL j: bad"; exit 1\n' "$S" > "$S/ab/tools/nomad-smoke"; chmod +x "$S/ab/tools/nomad-smoke"
 g add tools infra; g commit -q -m f; g push -q origin main
 r CANARY_SETTLE_MIN=0; check "a changed Nomad job is smoked; its FAIL is advisory, the canary passes" 'grep -q "^smoked infra/nomad/jobs/j.nomad.hcl$" "$S/ran" && [[ $rc == 0 && $out == *"ADVISORY FAIL j: bad"* ]]'
+g commit -q --allow-empty -m f2; g push -q origin main
+r CANARY_SETTLE_MIN=0; check "a job that failed its smoke is smoked again, unchanged (fpush skips it until it passes)" 'grep -q "^smoked infra/nomad/jobs/j.nomad.hcl$" "$S/ran"'
+printf '#!/bin/sh\necho "smoked $*" >> %s/ran; echo "ok   j"\n' "$S" > "$S/ab/tools/nomad-smoke"; g add tools; g commit -q -m f3; g push -q origin main
+r CANARY_SETTLE_MIN=0; check "  ... until it passes" 'grep -q "^smoked" "$S/ran"'
+g commit -q --allow-empty -m f4; g push -q origin main
+r CANARY_SETTLE_MIN=0; check "  ... then not again" '! grep -q "^smoked" "$S/ran"'
 roles() { grep '^ran ' "$S/ran" | cut -d' ' -f2 | xargs; }
 g commit -q --allow-empty -m h; g push -q origin main
 r CANARY_SETTLE_MIN=0; check "no stage beyond the defaults changed: micro's role only" '[[ $rc == 0 && $(roles) == micro ]]'

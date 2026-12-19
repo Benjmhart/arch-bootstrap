@@ -907,6 +907,16 @@ NOMAD_DOCKER_KEYS="image image_pull_timeout args auth auth_soft_fail command cgr
   memory_hard_limit network_aliases network_mode oom_score_adj pid_mode ports port_map security_opt shm_size storage_opt
   tty uts_mode userns_mode volumes volume_driver work_dir mount mounts devices cap_add cap_drop cpu_hard_limit
   cpu_cfs_period advertise_ipv6_address readonly_rootfs runtime pids_limit"
+# smoke_failed AB: the Nomad jobs whose smoke test failed in the canary run that passed exactly AB (its log's
+# "ADVISORY FAIL <job>:" lines; chores/canary). fpush leaves them at their running version (Ben 2026-12-19, fleet 39:
+# one bad job no longer fails the push). "nomad-smoke:" (the dev agent never started) names no job: nothing skipped.
+smoke_failed() {
+  [[ -n $1 ]] || return 0
+  pre_run "${FLEET_CANARY_HOST:-beast-arch}" "for s in ~/.local/state/fleet/canary ~/.local/state/fleet/canary-pass; do
+      read -r a _ _ r l _ < \$s 2>/dev/null || continue
+      [ \"\$a\" = '$1' ] && [ \"\$r\" = pass ] && { sed -n 's/^ADVISORY FAIL \\([A-Za-z0-9_.-]*\\):.*/\\1/p' \"\$l\" | grep -vx nomad-smoke; break; }
+    done" | sort -u | xargs
+}
 nomad_jobs() {
   local dir=${1:-$(dirname "$here")/infra/nomad/jobs} mode=${2:-deploy} tok=$SECRETS/nomad/micro.token ca=$SECRETS/nomad/ca.pem
   local f s api= j id d out n=0 msg bad=0 v st i kmaint= down= wait=${FLEET_NOMAD_WAIT:-600}; local -a pending=() restart=()
@@ -927,8 +937,13 @@ nomad_jobs() {
       nq operator/scheduler/configuration x | jq -e .Updated >/dev/null 2>&1 && echo "nomad: memory oversubscription turned off" ||
       echo "nomad: ❌ could not turn off memory oversubscription"
   fi
+  local skip=""   # only for this checkout's own jobs: a rollback's archived jobs go back as they are
+  [[ $mode != check && -z ${1:-} ]] && skip=" $(smoke_failed "$(git -C "$(dirname "$here")" rev-parse HEAD 2>/dev/null)") "
   for f in "$dir"/*.nomad.hcl; do
     [[ -e $f ]] || continue
+    if [[ $skip == *" $(basename "$f" .nomad.hcl) "* ]]; then
+      printf '%-18s ⚠️  not deployed: its smoke test failed in the canary (log on %s); the running version stays\n' \
+        "$(basename "$f" .nomad.hcl)" "${FLEET_CANARY_HOST:-beast-arch}"; continue; fi
     if ! j=$(jq -Rs '{JobHCL: ., Canonicalize: true}' "$f" | nq jobs/parse x) || ! id=$(jq -er .ID <<<"$j" 2>/dev/null); then
       msg="$(basename "$f" .nomad.hcl) does not parse: $(head -c 200 <<<"$j")"
       if [[ $mode == check ]]; then OPS_WARN+=("nomad: $msg -- fpush will not submit it"); attn "${OPS_WARN[-1]}"

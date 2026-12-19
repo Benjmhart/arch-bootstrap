@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# tests/smoke-skip -- tools/fleet smoke_failed (fleet-control fleet 39, 2026-12-19): the jobs fpush leaves at their
+# running version are the ADVISORY FAILs of the canary run that passed exactly the pushed heads; none for other heads,
+# a FAIL run, or "nomad-smoke:" (the dev agent never started).
+set -u
+cd "$(dirname "$0")/.." || exit 1
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; mkdir -p "$t/.local/state/fleet"; st=$t/.local/state/fleet
+printf 'ADVISORY FAIL ghostfolio: redis exited\nADVISORY FAIL monica: bad\nok   mealie\n' > "$t/pass.log"
+printf 'ADVISORY FAIL nomad-smoke: the dev agent did not start\n' > "$t/agent.log"
+pass=0 fail=0
+check() { if [[ $2 == "$3" ]]; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1: got '$2'"; fi; }
+sf() { HOME=$t SELF=beast-arch FLEET_CANARY_HOST=beast-arch bash -c ". <(sed -n '/^pre_run()/,/fi; }/p;/^smoke_failed()/,/^}/p' tools/fleet); smoke_failed $1"; }
+echo "AAA DDD 2026-12-19T13:00 pass $t/pass.log" > "$st/canary-pass"; echo "BBB DDD 2026-12-19T14:00 FAIL $t/pass.log" > "$st/canary"
+check "the bookmark's pass: its failed jobs" "$(sf AAA)" "ghostfolio monica"
+check "heads whose canary FAILed: none (fpush would not ship them)" "$(sf BBB)" ""
+check "heads the canary never passed: none" "$(sf CCC)" ""
+echo "CCC DDD 2026-12-19T15:00 pass $t/agent.log" > "$st/canary"
+check "the dev agent never started: no job skipped" "$(sf CCC)" ""
+echo "$pass passed, $fail failed"; (( fail == 0 ))

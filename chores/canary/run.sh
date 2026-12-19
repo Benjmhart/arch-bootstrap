@@ -34,6 +34,8 @@ first=$( { git -C "$repo" log --format=%ct "${lab:+$lab..}$ab" 2>/dev/null | tai
 [[ -f $state-now ]] && { rm -f "$state-now"; wait_s=0; }
 (( wait_s <= 0 )) || { echo "canary: new heads, waiting $(( wait_s / 60 + 1 )) min more for pushes to settle"; exit 0; }
 mkdir -p "$OPS" "$(dirname "$state")"
+# The last pass's failed Nomad jobs (below), read before this run's log can overwrite it (same minute, same name).
+prevfail=$(sed -n 's#^ADVISORY FAIL \([A-Za-z0-9_.-]*\):.*#infra/nomad/jobs/\1.nomad.hcl#p' "$(cut -d' ' -f5 "$state-pass" 2>/dev/null)" 2>/dev/null)
 log=$OPS/$(uname -n)-canary-$(date +%F-%H%M).log
 # The harness from the commit under test, not this live checkout (Ben 2026-12-16, fleet-control fleet 39): a fix to the
 # canary's own guest trim reached this checkout only with an fpush, which the failing canary blocked (12-15, 12-16).
@@ -61,9 +63,13 @@ fr=$(mktemp); git --git-dir="$HOME/.dot" show "$dot:.local/bin/fleet-run" > "$fr
 echo "== tests/fleet-run" >> "$log"; "$src/tests/fleet-run" "$fr" >> "$log" 2>&1; frc=$?; rm -f "$fr"
 (( frc && frc != 75 )) && { echo "FAIL tests/fleet-run (rc $frc)" >> "$log"; rc=1; }
 # Nomad jobs changed since the last pass, each started in a throwaway dev agent (tools/nomad-smoke; Ben 2026-12-18,
-# fleet 39 Q2). Advisory: an "ADVISORY FAIL" line in the log, not a canary FAIL, until Ben makes it count.
+# fleet 39 Q2). Advisory: an "ADVISORY FAIL" line in the log, not a canary FAIL; fpush skips that job (tools/fleet
+# smoke_failed).
 pab=$(cut -d' ' -f1 "$state-pass" 2>/dev/null)
-mapfile -t jobs < <(git -C "$repo" diff --name-only --diff-filter=d "${pab:-$ab~1}" "$ab" -- 'infra/nomad/jobs/*.nomad.hcl' 2>/dev/null)
+# ... and every job that failed in the last pass's smoke and still exists: fpush does not deploy a job that failed here
+# (Ben 2026-12-19, fleet 39), so it is smoked again until it passes, changed or not.
+mapfile -t jobs < <({ git -C "$repo" diff --name-only --diff-filter=d "${pab:-$ab~1}" "$ab" -- 'infra/nomad/jobs/*.nomad.hcl' 2>/dev/null
+  for f in $prevfail; do git -C "$repo" cat-file -e "$ab:$f" 2>/dev/null && echo "$f"; done; } | sort -u)
 if (( ${#jobs[@]} )) && [[ -x $src/tools/nomad-smoke ]]; then
   echo "== tools/nomad-smoke ${jobs[*]##*/}" >> "$log"
   (cd "$src" && "$src/tools/nomad-smoke" "${jobs[@]}") 2>&1 | sed 's/^FAIL/ADVISORY FAIL/' >> "$log"
