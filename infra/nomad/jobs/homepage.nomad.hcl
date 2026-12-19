@@ -81,6 +81,9 @@ job "homepage" {
               - Ghostfolio:
                   href: https://ghostfolio.tail3f0ec6.ts.net
                   description: net worth and holdings
+              - Monica:
+                  href: https://monica.tail3f0ec6.ts.net
+                  description: people: contacts, notes, reminders
               - Navidrome:
                   href: https://music.tail3f0ec6.ts.net
                   description: music (trial)
