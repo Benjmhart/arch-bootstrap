@@ -223,6 +223,11 @@ PROFILES="${PROFILES:-}"
 # grant these hosts tcp:9129 to media-center. Empty PKG_CACHE_URL turns it off.
 PKG_CACHE_URL="${PKG_CACHE_URL-http://media-center:9129/repo/archive}"
 PKG_CACHE_HOSTS="${PKG_CACHE_HOSTS-micro beast-arch carbon media-center surfboard}"
+# pacoloco's second repo "mirror" = a regular Arch mirror (Ben 2026-12-19, fleet-control fleet 39): the archive crawled
+# (~25 s a file, 2026-12-19), a mirror serves the same file while its version is current. The clients name it as a
+# CacheServer (package files only, never the databases, so the archive date still decides every version; a 404 moves
+# on to the archive). Empty: no mirror repo, no CacheServer.
+PKG_MIRROR_URL="${PKG_MIRROR_URL-https://geo.mirror.pkgbuild.com}"
 
 BOOTSTRAP_CONFIG="${BOOTSTRAP_CONFIG:-$SCRIPT_DIR/bootstrap.conf}"
 
@@ -1153,7 +1158,8 @@ Server = ${ARCHIVE_URL:-https://archive.archlinux.org/repos}/${date//-//}/\$repo
   # fetches each package from the same archive URL once and serves the rest. Same files, same signatures. When it is
   # off or unreachable pacman moves on to the archive line (after 3 failures it skips the cache for that run).
   if [[ -n $PKG_CACHE_URL && " $PKG_CACHE_HOSTS " == *" $(uname -n) "* ]]; then
-    want="${want%Server = *}Server = $PKG_CACHE_URL/${date//-//}/\$repo/os/\$arch
+    want="${want%Server = *}${PKG_MIRROR_URL:+CacheServer = ${PKG_CACHE_URL%/*}/mirror/\$repo/os/\$arch
+}Server = $PKG_CACHE_URL/${date//-//}/\$repo/os/\$arch
 ${want##*$'\n'}"
   fi
   if [[ "$(cat /etc/pacman.d/mirrorlist 2>/dev/null)" == "$want" ]]; then
@@ -7929,7 +7935,9 @@ download_timeout: 3600
 purge_files_after: 2592000
 repos:
   archive:
-    url: https://archive.archlinux.org/repos" "pacoloco config (the archive, for the home machines)"; then
+    url: https://archive.archlinux.org/repos${PKG_MIRROR_URL:+
+  mirror:
+    url: $PKG_MIRROR_URL}" "pacoloco config (the archive, and a mirror for current files)"; then
     restart=1
   fi
   if (( restart )); then

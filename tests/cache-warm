@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# tests/cache-warm -- tools/cache-warm (fleet-control fleet 39, 2026-12-19): a package whose file the mirror's current db
+# names is fetched through pacoloco's "mirror" repo, any other through the archive date; with no mirror repo, all from
+# the archive as before; a package already at its version is not fetched. Offline: a local HTTP server stands in for
+# pacoloco. Run: tests/cache-warm
+set -uo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd); S=$(mktemp -d); trap 'kill $srv 2>/dev/null; rm -rf "$S"' EXIT
+mkdb() {   # mkdb DIR REPO name=version ...: a pacman sync db with those packages
+  local d=$1 r=$2 t; shift 2; t=$(mktemp -d)
+  for p in "$@"; do n=${p%%=*} v=${p#*=}; mkdir -p "$t/$n-$v"
+    printf '%%FILENAME%%\n%s-%s-x86_64.pkg.tar.zst\n\n%%NAME%%\n%s\n\n%%VERSION%%\n%s\n' "$n" "$v" "$n" "$v" > "$t/$n-$v/desc"; done
+  mkdir -p "$d"; tar -czf "$d/$r.db" -C "$t" .; rm -rf "$t"
+}
+A=$S/www/repo/archive/2026/12/17 M=$S/www/repo/mirror
+for r in core extra multilib; do mkdb "$A/$r/os/x86_64" $r; done
+mkdb "$A/core/os/x86_64" core cur=2-1 old=5-1 same=1-1
+for f in cur-2-1 old-5-1; do touch "$A/core/os/x86_64/$f-x86_64.pkg.tar.zst"{,.sig}; done
+port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+python3 -m http.server -b 127.0.0.1 -d "$S/www" "$port" > "$S/log" 2>&1 & srv=$!
+for _ in $(seq 50); do curl -s "http://127.0.0.1:$port/" >/dev/null && break; sleep 0.1; done
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+w() { : > "$S/log"; out=$(printf 'cur 1-1\nold 4-1\nsame 1-1\n' | python3 -I "$here/tools/cache-warm" "http://127.0.0.1:$port/repo/archive" 2026-12-17); }
+got() { grep -c "GET $1" "$S/log"; }
+w; check "no mirror repo: both from the archive, nothing failed" '[[ $out == "cache warmed: 2 package(s) at 2026-12-17 (0 from the mirror)" ]] && [[ $(got /repo/archive/2026/12/17/core/os/x86_64/cur-2-1) == 2 ]]'
+for r in core extra multilib; do mkdb "$M/$r/os/x86_64" $r; done
+mkdb "$M/core/os/x86_64" core cur=2-1 old=6-1
+touch "$M/core/os/x86_64/cur-2-1-x86_64.pkg.tar.zst"{,.sig}
+w; check "the mirror's current file through the mirror repo" '[[ $(got /repo/mirror/core/os/x86_64/cur-2-1-x86_64.pkg.tar.zst) == 2 && $(got /repo/archive/2026/12/17/core/os/x86_64/cur-2-1) == 0 ]]'
+check "a version the mirror moved past: from the archive" '[[ $(got /repo/archive/2026/12/17/core/os/x86_64/old-5-1-x86_64.pkg.tar.zst) == 2 && $(got /repo/mirror/core/os/x86_64/old) == 0 ]]'
+check "a package at its version: not fetched; summary counts the mirror" '[[ $(got "/repo/.*same-") == 0 && $out == "cache warmed: 2 package(s) at 2026-12-17 (1 from the mirror)" ]]'
+echo "$pass passed, $fail failed"; (( fail == 0 ))

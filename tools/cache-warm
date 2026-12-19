@@ -26,9 +26,12 @@ def get(url, timeout=600):
             pass
 
 
-def db(repo):
-    """name -> (version, filename) from the repo's .db at DATE."""
-    with urllib.request.urlopen(f"{cache}/{date}/{repo}/os/x86_64/{repo}.db", timeout=300) as r:
+MIRROR = cache.rsplit("/", 1)[0] + "/mirror"   # pacoloco's "mirror" repo (bootstrap PKG_MIRROR_URL; fleet 39, 2026-12-19)
+
+
+def db(repo, base=None):
+    """name -> (version, filename) from the repo's .db at DATE (base: another repo root, e.g. the mirror's current)."""
+    with urllib.request.urlopen(base or f"{cache}/{date}/{repo}/os/x86_64/{repo}.db", timeout=300) as r:
         data = r.read()
     out = {}
     with tarfile.open(fileobj=io.BytesIO(data)) as t:
@@ -59,7 +62,18 @@ def main():
         p = line.split()
         if len(p) >= 2 and p[0] in avail and avail[p[0]][0] != p[1]:
             want.add(p[0])
-    urls = [f"{cache}/{date}/{avail[n][2]}/os/x86_64/{avail[n][1]}{s}" for n in sorted(want) for s in ("", ".sig")]
+    # The files the mirror still has (its current db names the same file) through pacoloco's mirror repo, where the
+    # clients' CacheServer line asks for them: a regular mirror is fast, the archive crawled (~25 s a file, 12-19).
+    current = set()
+    for repo in REPOS:
+        try:
+            current |= {v[1] for v in db(repo, f"{MIRROR}/{repo}/os/x86_64/{repo}.db").values()}
+        except Exception:
+            pass   # no mirror repo on this pacoloco (yet): everything from the archive, as before
+    fast = sorted(n for n in want if avail[n][1] in current)
+    slow = sorted(want - set(fast))
+    murls = [f"{MIRROR}/{avail[n][2]}/os/x86_64/{avail[n][1]}{s}" for n in fast for s in ("", ".sig")]
+    urls = [f"{cache}/{date}/{avail[n][2]}/os/x86_64/{avail[n][1]}{s}" for n in slow for s in ("", ".sig")]
     bad = []
 
     def one(u):
@@ -70,9 +84,11 @@ def main():
                 pass
         return u
 
+    with cf.ThreadPoolExecutor(4) as ex:   # the mirror takes more than the archive's two at a time
+        bad = [u for u in ex.map(one, murls) if u]
     with cf.ThreadPoolExecutor(2) as ex:
-        bad = [u for u in ex.map(one, urls) if u]
-    print(f"cache warmed: {len(want)} package(s) at {sys.argv[2]}" + (f", {len(bad)} file(s) failed: "
+        bad += [u for u in ex.map(one, urls) if u]
+    print(f"cache warmed: {len(want)} package(s) at {sys.argv[2]} ({len(fast)} from the mirror)" + (f", {len(bad)} file(s) failed: "
           + " ".join(u.rsplit("/", 1)[1] for u in bad[:5]) if bad else ""))
     return 0
 
