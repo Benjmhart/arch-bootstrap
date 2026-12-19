@@ -48,6 +48,7 @@ echo "== tests/fleet-run" >> "$log"; "$src/tests/fleet-run" "$fr" >> "$log" 2>&1
 (( frc && frc != 75 )) && { echo "FAIL tests/fleet-run (rc $frc)" >> "$log"; rc=1; }
 res=pass; (( rc )) && res=FAIL
 printf '%s %s %s %s %s\n' "$ab" "$dot" "$(date -Iseconds)" "$res" "$log" > "$state"
+[[ $res == pass ]] && cp "$state" "$state-pass"   # the bookmark fpush can ship while newer heads wait (tools/fleet canary_line)
 grep -E '^(FAIL|TIMEOUT|HUNG)' "$log" | head -3
 echo "canary: $res for arch-bootstrap ${ab:0:7}, dotfiles ${dot:0:7} -- $log"
 (( rc )) && exit 75

@@ -23,12 +23,13 @@ check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fai
 r() { rm -f "$S/ran"; out=$(env OPS="$S/ops" FLEET_STATE="$S/st" "$@" "$S/ab/chores/canary/run.sh" 2>&1); rc=$?; }
 ran() { [[ -f $S/ran ]]; }
 H=$(g rev-parse HEAD)
-r;                 check "new settled heads run, pass recorded" 'ran && [[ $rc == 0 ]] && grep -q " pass " "$S/st/canary"'
+r;                 check "new settled heads run, pass recorded" 'ran && [[ $rc == 0 ]] && grep -q " pass " "$S/st/canary" && cmp -s "$S/st/canary" "$S/st/canary-pass"'
 r;                 check "same heads after a pass: no run" '! ran && [[ $rc == 0 ]]'
 echo "$H $H $(date -Iseconds) FAIL x" > "$S/st/canary"
 r;                 check "same heads, FAIL just now: no run" '! ran && [[ $rc == 0 ]]'
 echo "$H $H $(date -Iseconds -d '13 hours ago') FAIL x" > "$S/st/canary"
 r FAKE_RC=1;       check "same heads, FAIL 13 h ago: retried, exit 75" 'ran && [[ $rc == 75 ]] && grep -q " FAIL " "$S/st/canary"'
+check "a FAIL keeps the last pass (the bookmark)" 'grep -q " pass " "$S/st/canary-pass"'
 g commit -q --allow-empty -m b; g push -q origin main
 r;                 check "a push just now waits to settle" '! ran && [[ $rc == 0 && $out == *"waiting"* ]]'
 before=$(cat "$S/st/canary")

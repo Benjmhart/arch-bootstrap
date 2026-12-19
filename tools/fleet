@@ -126,7 +126,7 @@ repo_of() { case $1 in A) echo ab ;; D) echo dot ;; S) echo sec ;; esac; }
 list_repo() {  # list_repo <repo> <base>: print its new commits; fills HEADS and CMT
   local r=$1 base=$2 head i c t L id f; local -a commits files
   gitr "$r" fetch -q origin || die "$(title "$r"): fetch failed"
-  head=$(gitr "$r" rev-parse "origin/$(branch "$r")"); HEADS[$r]=$head
+  head=$(gitr "$r" rev-parse "$(tip "$r")"); HEADS[$r]=$head
   gitr "$r" merge-base --is-ancestor "$base" "$head" \
     || die "$(title "$r"): origin/$(branch "$r") no longer contains the last approved commit ${base:0:7} -- history was rewritten (a force push?). Stop and look before anything is applied."
   mapfile -t commits < <(gitr "$r" rev-list --reverse "$base..$head")
@@ -171,6 +171,7 @@ list_repo() {  # list_repo <repo> <base>: print its new commits; fills HEADS and
 
 exclude() {  # exclude <repo> <sha...>: revert them in a throwaway worktree, push; sets $picked
   local r=$1; shift; local tmp head=${HEADS[$r]} out
+  [[ -z ${TGT_AB:-} ]] || die "$(title "$r"): x drops commits from origin's newest heads; this push ships the canary bookmark: y applies it as is, or q and drop them in a later push"
   tmp=$(mktemp -d)
   gitr "$r" worktree add -q --detach "$tmp" "$head" || die "$(title "$r"): worktree failed"
   out=$(printf '%s\n' "$@" | tac)
@@ -350,8 +351,8 @@ pkgvers() {  # pkgvers <date> <dir>: "name version" for every package in that da
 
 pkg_names() { grep -vE '^[[:space:]]*(#|$)' | awk '{print $1}'; }
 fleet_pkgs() {  # this machine's packages and every pkglist's, one name a line
-  { pacman -Qq; for f in $(gitr ab ls-tree --name-only origin/main | grep '^pkglist'); do
-      gitr ab show "origin/main:$f" | pkg_names; done; } | sort -u
+  { pacman -Qq; for f in $(gitr ab ls-tree --name-only $(tip ab) | grep '^pkglist'); do
+      gitr ab show "$(tip ab):$f" | pkg_names; done; } | sort -u
 }
 
 # Packages open to a known security issue, checked BEFORE they are installed (station-maintenance fleet 59; Ben
@@ -363,13 +364,13 @@ fleet_pkgs() {  # this machine's packages and every pkglist's, one name a line
 # not in the tracker; they get aur-pin's cooldown and red flags instead.
 show_advisories() {
   local date base f nfix nnew nold
-  date=$(gitr ab show origin/main:repo-date 2>/dev/null) || return 0
+  date=$(gitr ab show $(tip ab):repo-date 2>/dev/null) || return 0
   PKGDIR=${PKGDIR:-$(mktemp -d)}
   [[ -s $PKGDIR/date ]] || pkgvers "$date" "$PKGDIR" > "$PKGDIR/date"
   [[ -s $PKGDIR/date ]] || { SUMMARY+=("security  the archive's package list did not answer: not checked"); return 0; }
   if [[ -s $SNAPS ]]; then base=$(awk 'END { print $2 }' "$SNAPS"); else base=$(gitr ab rev-parse HEAD); fi
-  for f in $(gitr ab ls-tree --name-only origin/main | grep '^pkglist'); do
-    comm -13 <(gitr ab show "$base:$f" 2>/dev/null | pkg_names | sort -u) <(gitr ab show "origin/main:$f" | pkg_names | sort -u)
+  for f in $(gitr ab ls-tree --name-only $(tip ab) | grep '^pkglist'); do
+    comm -13 <(gitr ab show "$base:$f" 2>/dev/null | pkg_names | sort -u) <(gitr ab show "$(tip ab):$f" | pkg_names | sort -u)
   done | sort -u > "$PKGDIR/added"
   awk 'NR == FNR { o[$1]; next } $1 in o' <(fleet_pkgs) "$PKGDIR/date" \
     | "$here/pkg-advisories" ${FLEET_ADVISORIES:-} > "$PKGDIR/adv" 2>/dev/null \
@@ -394,6 +395,9 @@ bump_date() {  # offer the newest archive day; a yes commits it to arch-bootstra
   gitr ab fetch -q origin || die "arch-bootstrap: fetch failed"
   cur=$(gitr ab show origin/main:repo-date 2>/dev/null) || return 0      # not pinned: nothing to offer
   echo; echo "=== packages: pinned to the Arch archive of $cur"
+  # The bookmark ships the canary's pass as it is: a date commit would sit on origin's newer, untested heads.
+  if [[ -n ${TGT_AB:-} ]]; then cur=$(gitr ab show "$TGT_AB:repo-date" 2>/dev/null)
+    SUMMARY+=("packages  $cur kept: this push ships the canary bookmark; the date moves with the newest heads"); return 0; fi
   # A 2-day lag (fleet 89, Ben 2026-12-15: "2-day lag, security skips it"): the newest day at least LAG days old, so a
   # broken update has time to be fixed; the newest day at once when the lagged one leaves a fleet package open to a
   # security issue that has a fix. FLEET_ARCHIVE_LAG_DAYS=0 = no lag; FLEET_ADVISORIES = a tracker JSON file (tests).
@@ -453,7 +457,7 @@ aur_pins() {  # aur_pins <pkglist-aur.txt>: run aur-pin auto on it; sets AUR_OUT
   if ! AUR_OUT=$(AUR_PIN_LIST="$1" AUR_PIN_FRESH_SECONDS=${AUR_PIN_FRESH_SECONDS:-5400} "$here/aur-pin" auto 2>&1); then
     echo "warn  aur-pin auto failed, no pin moves: $(tail -1 <<<"$AUR_OUT")"
     SUMMARY+=("AUR       aur-pin FAILED: $(tail -1 <<<"$AUR_OUT")"); AUR_OUT=
-    gitr ab show origin/main:pkglist-aur.txt > "$1"; return 0
+    gitr ab show $(tip ab):pkglist-aur.txt > "$1"; return 0
   fi
   [[ -n $AUR_OUT ]] && sed 's/^/  /' <<<"$AUR_OUT"
   AUR_N=$(grep -c '^move ' <<<"$AUR_OUT")
@@ -461,7 +465,7 @@ aur_pins() {  # aur_pins <pkglist-aur.txt>: run aur-pin auto on it; sets AUR_OUT
 
 aur_ready() {  # no new date: fetch the AUR (the 3-day cooldown counts from micro's first sight) and count, move nothing
   local f; f=$(mktemp)
-  gitr ab show origin/main:pkglist-aur.txt > "$f" 2>/dev/null || { rm -f "$f"; return 0; }
+  gitr ab show $(tip ab):pkglist-aur.txt > "$f" 2>/dev/null || { rm -f "$f"; return 0; }
   aur_pins "$f" >/dev/null; rm -f "$f"
   (( AUR_N )) && SUMMARY+=("AUR       $AUR_N pin(s) ready; they move with the next archive date")
   return 0
@@ -469,12 +473,12 @@ aur_ready() {  # no new date: fetch the AUR (the 3-day cooldown counts from micr
 
 show_holds() {  # every held package on every machine: installed, what the pinned day has, what broke
   local date h p ver src broke why have; local -A inst=()
-  date=$(gitr ab show origin/main:repo-date 2>/dev/null) || return 0
+  date=$(gitr ab show $(tip ab):repo-date 2>/dev/null) || return 0
   PKGDIR=${PKGDIR:-$(mktemp -d)}
   for h in "$SELF" "${hosts[@]}"; do
     while read -r _ p ver src; do inst[$h:$p]="$ver ${src:-}"; done < <(on "$h" status 2>/dev/null | grep '^hold ')
   done
-  { gitr ab show origin/main:holds 2>/dev/null | awk '!/^#/ && NF'
+  { gitr ab show $(tip ab):holds 2>/dev/null | awk '!/^#/ && NF'
     for k in "${!inst[@]}"; do [[ ${inst[$k]} == *\ local ]] && echo "${k%%:*} ${k#*:} - -- local (~/.config/fleet/hold)"; done
   } | sort > "$PKGDIR/holds"
   [[ -s $PKGDIR/holds ]] || return 0
@@ -486,14 +490,33 @@ show_holds() {  # every held package on every machine: installed, what the pinne
 # The KVM host's nightly VM canary (chores/canary; station-maintenance fleet 11): did these heads already run in a
 # fleet-like guest? Read-only; a host that does not answer only makes the line say so. A date bump made in this push
 # came after the canary, so it shows as untested.
+# The canary bookmark (Ben 2026-12-18, fleet 39: "make any subset that passes a canary bookmarked for an fpush, so that
+# if I've just started making changes but there was a green fpush canary, I can run the green push while the next
+# canary is running"): the canary keeps its last pass in canary-pass (a later FAIL does not erase it). When origin's
+# heads are not the ones the canary passed but that pass is newer than the last approved snapshot and origin still
+# contains it, fpush and pre-flight take the pass as their target (TGT_AB / TGT_DOT, via tip); the newer commits wait.
+tip() { case $1 in ab) echo "${TGT_AB:-origin/main}" ;; dot) echo "${TGT_DOT:-origin/master}" ;; *) echo origin/master ;; esac; }
 canary_line() {
-  local h=${FLEET_CANARY_HOST:-beast-arch} c cab cdot ct cres clog hab hdot
+  local h=${FLEET_CANARY_HOST:-beast-arch} c p cab cdot ct cres clog hab hdot pab pdot pt pres sab sdot
   # plain ssh, as pre-flight's: fpush reads it before Ben's unlock, so the fleet key is not loaded yet
-  c=$(pre_run "$h" 'cat ~/.local/state/fleet/canary 2>/dev/null || echo none' | tail -1)
+  c=$(pre_run "$h" 'cat ~/.local/state/fleet/canary 2>/dev/null || echo none; cat ~/.local/state/fleet/canary-pass 2>/dev/null || echo none' | tail -2)
+  p=$(tail -1 <<<"$c"); c=$(head -1 <<<"$c")
+  TGT_AB= TGT_DOT=
   if ! read -r cab cdot ct cres clog <<<"$c" || [[ ! $cab =~ ^[0-9a-f]{40}$ ]]; then
     SUMMARY+=("canary    no result from $h${c:+ ($c)}"); return 0; fi
   gitr ab fetch -q origin 2>/dev/null; gitr dot fetch -q origin 2>/dev/null
   hab=$(gitr ab rev-parse origin/main 2>/dev/null); hdot=$(gitr dot rev-parse origin/master 2>/dev/null)
+  if ! [[ $cres == pass && $cab == "$hab" && $cdot == "$hdot" ]] && read -r pab pdot pt pres _ <<<"$p" \
+     && [[ $pres == pass && $pab =~ ^[0-9a-f]{40}$ && "$pab $pdot" != "$hab $hdot" ]] \
+     && gitr ab merge-base --is-ancestor "$pab" "$hab" 2>/dev/null && gitr dot merge-base --is-ancestor "$pdot" "$hdot" 2>/dev/null; then
+    if [[ -s ${SNAPS:-} ]]; then read -r _ sab sdot _ < <(tail -1 "$SNAPS"); else sab=$(gitr ab rev-parse HEAD); sdot=$(gitr dot rev-parse HEAD); fi
+    if [[ "$pab $pdot" != "$sab $sdot" ]] && gitr ab merge-base --is-ancestor "$sab" "$pab" 2>/dev/null \
+       && gitr dot merge-base --is-ancestor "$sdot" "$pdot" 2>/dev/null; then
+      TGT_AB=$pab TGT_DOT=$pdot
+      SUMMARY+=("canary    pass at ${pt:0:16} for exactly these heads: the BOOKMARK ${pab:0:7} / ${pdot:0:7}; origin's newer ${hab:0:7} / ${hdot:0:7} wait for their canary (now: $cres at ${ct:0:16} on ${cab:0:7} / ${cdot:0:7})")
+      return 0
+    fi
+  fi
   # Ben 2026-12-12 (improvement 1): a FAIL on these heads blocks the push. This push's own archive bump on top of the
   # failed heads changes nothing (12-12 08:29: the 02:30 canary had failed adf3369 and the fpush applied it anyway).
   if [[ $cres == FAIL && $cdot == "$hdot" ]] && gitr ab merge-base --is-ancestor "$cab" "$hab" 2>/dev/null \
@@ -1192,13 +1215,13 @@ preflight() {
   local -a last=()
   rm -f "$STATE/preflight-last"
   for r in ab dot sec; do gitr $r fetch -q origin || { nogo "$(title $r): fetch failed"; n=$((n+1)); }; done
-  T[ab]=$(gitr ab rev-parse origin/main); T[dot]=$(gitr dot rev-parse origin/master); T[sec]=$(gitr sec rev-parse origin/master)
+  T[ab]=$(gitr ab rev-parse "$(tip ab)"); T[dot]=$(gitr dot rev-parse "$(tip dot)"); T[sec]=$(gitr sec rev-parse origin/master)
   managed=$(gitr ab show "${T[ab]}:bootstrap.sh" 2>/dev/null | grep -oE '/etc/[A-Za-z0-9._@/+-]+|^setup_[a-z0-9_]+\(\)' | sed 's/\.$//; s/()$//' | sort -u)
   [[ -s $SNAPS ]] && read -r -a last < <(tail -1 "$SNAPS")
   # The packages stage syncs from the dated archive (pacoloco on media-center only proxies it). With the archive down
   # (2026-11-21, 9+ hours) a machine keeps the date it already synced, but a NEW date cannot reach anyone.
   if ! curl -sf -m 15 -o /dev/null "$ALA/"; then
-    if [[ $(gitr ab show origin/main:repo-date 2>/dev/null) == "$(gitr ab show "${last[1]:-HEAD}:repo-date" 2>/dev/null)" ]]; then
+    if [[ $(gitr ab show $(tip ab):repo-date 2>/dev/null) == "$(gitr ab show "${last[1]:-HEAD}:repo-date" 2>/dev/null)" ]]; then
       note "archive.archlinux.org does not answer; the package date is unchanged, so each machine keeps its synced packages"
     else nogo "archive.archlinux.org does not answer and this push moves the package date: retry later"; n=$((n+1)); fi
   fi
@@ -1410,7 +1433,7 @@ push)
   else b_ab=$(gitr ab rev-parse HEAD); b_dot=$(gitr dot rev-parse HEAD); b_sec=$(gitr sec rev-parse HEAD)
        echo; echo "note  no approved snapshot yet: reviewing from what $SELF has checked out now"; fi
   gitr sec fetch -q origin 2>/dev/null; gitr dot fetch -q origin 2>/dev/null
-  PRE_SEEN=$(pre_last "$(gitr ab rev-parse origin/main)" "$(gitr dot rev-parse origin/master)" "$(gitr sec rev-parse origin/master)") || PRE_SEEN=
+  PRE_SEEN=$(pre_last "$(gitr ab rev-parse "$(tip ab)")" "$(gitr dot rev-parse "$(tip dot)")" "$(gitr sec rev-parse origin/master)") || PRE_SEEN=
   case ${PRE_SEEN%% *} in
     go)   ok "pre-flight GO ${PRE_SEEN#* } min ago on these heads: not run again after you approve" ;;
     held) attn "pre-flight ${PRE_SEEN#* } min ago on these heads held a machine (fleet preflight shows which): it runs again after you approve" ;;

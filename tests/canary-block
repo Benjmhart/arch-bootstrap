@@ -4,11 +4,12 @@
 # top do not. The function is cut out of tools/fleet; `pre_run` and `gitr` are stubs over temp repos. Run: tests/canary-block
 set -uo pipefail
 S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
-eval "$(sed -n '/^canary_line() {/,/^}/p' "$(dirname "$0")/../tools/fleet")"
+eval "$(sed -n '/^tip() {/p; /^canary_line() {/,/^}/p' "$(dirname "$0")/../tools/fleet")"
 g() { git -C "$S/$1" -c user.name=t -c user.email=t@t "${@:2}"; }
 for r in ab dot; do g . init -q -b main "$r"; g $r commit -q --allow-empty -m one; done
 gitr() { local r=$1; shift; case $1 in fetch) return 0 ;; rev-parse) g $r rev-parse main ;; *) g $r "$@" ;; esac; }
-pre_run() { echo "$CANARY"; }
+pre_run() { printf '%s\n%s\n' "$CANARY" "${PASS:-none}"; }
+SNAPS=$S/snaps
 pass=0 fail=0
 t() { CANARY_BLOCK=; SUMMARY=(); canary_line
       if { [[ -n $CANARY_BLOCK ]] && [[ $2 == block ]]; } || { [[ -z $CANARY_BLOCK ]] && [[ $2 == go ]]; }
@@ -21,4 +22,18 @@ CANARY="$ab $dot 2026-12-12T02:30:00 FAIL /log"; t "FAIL plus only the archive b
 g ab commit -q --allow-empty -m "fix the aur stage"
 t "FAIL then a real commit on top goes (untested)" go
 CANARY="0000000000000000000000000000000000000000 $dot 2026-12-12T02:30:00 FAIL /log"; t "FAIL on unrelated heads goes" go
+# The bookmark (Ben 2026-12-18): the last pass, newer than the approved snapshot and still in origin, is the target.
+bm() { TGT_AB=; SUMMARY=(); CANARY_BLOCK=; canary_line
+       if [[ "${TGT_AB:-}" == "$2" && ${SUMMARY[*]} == *"for exactly these heads"* || -z $2 && -z ${TGT_AB:-} ]]; then pass=$((pass+1)); echo "pass  $1"
+       else fail=$((fail+1)); echo "FAIL  $1 (TGT_AB=${TGT_AB:-none}; ${SUMMARY[*]})"; fi; }
+a1=$(g ab rev-parse HEAD~2); echo "x $a1 $dot" > "$SNAPS"
+g ab commit -q --allow-empty -m "green"; a3=$(g ab rev-parse HEAD); g ab commit -q --allow-empty -m "newer, untested"
+PASS="$a3 $dot 2026-12-18T22:35:00 pass /log"; CANARY=$PASS;               bm "origin moved past the pass: the pass is the target" "$a3"
+CANARY="$(g ab rev-parse HEAD) $dot 2026-12-18T23:00:00 FAIL /log";       bm "the newest heads FAILed: the pass still ships, no block" "$a3"
+[[ -z $CANARY_BLOCK ]] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL  a bookmark is not blocked by a later FAIL"; }
+echo "x $a3 $dot" > "$SNAPS";                                             bm "the pass is already shipped: no bookmark" ""
+echo "x $(g ab rev-parse HEAD) $dot" > "$SNAPS";                          bm "the snapshot is past the pass: no bookmark" ""
+echo "x $a1 $dot" > "$SNAPS"; PASS="0000000000000000000000000000000000000000 $dot 2026-12-18T22:35:00 pass /log"
+                                                                          bm "a pass origin no longer contains: no bookmark" ""
+PASS="$(g ab rev-parse HEAD) $dot t pass /log"; CANARY=$PASS;             bm "the newest heads passed: no bookmark needed" ""
 echo "$pass passed, $fail failed"; (( fail == 0 ))

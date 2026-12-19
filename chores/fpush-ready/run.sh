@@ -29,9 +29,12 @@ fi
 out=$("$fleet" preflight 2>&1); rc=$?
 mkdir -p "$(dirname "$mine")"; printf '%s\t%s\t%s\n' "$key" "$(date +%s)" "$rc" >> "$mine"
 read -r ab dot <<<"$heads"
+# A canary bookmark (tools/fleet canary_line, Ben 2026-12-18): pre-flight GO on the last pass, not origin's newest.
+bm=$(grep -ao 'BOOKMARK [0-9a-f]* / [0-9a-f]*' <<<"$out" | head -1)
+[[ -n $bm ]] && { read -r _ ab _ dot <<<"$bm"; bm=" (the canary BOOKMARK: origin's newer commits wait for their canary)"; }
 case $rc in
   0) [[ -n $quiet ]] && { echo "pre-flight GO on ${ab:0:7} / ${dot:0:7}: kept for the next fpush"; exit 0; }
-     echo "fpush ready: arch-bootstrap ${ab:0:7}, dotfiles ${dot:0:7} pass pre-flight on every host and the canary (last fpush failed ${last:+$(jq -r '.finished[0:16] + " " + (.why // "")' <<<"$last")})"; exit 75 ;;
+     echo "fpush ready: arch-bootstrap ${ab:0:7}, dotfiles ${dot:0:7}${bm} pass pre-flight on every host and the canary (last fpush failed ${last:+$(jq -r '.finished[0:16] + " " + (.why // "")' <<<"$last")})"; exit 75 ;;
   2) echo "not yet: pre-flight GO, the canary has not passed ${ab:0:7} / ${dot:0:7}" ;;
   *) echo "not yet: pre-flight NO-GO (rc $rc): $(grep -aE 'NO-GO|nogo|blocker' <<<"$out" | tail -1 | sed 's/\x1b\[[0-9;]*m//g')" ;;
 esac
