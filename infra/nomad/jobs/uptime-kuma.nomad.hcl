@@ -237,6 +237,14 @@ job "uptime-kuma" {
       }
 
       template {
+        # CI heartbeat (Ben 2026-12-18): arch-bootstrap chores/ci-dead pushes up/down every 15 min from beast-arch.
+        data        = <<-JSON
+          {"type": "push", "name": "CI", "push_token": "dc9a12b3d3f80dd8e7d58459", "interval": 1800,
+           "notification_id_list": {"1": true} }
+        JSON
+        destination = "local/monitors/ci.json"
+      }
+      template {
         data        = <<-JSON
           {"type": "http", "name": "status.tail3f0ec6.ts.net", "url": "https://status.tail3f0ec6.ts.net", "interval": 60,
            "proxy_id": 1, "notification_id_list": {"1": true} }

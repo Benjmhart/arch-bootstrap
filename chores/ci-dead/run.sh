@@ -3,24 +3,37 @@
 # 2026-12-18 15:45-17:xx every CI job exited 127 in seconds (ci-sandbox not found: ab 4b6f9d4) and runs stayed queued,
 # so nothing failed on GitHub and hermes ci-alerts stayed silent; castiron noticed ~35 min in (station-maintenance
 # beast-arch 161). The runner exits 0 whatever the workflow's result, so a non-zero exit means the infrastructure broke.
-# Dead = ci-condor.service down, or 3+ ci jobs ended in the last hour and none exited 0. Exit 75 (chore-run notifies)
-# only when that state changes, recovery included; quiet otherwise (quiet-ok).
+# Dead = ci-condor.service down, or 3+ ci jobs ended in the last hour and none exited 0, or (Ben 2026-12-18, orchestrator)
+# a ci job has waited 2 h and none exited 0 in those 2 h (a queue no slot takes). Exit 75 (chore-run notifies) only
+# when that state changes, recovery included; quiet otherwise (quiet-ok). The state compared is the reason without
+# its counts: with them, 2026-12-18 20:45-21:55 notified every 15 min for one outage.
+# Each run also pushes the verdict to Uptime Kuma's push monitor "CI" (infra/nomad/jobs/uptime-kuma.nomad.hcl), which
+# alerts through Kuma's ntfy like every service; no push for 30 min (beast-arch down, this timer dead) is down too.
+# The token is in this public repo on purpose: the endpoint is tailnet-only, and a forged push can only hide one alert.
+KUMA_PUSH=${KUMA_PUSH:-https://status.tail3f0ec6.ts.net/api/push/dc9a12b3d3f80dd8e7d58459}
 set -euo pipefail
 last=${XDG_STATE_HOME:-$HOME/.local/state}/chores/ci-dead.last
-bad=
+bad= why=
 if ! systemctl -q is-active ci-condor.service; then
   bad="ci-condor.service down"
 else
   codes=$(condor_history -constraint 'Owner == "ci" && CompletionDate > time() - 3600' -af ExitCode 2>/dev/null | grep -E '^[0-9]+$' || true)
   n=$(grep -c . <<<"$codes" || true); z=$(grep -cx 0 <<<"$codes" || true)
   if (( n >= 3 && z == 0 )); then
-    bad="every ci job failed in the last hour ($n; exit codes $(sort -u <<<"$codes" | paste -sd,))"
+    bad="every ci job failed in the last hour"; why="$n; exit codes $(sort -u <<<"$codes" | paste -sd,)"
+  else
+    old=$(condor_q -all -constraint 'Owner == "ci" && JobStatus == 1 && QDate < time() - 7200' -af ClusterId 2>/dev/null | grep -c . || true)
+    ok2=$(condor_history -limit 1 -constraint 'Owner == "ci" && ExitCode == 0 && CompletionDate > time() - 7200' -af ClusterId 2>/dev/null | grep -c . || true)
+    if (( old > 0 && ok2 == 0 )); then bad="ci jobs wait 2 h and none succeeded"; why="$old waiting; no slot takes them?"; fi
   fi
 fi
+st=up; [[ -z $bad ]] || st=down
+curl -fsS -m 15 -o /dev/null -G "$KUMA_PUSH" --data-urlencode "status=$st" --data-urlencode "msg=${bad:-ok}${why:+ ($why)}" ||
+  echo "could not reach Kuma's push monitor (it goes down by itself after 30 min)"
 was=$(cat "$last" 2>/dev/null || true)
 echo "$bad" > "$last"
 if [[ $bad != "$was" ]]; then
-  echo "CI: ${bad:-jobs run again}${was:+ (was: $was)}${bad:+; see /home/ci/ci-condor/condor-*.out (ci only), station-maintenance beast-arch 161}"
+  echo "CI: ${bad:-jobs run again}${why:+ ($why)}${was:+ (was: $was)}${bad:+; see /home/ci/ci-condor/condor-*.out (ci only), station-maintenance beast-arch 161}"
   exit 75
 fi
 echo "unchanged: ${bad:-ok}"
