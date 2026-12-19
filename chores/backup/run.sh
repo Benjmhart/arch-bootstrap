@@ -61,7 +61,7 @@ fi
 # unthrottled upload pinned micro (tailscaled 88 %, load 16 on 4 cores) while Ben worked. So uploads are capped while
 # he is at this machine (desk-presence's desk-local) or at micro (micro sends "tunnel slow" to the forced command).
 # ponytail: decided once per run; a run that starts while he works stays capped after he leaves.
-desk() { [[ $(cat "${BACKUP_DESK_FILE:-/run/user/$(id -u)/desk-local}" 2>/dev/null) == 1 ]]; }
+desk() { [[ $(cat "${BACKUP_DESK_FILE:-/run/user/$(id -u)/desk-local}" 2>/dev/null) == [1r] ]]; }   # r: herdr from elsewhere, still him
 limit=()
 if desk || [[ ${1:-} == tunnel && ${SSH_ORIGINAL_COMMAND:-} == "tunnel slow" ]]; then
   limit=(--limit-upload "${BACKUP_SLOW_KIB:-2048}")   # KiB/s

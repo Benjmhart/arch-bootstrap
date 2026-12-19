@@ -4,6 +4,8 @@
 # DeskHard = busy for a reason other than a person at the desk (the surfboard and carbon lines below): CI waits too. At
 # the desk alone, CI still starts, as the per-repo runners always did (Ben works at beast-arch while agents push).
 #   all hosts: desk-presence's desk-local = 1 (input in 10 min, screen unlocked, a game or a stream), or ? (can't tell)
+#   desk-local r (Ben working here only through herdr from another machine) = idle: he needs little memory then
+#   (Ben 2026-12-19); desk-presence still gives him the CPU weight.
 #   surfboard: /run/ci-hold (a game), an Actions job of a per-repo runner service (not one HTCondor runs) or a surf-test run
 #   carbon:    no /run/user/1000/home-only from chores/home-only (away from home or on battery: no heavy work, fleet 45)
 #   all hosts: /run/user/1000/guest-quiet from dotfiles guest-quiet (a guest sleeps in the room: no heat, fleet 39)
@@ -13,7 +15,7 @@ mkdir -p /run/condor-desk; f=/run/condor-desk/busy; h=$(uname -n)
 while :; do
   why=; hard=
   d=$(cat /run/user/1000/desk-local 2>/dev/null) || d=none
-  case $d in 1) why="at the desk" ;; '?') why="desk unknown" ;; none) [ "$h" = carbon ] || [ -e /etc/condor/cloud-node ] || why="no desk signal" ;; esac
+  case $d in 1) why="at the desk" ;; r) ;; '?') why="desk unknown" ;; none) [ "$h" = carbon ] || [ -e /etc/condor/cloud-node ] || why="no desk signal" ;; esac
   soft=$why   # someone at the desk: CI still starts (ci.slice yields to them); everything below holds CI too (DeskHard)
   if [ "$h" = surfboard ]; then
     [ -e /run/ci-hold ] && why="${why:+$why, }game (ci-hold)"
