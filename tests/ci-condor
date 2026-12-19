@@ -2,7 +2,7 @@
 # tests/ci-condor: two CONF lines for one repo (castiron + castiron-light, 2026-12-16) must keep to their own jobs and
 # runners; jobs from before +CiLabels belong to the line without mem=; ci_mem learns from memory holds. No network, no HTCondor.
 exec python3 -I - "$(dirname "$0")/../ci/ci-condor" <<'PY'
-import importlib.machinery, sys, types
+import importlib.machinery, os, sys, types
 m = types.ModuleType("cc"); importlib.machinery.SourceFileLoader("cc", sys.argv[1]).exec_module(m)
 plain, light = "self-hosted,Linux,X64,castiron".split(","), "self-hosted,Linux,X64,castiron-light".split(",")
 ok = True
@@ -24,5 +24,8 @@ check("ci_mem: no history", m.mem_from("") == 12288)
 check("jobs run in place (transfer_executable = false)", '"transfer_executable = false"' in open(sys.argv[1]).read())
 # ci-sandbox leaves .resolv.conf in scratch; the default output transfer wrote it to Iwd / and held every job (2026-12-18).
 check("no output transfer (transfer_output_files empty)", """'transfer_output_files = ""'""" in open(sys.argv[1]).read())
+# A host with no systemd-resolved (surfboard): awk on its missing file was rc 2 under set -e, every job exit 2 (2026-12-18).
+sb = open(os.path.join(os.path.dirname(sys.argv[1]), "ci-sandbox")).read()
+check("ci-sandbox: no resolved is not fatal", "/etc/resolv.conf 2>/dev/null || true)" in sb and "stub-resolv.conf" not in sb)
 sys.exit(not ok)
 PY

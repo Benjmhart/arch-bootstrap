@@ -19,7 +19,12 @@ while [ $# -gt 0 ] && [ "$1" != -- ]; do rw+=(--bind "$1" "$1"); shift; done
 [ "${1:-}" = -- ] && shift
 [ $# -gt 0 ] || { echo "usage: ci-sandbox SCRATCH [RWDIR...] -- CMD..." >&2; exit 2; }
 command -v pasta >/dev/null || { echo "ci-sandbox: no pasta (passt): not running a CI job unsandboxed" >&2; exit 1; }
-up=$(awk '$1 == "nameserver" {print $2; exit}' /run/systemd/resolve/resolv.conf 2>/dev/null)
+# The host's real upstream: resolved's list where it runs, else /etc/resolv.conf itself (surfboard: no resolved,
+# tailscale writes it). Not a bare awk on resolved's file: a missing file is awk rc 2, and set -e ended every CI job
+# on surfboard in 1 s with exit 2 (2026-12-18 18:50-21:51, ~40 dungeon-smash jobs). And the job's resolv.conf goes over
+# whatever /etc/resolv.conf really is, not resolved's stub path: elsewhere the job read the host's own nameserver,
+# which nft rejects.
+up=$(awk '$1 == "nameserver" {print $2; exit}' /run/systemd/resolve/resolv.conf /etc/resolv.conf 2>/dev/null || true)
 echo 'nameserver 169.254.1.53' > "$scratch/.resolv.conf"
 rules='table inet ci { chain out { type filter hook output priority 0; policy accept;
   ip daddr 169.254.1.53 meta l4proto { tcp, udp } th dport 53 accept; oifname "lo" accept
@@ -30,7 +35,7 @@ exec pasta --config-net --no-map-gw -q --dns-forward 169.254.1.53 ${up:+--dns-ho
   -- sh -c 'printf %s "$1" | nft -f - || exit 1; shift; exec "$@"' sh "$rules" \
   bwrap --unshare-all --share-net --die-with-parent --new-session \
   --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/bin /sbin --symlink usr/lib /lib --symlink usr/lib /lib64 \
-  --ro-bind /etc /etc --ro-bind "$scratch/.resolv.conf" /run/systemd/resolve/stub-resolv.conf --ro-bind-try /opt /opt \
+  --ro-bind /etc /etc --ro-bind "$scratch/.resolv.conf" "$(readlink -f /etc/resolv.conf)" --ro-bind-try /opt /opt \
   --proc /proc --dev /dev --ro-bind /sys /sys --tmpfs /dev/shm --tmpfs /tmp \
   --overlay-src "$HOME" --tmp-overlay "$HOME" "${hide[@]}" --bind "$scratch" "$scratch" "${rw[@]}" \
   --uid "$(id -u)" --gid "$(id -g)" --chdir "$PWD" "$@"
