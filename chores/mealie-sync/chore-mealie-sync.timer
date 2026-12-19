@@ -1,0 +1,11 @@
+[Unit]
+Description=Saturdays 10:30: the Hermes meal plan into Mealie as recipes, dinners and a shopping list (arch-bootstrap chores/mealie-sync)
+
+[Timer]
+OnCalendar=Sat *-*-* 10:30
+Persistent=true
+RandomizedDelaySec=5min
+Unit=chore@mealie-sync.service
+
+[Install]
+WantedBy=timers.target

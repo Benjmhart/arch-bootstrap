@@ -4951,6 +4951,7 @@ install_chores() {
   [[ ${CONDOR_ROLE:-} == cm && -n ${CI_CONDOR_REPOS:-} ]] && extra+=" ci-dead"   # every CI job failing, or ci-condor down (beast-arch 161)
   pacman -Qq opensnitch >/dev/null 2>&1 && extra+=" opensnitch-review"   # learning mode's log -> weekly review mail (beast-arch 162)
   [[ -f $HOME/.local/share/pve/ssh_config ]] && extra+=" hermes-quiet"   # where the Hermes VM lives: its cron gone quiet (beast-arch 161)
+  [[ -f $HOME/.local/share/pve/ssh_config ]] && extra+=" mealie-sync"   # Hermes meal plan -> Mealie, pulled from the VM (beast-arch 161)
   castiron_here && [[ -s $HOME/.config/castiron-pull/github-token ]] && extra+=" castiron-pull"   # CI-built castiron deploys (fleet 64)
   for c in low-disk virus-scan repo-hygiene clipboard-wipe vivaldi-theme boot-time reminders tailnet-paths cpu-temp build-prune $extra $CHORES; do
     [[ -f $d/$c/chore-$c.timer ]] || { warn "CHORES names '$c', but there is no chores/$c/chore-$c.timer"; continue; }
