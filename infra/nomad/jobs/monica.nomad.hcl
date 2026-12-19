@@ -11,7 +11,7 @@ job "monica" {
   datacenters = ["home"]
   constraint {
     attribute = "${node.unique.name}"
-    value     = "media-center"
+    value     = "beast-arch"
   }
   update {
     health_check     = "task_states"

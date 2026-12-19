@@ -129,36 +129,6 @@ job "service-backup" {
         }
         mount {
           type   = "volume"
-          source = "mealie-data" # SQLite + recipe pictures (the job "mealie")
-          target = "/src/mealie-data"
-        }
-        mount {
-          type   = "volume"
-          source = "ghostfolio-dumps" # ghostfolio's hourly pg_dump (the job "ghostfolio")
-          target = "/src/ghostfolio-dumps"
-        }
-        mount {
-          type   = "volume"
-          source = "ghostfolio-secrets" # its ACCESS_TOKEN_SALT: lost, Ben's login stops working
-          target = "/src/ghostfolio-secrets"
-        }
-        mount {
-          type   = "volume"
-          source = "monica-dumps" # monica's hourly mariadb-dump (the job "monica")
-          target = "/src/monica-dumps"
-        }
-        mount {
-          type   = "volume"
-          source = "monica-storage" # uploaded photos and documents
-          target = "/src/monica-storage"
-        }
-        mount {
-          type   = "volume"
-          source = "monica-secrets" # APP_KEY: decrypts what Monica encrypted
-          target = "/src/monica-secrets"
-        }
-        mount {
-          type   = "volume"
           source = "algo-buying" # SQLite price snapshots (the job "algo-buying")
           target = "/src/algo-buying"
         }
@@ -211,6 +181,72 @@ job "service-backup" {
           type   = "volume"
           source = "changedetection"
           target = "/src/changedetection"
+        }
+        volumes      = ["/home/ben/service-backups:/out"] # docker creates it if missing
+        security_opt = ["no-new-privileges"]
+      }
+      env {
+        KEEP_DAYS = "7"
+        OWNER     = "1000:1000"
+      }
+      template {
+        destination = "local/backup.py"
+        data        = local.backup_py
+      }
+      resources {
+        cpu    = 200
+        memory = 256
+      }
+    }
+  }
+  group "beast-arch" { # the volumes that live on beast-arch (mealie, ghostfolio, monica: media-center had no memory for
+    # them, Ben 2026-12-18); micro's chores/backup carries beast-arch's $HOME, ~/service-backups with it
+    constraint {
+      attribute = "${node.unique.name}"
+      value     = "beast-arch"
+    }
+    restart {
+      attempts = 0
+    }
+    reschedule {
+      attempts  = 0
+      unlimited = false
+    }
+    task "backup" {
+      driver = "docker"
+      config {
+        image   = "python:3.15-alpine"
+        command = "python3"
+        args    = ["-I", "/local/backup.py"]
+        mount {
+          type   = "volume"
+          source = "mealie-data" # SQLite + recipe pictures (the job "mealie")
+          target = "/src/mealie-data"
+        }
+        mount {
+          type   = "volume"
+          source = "ghostfolio-dumps" # ghostfolio's hourly pg_dump (the job "ghostfolio")
+          target = "/src/ghostfolio-dumps"
+        }
+        mount {
+          type   = "volume"
+          source = "ghostfolio-secrets" # its ACCESS_TOKEN_SALT: lost, Ben's login stops working
+          target = "/src/ghostfolio-secrets"
+        }
+        mount {
+          type   = "volume"
+          source = "monica-dumps" # monica's hourly mariadb-dump (the job "monica")
+          target = "/src/monica-dumps"
+        }
+        mount {
+          type   = "volume"
+          source = "monica-storage" # uploaded photos and documents
+          target = "/src/monica-storage"
+        }
+        mount {
+          type   = "volume"
+          source = "monica-secrets" # APP_KEY: decrypts what Monica encrypted
+          target = "/src/monica-secrets"
         }
         volumes      = ["/home/ben/service-backups:/out"] # docker creates it if missing
         security_opt = ["no-new-privileges"]
