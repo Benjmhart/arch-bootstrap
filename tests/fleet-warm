@@ -22,4 +22,6 @@ echo "cache warmed: 3 package(s) at $D, 1 file(s) failed: x" > "$S/says"; D=2026
 w micro;                    check "a failed file: not recorded" 'runs && ! grep -q "^2026-12-19 " "$S/st/warmed"'
 w micro;                    check "...so the next one fills again" 'runs'
 : > "$S/says"; w micro;     check "stopped at the limit: said, not recorded" 'runs && [[ $out == *"30-min limit"* ]] && ! grep -q "^2026-12-19 " "$S/st/warmed"'
+echo "cache warmed: 1 package(s)" > "$S/says"; D=2026-12-19
+out=$(warm_cache 2026-12-21 micro 2>&1); check "a date in place of a commit: that date" 'grep -qx "2026-12-21 micro" "$S/st/warmed"'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

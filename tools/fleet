@@ -625,9 +625,9 @@ apply_one() {
 CACHE_URL=${FLEET_CACHE_URL-http://media-center:9129/repo/archive}
 # `fleet warm` runs it ahead, when fpush-ready sees a GO (Ben 2026-12-19 "proactively before the fpush", fleet 39): a
 # fill that finished with no failed file for this archive date and these hosts ($STATE/warmed) is not repeated.
-warm_cache() {
+warm_cache() {   # warm_cache <ab|DATE> <hosts...>
   local ab=$1 h date out; shift; [[ -n $CACHE_URL ]] || return 0
-  date=$(gitr ab show "$ab:repo-date" 2>/dev/null) || return 0
+  if [[ $ab =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then date=$ab; else date=$(gitr ab show "$ab:repo-date" 2>/dev/null) || return 0; fi
   local wd wh miss=0
   if read -r wd wh 2>/dev/null < "$STATE/warmed" && [[ $wd == "$date" ]]; then
     for h in "$@"; do [[ " $wh " == *" $h "* ]] || miss=1; done
@@ -1419,8 +1419,14 @@ status)
   echo "signing key    $(ssh-keygen -lf "$SIGNKEY.pub" 2>/dev/null | awk '{print $2}')   (the rescue installer asks for its start)"
   repos_report
   ;;
-warm)        # fill the package cache ahead of the fpush for the archive date of AB (default origin/main), every machine
-  warm_cache "${1:-$(gitr ab rev-parse origin/main)}" "$SELF" "${hosts[@]}"
+warm)        # fill the package cache ahead of the fpush, every machine: for the date bump_date will move to (the newest
+  # archive day LAG days old; its security exception is not followed here), else AB's own (default origin/main)
+  cur=$(gitr ab show "${1:-origin/main}:repo-date" 2>/dev/null) || exit 0; new=
+  lag=${FLEET_ARCHIVE_LAG_DAYS:-2}
+  for new in "$(date -d "$TODAY - $lag day" +%F)" "$(date -d "$TODAY - $(( lag + 1 )) day" +%F)" ""; do
+    [[ -n $new ]] && curl -sfI --max-time 30 "$ALA/${new//-//}/core/os/x86_64/core.db" >/dev/null && break; done
+  [[ -n $new && $new > $cur ]] || new=$cur
+  warm_cache "$new" "$SELF" "${hosts[@]}"
   ;;
 preflight)   # what an agent runs before telling Ben "fpush is ready": the canary's word on these heads, then pre-flight
   net_wait; canary_line; printf '%s\n' "${SUMMARY[@]}"
