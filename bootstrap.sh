@@ -4110,6 +4110,7 @@ stage_xmonad() {
   fi
   stack_from_ghcup || die "stack missing -- run the toolchains stage first"
   xmonad_on_path
+  xmobar_from_stack || warn "xmobar not built -- the bar stays pacman's xmobar until it is"
 
   warn "this stage is SLOW. The resolver pins a specific GHC, which stack downloads"
   warn "and builds against from scratch -- budget 20-40 minutes on a cold cache."
@@ -4172,6 +4173,25 @@ stage_xmonad() {
     warn "recompile failed -- see $XMONAD_DIR/xmonad.errors"
     return 1
   fi
+}
+
+# xmobar built by stack against ~/.xmonad's resolver, into ~/.local/bin (fleet 39): pacman's xmobar held ~146 haskell-*
+# libraries. Not in the snapshot, so stack adds it from Hackage at this version. Cold: 744 s at -j4 (carbon, fleet-run,
+# 2026-12-19); on a host whose ~/.stack already built xmonad, less. Default flags: .xmobarrc runs only Com, Date, Locks
+# and UnsafeStdinReader.
+XMOBAR_VERSION=0.51.1
+# pacman's xmobar goes only once this one runs (not pkglist-remove.txt: the packages stage removes before this stage
+# builds, and a failed build would leave no bar; xmonad.hs starts bare `xmobar`, so /usr/bin/xmobar serves until then).
+xmobar_from_stack() {
+  if [[ $("$HOME/.local/bin/xmobar" --version 2>/dev/null | head -1) != "xmobar $XMOBAR_VERSION" ]]; then
+    if (( DRY_RUN )); then info "(dry run) would build xmobar $XMOBAR_VERSION with stack, then remove pacman's xmobar"; return 0; fi
+    local jobs=(); profile_on lean && jobs=(-j1)
+    ( cd "$XMONAD_DIR" && stack install "xmobar-$XMOBAR_VERSION" "${jobs[@]}" --local-bin-path "$HOME/.local/bin" ) || return 1
+    did "xmobar $XMOBAR_VERSION built into ~/.local/bin"
+  fi
+  pacman -Qq xmobar &>/dev/null || return 0
+  if run sudo pacman -Rns --noconfirm xmobar; then did "pacman's xmobar removed (and the haskell-* libraries only it held)"
+  else warn "could not remove pacman's xmobar (something still depends on it?)"; fi
 }
 
 # `xmonad` on PATH without the system package (fleet 39, Ben 2026-12-19): a restart (`--restart`, mod-q, fpush's bar
