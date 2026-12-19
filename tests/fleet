@@ -74,6 +74,7 @@ printf '#!/bin/bash\nIFS= read -r -d "" p; [[ $p == pw-ok ]] && exit 0; echo chk
 cat > "$t/bin/sudo" <<EOF
 #!/bin/bash
 for a; do case \$a in -k) rm -f "$t/ticket" ;; esac; done
+if [[ " \$* " == *" -n "* && " \$* " == *" -v "* ]]; then [[ -e "$t/ticket" ]]; exit; fi   # sudo -n -v (keepalive): no password read
 if [[ " \$* " == *" -v "* ]]; then IFS= read -r p; [[ \$p == pw-ok ]] && touch "$t/ticket" && exit 0; echo attempt >> "$t/sudo.fail"; exit 1; fi
 if [[ " \$* " == *" -n "* ]]; then [[ -e "$t/ticket" ]]; exit; fi
 exit 0

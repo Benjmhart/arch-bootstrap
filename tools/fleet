@@ -679,9 +679,11 @@ apply_all() {
     fi
   done
   (( ${#par[@]} )) || return 0
+  local -a apids=()
   for h in "${par[@]}"; do
     rm -f "$STATE/block-$h"
     { send_aur "$h"; apply_one "$h" > "$STATE/block-$h.part"; mv "$STATE/block-$h.part" "$STATE/block-$h"; } &
+    apids+=($!)
   done
   printf '=== 🚀 applying in parallel: %s\n' "${par[*]}"
   # Each machine's block as it finishes, a progress bar between (the blocks go through files: a background job printing
@@ -695,7 +697,7 @@ apply_all() {
     bar "$done" "${#par[@]}" "machines done · $(( (SECONDS - t0) / 60 ))m$(( (SECONDS - t0) % 60 ))s"
     (( done < ${#par[@]} )) && sleep 1
   done
-  wait
+  wait "${apids[@]}"   # not a bare wait: unlock's sudo_keepalive is a background job that ends only with fpush
   for h in "${par[@]}"; do [[ -f $STATE/result-$h ]] && result[$h]=$(< "$STATE/result-$h"); done
 }
 
@@ -743,6 +745,7 @@ unlock() {  # the fleet key (one passphrase) and the sudo password (stdin), both
   login_ok || die "no login password -- nothing sent anywhere"
   sudo_login || die "no login password (or sudo refused it although it checked out) -- nothing sent anywhere.$(
     sudo_locked >/dev/null && echo " sudo is now LOCKED until $(sudo_locked) (pam_faillock)")"
+  sudo_keepalive   # the Tailnet Lock signing at the end still has its ticket after a long apply (fleet 39, 2026-12-19)
   pw=${_SECRET[login]}
 }
 

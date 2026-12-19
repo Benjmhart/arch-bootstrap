@@ -52,7 +52,7 @@ _ops_upfront() {
      && ! grep -qE '^[[:space:]]*ops_need(.*[[:space:]])?login([[:space:]]|$)' <<<"$code"; then
     step "🔑 root on $(uname -n): it runs sudo here; asking now, so the rest runs unattended"
     sudo_login || fail "no sudo here: nothing done"
-    ( while kill -0 $$ 2>/dev/null; do sudo -n -v 2>/dev/null; sleep 60; done ) >/dev/null 2>&1 &
+    sudo_keepalive
   fi
   # ops_root_on HOST: one touch per host now starts its root helper (fleet 75 A2); a host named by a variable, or a
   # helper that would not start: the login password up front, as before.
@@ -383,6 +383,9 @@ ops_need() {
   esac; done
   _OPS_UPFRONT=1
 }
+# sudo_keepalive: renews this run's sudo ticket every minute until the script ends, so a long run's last sudo still
+# works (fpush 2026-12-19 09:20: the Tailnet Lock signing after a 2.5 h apply found the ticket gone; fleet 39).
+sudo_keepalive() { ( while kill -0 $$ 2>/dev/null; do sudo -n -v 2>/dev/null; sleep 60; done ) </dev/null >/dev/null 2>&1 & }
 sudo_login() {
   [[ -n ${_OPS_UPFRONT:-} ]] && sudo -n true 2>/dev/null && return 0   # the ticket from the start (fleet 75)
   if [[ -z ${_OPS_UPFRONT:-} ]] && ops_use_key; then   # started from another machine: its key, one touch for the whole run
