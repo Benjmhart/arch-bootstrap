@@ -43,4 +43,8 @@ r CANARY_SETTLE_MIN=0; check "the harness comes from the commit under test, not 
 t70=$(( $(date +%s) - 4200 ))
 GIT_COMMITTER_DATE="@$t70 +0000" g commit -q --allow-empty -m d; g commit -q --allow-empty -m e; g push -q origin main
 r;                 check "first untested push 70 min old, another just now: runs (settle capped at 60 min)" 'ran && [[ $rc == 0 && $out != *"waiting"* ]]'
+mkdir -p "$S/ab/tools" "$S/ab/infra/nomad/jobs"; echo 'job "j" {}' > "$S/ab/infra/nomad/jobs/j.nomad.hcl"
+printf '#!/bin/sh\necho "smoked $*" >> %s/ran; echo "FAIL j: bad"; exit 1\n' "$S" > "$S/ab/tools/nomad-smoke"; chmod +x "$S/ab/tools/nomad-smoke"
+g add tools infra; g commit -q -m f; g push -q origin main
+r CANARY_SETTLE_MIN=0; check "a changed Nomad job is smoked; its FAIL is advisory, the canary passes" 'grep -q "^smoked infra/nomad/jobs/j.nomad.hcl$" "$S/ran" && [[ $rc == 0 && $out == *"ADVISORY FAIL j: bad"* ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

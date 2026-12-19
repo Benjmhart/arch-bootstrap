@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# tests/nomad-smoke -- tools/nomad-smoke's rewrite and verdicts (fleet-control fleet 39 Q2, 2026-12-18), offline: stub
+# nomad, curl and docker on PATH stand in for the dev agent; FAKE_ALLOCS / FAKE_EVALS are what the agent reports.
+# Checks: host paths become temp dirs (never /srv/media, never the real ~/service-backups), named volumes renamed, ports
+# dynamic on the default network, periodic dropped; a template error FAILs at once; a driver failure in a still-running
+# alloc (cal's start-order race) waits, in a failed alloc FAILs; an unplaceable job FAILs; tasks that started are ok.
+# Run: tests/nomad-smoke
+set -uo pipefail
+src=$(cd "$(dirname "$0")/.." && pwd)/tools/nomad-smoke
+S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
+mkdir -p "$S/bin"
+cat > "$S/job.json" <<'EOF'
+{"Job":{"ID":"x","Periodic":{"Crons":["15 23 * * *"]},"Constraints":[{}],"TaskGroups":[{"Constraints":[{}],
+ "Networks":[{"ReservedPorts":[{"Label":"http","Value":8191,"HostNetwork":"loopback"}]}],
+ "Tasks":[{"Name":"app","Config":{"volumes":["data:/data","/home/ben/service-backups:/out"],
+   "mount":[{"type":"bind","source":"/srv/media/seagate2/music","target":"/music"},{"type":"volume","source":"cfg"}]},
+  "Templates":[{"EmbeddedTmpl":"{{ with nomadVar \"nomad/jobs/x\" }}P={{ .db_password }}{{ end }}"}]},
+  {"Name":"side","Config":{},"Templates":[{"EmbeddedTmpl":"{{ with nomadVar \"nomad/jobs/x\" }}T={{ .token }}{{ end }}"}]},
+  {"Name":"tailscale","Config":{}}]}]}}
+EOF
+cat > "$S/bin/nomad" <<EOF
+#!/bin/sh
+case "\$1 \$2" in
+  "agent -dev") exec sleep 60 ;;
+  "node status") echo "ID Name ready" ;;
+  "job run") cat "$S/job.json" ;;
+  "var put") echo "\$@" >> "$S/vars" ;;
+esac
+EOF
+cat > "$S/bin/curl" <<EOF
+#!/bin/sh
+for a; do case "\$a" in @*) cp "\${a#@}" "$S/posted.json"; exit 0 ;; esac; done
+case "\$*" in *allocations*) echo "\$FAKE_ALLOCS" ;; *evaluations*) echo "\${FAKE_EVALS:-[]}" ;; esac
+EOF
+printf '#!/bin/sh\nexit 0\n' > "$S/bin/docker"; chmod +x "$S/bin/"*
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+r() { out=$(env PATH="$S/bin:$PATH" NOMAD_SMOKE_WAIT=2 "$@" bash "$src" "$S/x.nomad.hcl" 2>&1); rc=$?; }
+started='{"State":"running","Events":[{"Type":"Started"}]}'
+r FAKE_ALLOCS="[{\"ClientStatus\":\"running\",\"TaskStates\":{\"app\":$started}}]"
+P=$S/posted.json
+check "started tasks: ok"                     '[[ $rc == 0 && $out == "ok x"* ]]'
+check "tailscale sidecar dropped"             '[[ $(jq -c "[.Job.TaskGroups[0].Tasks[].Name]" "$P") == "[\"app\",\"side\"]" ]]'
+check "host volume path -> temp dir"          'jq -r ".Job.TaskGroups[0].Tasks[0].Config.volumes[1]" "$P" | grep -q "/bind/x/home_ben_service-backups:/out$" && ! grep -q "\"/home/ben/service-backups" "$P"'
+check "bind mount source -> temp dir"         'jq -r ".Job.TaskGroups[0].Tasks[0].Config.mount[0].source" "$P" | grep -q "/bind/x/srv_media_seagate2_music$"'
+check "named volumes renamed smoke-PID-"      '[[ $(jq -r "[.Job.TaskGroups[0].Tasks[0].Config | .volumes[0], .mount[1].source] | map(test(\"^smoke-[0-9]+-(data:/data|cfg)$\")) | all" "$P") == true ]]'
+check "ports dynamic, default network"        '[[ $(jq -c ".Job.TaskGroups[0].Networks[0] | [.ReservedPorts, (.DynamicPorts[0] | .Value, .HostNetwork)]" "$P") == "[null,0,\"default\"]" ]]'
+check "periodic and constraints dropped"      '[[ $(jq -c "[.Job.Periodic, .Job.Constraints, .Job.TaskGroups[0].Constraints]" "$P") == "[null,null,null]" ]]'
+check "one var put per path, every key"     '[[ $(cat "$S/vars") == "var put -force nomad/jobs/x db_password=smoke token=smoke" ]]'
+r FAKE_ALLOCS='[{"ClientStatus":"pending","TaskStates":{"app":{"State":"pending","Events":[{"Type":"Template","DisplayMessage":"missing key"}]}}}]'
+check "template error: FAIL"                  '[[ $rc == 1 && $out == "FAIL x: app: missing key"* ]]'
+r FAKE_ALLOCS='[{"ClientStatus":"running","TaskStates":{"app":{"State":"pending","Events":[{"Type":"Driver Failure","DisplayMessage":"No such container"}]}}}]'
+check "driver failure, alloc retrying: waits" '[[ $rc == 1 && $out == "FAIL x: not started after 2s"* ]]'
+r FAKE_ALLOCS='[{"ClientStatus":"failed","TaskStates":{"app":{"State":"dead","Events":[{"Type":"Driver Failure","DisplayMessage":"bad mount"}]}}}]'
+check "driver failure, alloc failed: FAIL"    '[[ $rc == 1 && $out == "FAIL x: app: bad mount"* ]]'
+r FAKE_ALLOCS='[]' FAKE_EVALS='[{"Status":"blocked","FailedTGAllocs":{"g":{"NodesExhausted":1}}}]'
+check "unplaceable: FAIL"                     '[[ $rc == 1 && $out == "FAIL x: not placed on the smoke node: g"* ]]'
+echo "$pass passed, $fail failed"; (( fail == 0 ))

@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# nomad-smoke JOBFILE... -- start each Nomad job in a throwaway `nomad agent -dev` on this machine and say whether every
+# task reaches running (a batch job: completes), so a bad image, mount, driver key or crash-at-start shows in the
+# canary, not at Ben's fpush (Ben 2026-12-18, fleet 39 Q2: 3 of the last 12 fpush failures were job deploys).
+# The copy that runs is NOT the job: node pins and tailscale sidecars dropped (no tailnet keys here), every docker
+# volume renamed smoke-<n>-<name> and removed after (beast-arch hosts live volumes: mealie, ghostfolio, monica), every
+# host path (bind mount) an empty temp dir (/srv/media is media-center's; service-backup must not write the real
+# ~/service-backups), ports dynamic on the default network, periodic dropped (runs once now), each nomadVar path stubbed
+# with "smoke" for every key the templates read, services dropped. So it proves the containers
+# start (image, mounts, driver config), not that the app works: an app exiting on stub secrets is ok. Ports 5646-5648 on 127.0.0.1, nice 19. Prints "ok JOB" / "FAIL JOB: task: why".
+# Exit 1 if any FAIL, 2 if the dev agent did not start. Test: tests/nomad-smoke.
+set -uo pipefail
+(( $# )) || { echo "usage: nomad-smoke JOBFILE..." >&2; exit 2; }
+WAIT=${NOMAD_SMOKE_WAIT:-240}
+d=$(mktemp -d); n=$$; export NOMAD_ADDR=http://127.0.0.1:5646
+cat > "$d/agent.hcl" <<EOF
+ports { http = 5646  rpc = 5647  serf = 5648 }
+data_dir = "$d/data"
+plugin "docker" { config { volumes { enabled = true } } }
+EOF
+nice -n 19 nomad agent -dev -bind 127.0.0.1 -config "$d/agent.hcl" > "$d/agent.log" 2>&1 & ap=$!
+vols=()
+cleanup() { local j; for j in $(nomad job status -short 2>/dev/null | awk 'NR > 1 { print $1 }'); do nomad job stop -purge "$j" >/dev/null 2>&1; done
+            kill "$ap" 2>/dev/null; wait "$ap" 2>/dev/null
+            for v in "${vols[@]}"; do docker volume rm -f "$v" >/dev/null 2>&1; done
+            # containers leave root-owned files in alloc dirs and bind dirs
+            rm -rf "$d" 2>/dev/null || { docker run --rm -v "$d:/d" alpine:3 rm -rf /d/data /d/bind >/dev/null 2>&1; rm -rf "$d"; }; }
+trap cleanup EXIT
+for _ in $(seq 60); do nomad node status -self >/dev/null 2>&1 && break; sleep 1; done
+nomad node status -self 2>/dev/null | grep -q ready || { echo "FAIL nomad-smoke: the dev agent did not start: $(tail -2 "$d/agent.log")"; exit 2; }
+bad=0
+for f in "$@"; do
+  name=$(basename "$f" .nomad.hcl)
+  if ! nomad job run -output "$f" > "$d/j.json" 2> "$d/err"; then echo "FAIL $name: does not parse: $(head -1 "$d/err")"; bad=1; continue; fi
+  # stub every nomadVar path a template reads, with every key any template reads: one put per path (a put replaces
+  # the whole variable: per template, cal's cloudflared template erased db_password and postgres would not start)
+  jq -r '.Job.TaskGroups[].Tasks[].Templates[]?.EmbeddedTmpl // empty | @json' "$d/j.json" | while read -r t; do
+    t=$(jq -r . <<<"$t"); keys=$(grep -o '{{[^}]*}}' <<<"$t" | grep -o '\.[A-Za-z_][A-Za-z0-9_]*' | tr -d . | sort -u)
+    for p in $(grep -o 'nomadVar "[^"]*"' <<<"$t" | cut -d'"' -f2 | sort -u); do for k in ${keys:-x}; do echo "$p $k=smoke"; done; done
+  done | sort -u | awk '{ k[$1] = k[$1] " " $2 } END { for (p in k) print p k[p] }' | while read -r p kv; do
+    nomad var put -force "$p" $kv >/dev/null 2>&1; done
+  jq --arg id "smoke-$n-$name" --arg pre "smoke-$n-" --arg bind "$d/bind/$name/" '
+    def hp: $bind + (ltrimstr("/") | gsub("/"; "_"));
+    .Job.ID = $id | .Job.Name = $id | .Job.Constraints = null | .Job.Datacenters = ["*"] | .Job.Periodic = null
+    | .Job.TaskGroups |= map(.Constraints = null | .Services = null | .Count = 1
+        | .Networks |= ((. // []) | map(.DynamicPorts = ([(.DynamicPorts // [])[], (.ReservedPorts // [])[]]
+                                         | map(.Value = 0 | .HostNetwork = "default")) | .ReservedPorts = null))
+        | .Tasks |= map(select(.Name != "tailscale") | .Constraints = null | .Services = null
+            | if .Config.volumes then .Config.volumes |= map(if test("^[A-Za-z0-9][^/:]*:") then $pre + .
+                elif startswith("/") then (split(":") | (.[0] | hp) as $h | [$h] + .[1:] | join(":")) else . end) else . end
+            | if .Config.mount then .Config.mount |= map(if .type == "volume" then .source = $pre + .source
+                elif .type == "bind" then .source |= hp else . end) else . end))' \
+    "$d/j.json" > "$d/s.json"
+  mapfile -t -O "${#vols[@]}" vols < <(jq -r '.Job.TaskGroups[].Tasks[] | (.Config.volumes // [])[] | select(test("^smoke-")) | split(":")[0]' "$d/s.json"
+                                         jq -r '.Job.TaskGroups[].Tasks[] | (.Config.mount // [])[] | select(.type == "volume") | .source' "$d/s.json")
+  mkdir -p "$d/bind"; jq -r '.Job.TaskGroups[].Tasks[] | ((.Config.volumes // [])[] | split(":")[0]),
+                       ((.Config.mount // [])[] | select(.type == "bind") | .source) | select(startswith("'"$d/bind/"'"))' "$d/s.json" \
+    | while read -r h; do mkdir -p "$h"; done
+  id="smoke-$n-$name"
+  curl -sf -X POST --data @"$d/s.json" "$NOMAD_ADDR/v1/jobs" >/dev/null || { echo "FAIL $name: the dev agent refused the job"; bad=1; continue; }
+  verdict=
+  for _ in $(seq "$WAIT"); do
+    # every alloc counts, a rescheduled one too: a failed alloc fails a live deployment (task_states health, auto_revert)
+    a=$(curl -sf "$NOMAD_ADDR/v1/job/$id/allocations") || { sleep 1; continue; }
+    # A container that started and then exited (stub secrets, no tailnet) is the app's business, not this check's.
+    # Validation/artifact/template errors repeat on every restart: FAIL now. A driver or setup failure the restart
+    # policy retries (a pull hiccup) FAILs only once the alloc gave up (ghostfolio 2026-12-18: redis, a prestart task
+    # like postgres, joins postgres's namespace; when it starts first it is not restarted and the alloc fails).
+    why=$(jq -r '[.[] | .ClientStatus as $s | .TaskStates // {} | to_entries[] | .key as $t | .value.Events[]
+            | select((.Type | test("Failed Validation|Failed Artifact Download|Template"))
+                     or ($s == "failed" and (.Type | test("Driver Failure|Setup Failure"))))
+            | "\($t): \(.DisplayMessage)"] | first // empty' <<<"$a")
+    [[ -z $why ]] && why=$(curl -sf "$NOMAD_ADDR/v1/job/$id/evaluations" | jq -r '[.[] | select(.Status == "blocked" or .FailedTGAllocs)
+            | .FailedTGAllocs // {} | to_entries[] | "not placed on the smoke node: \(.key): \(.value | tojson)"] | first // empty')
+    [[ -n $why ]] && { verdict="FAIL $name: $why"; break; }
+    # done when every alloc is terminal or each of its tasks has started at least once
+    [[ $(jq -r 'length > 0 and all(.ClientStatus == "failed" or .ClientStatus == "complete"
+                 or ([.TaskStates // {} | .[] | any(.Events[]; .Type == "Started")] | length > 0 and all))' <<<"$a") == true ]] \
+      && { verdict="ok $name (every container started)"; break; }
+    sleep 1
+  done
+  [[ -n $verdict ]] || verdict="FAIL $name: not started after ${WAIT}s ($(curl -sf "$NOMAD_ADDR/v1/job/$id/allocations" | jq -r '[.[] | .TaskStates // {} | to_entries[] | "\(.key)=\(.value.State)"] | join(" ")'))"
+  echo "$verdict"; [[ $verdict == ok* ]] || bad=1
+  # job stop does not wait for the client: the containers (and so their volumes) would outlive the agent
+  ids=$(curl -sf "$NOMAD_ADDR/v1/job/$id/allocations" | jq -r '.[].ID')
+  nomad job stop -purge "$id" >/dev/null 2>&1
+  for i in $ids; do docker ps -aq --filter "label=com.hashicorp.nomad.alloc_id=$i" | xargs -r docker rm -f >/dev/null 2>&1; done
+done
+exit "$bad"

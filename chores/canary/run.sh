@@ -46,10 +46,18 @@ rc=$?
 fr=$(mktemp); git --git-dir="$HOME/.dot" show "$dot:.local/bin/fleet-run" > "$fr"; chmod +x "$fr"
 echo "== tests/fleet-run" >> "$log"; "$src/tests/fleet-run" "$fr" >> "$log" 2>&1; frc=$?; rm -f "$fr"
 (( frc && frc != 75 )) && { echo "FAIL tests/fleet-run (rc $frc)" >> "$log"; rc=1; }
+# Nomad jobs changed since the last pass, each started in a throwaway dev agent (tools/nomad-smoke; Ben 2026-12-18,
+# fleet 39 Q2). Advisory: an "ADVISORY FAIL" line in the log, not a canary FAIL, until Ben makes it count.
+pab=$(cut -d' ' -f1 "$state-pass" 2>/dev/null)
+mapfile -t jobs < <(git -C "$repo" diff --name-only --diff-filter=d "${pab:-$ab~1}" "$ab" -- 'infra/nomad/jobs/*.nomad.hcl' 2>/dev/null)
+if (( ${#jobs[@]} )) && [[ -x $src/tools/nomad-smoke ]]; then
+  echo "== tools/nomad-smoke ${jobs[*]##*/}" >> "$log"
+  (cd "$src" && "$src/tools/nomad-smoke" "${jobs[@]}") 2>&1 | sed 's/^FAIL/ADVISORY FAIL/' >> "$log"
+fi
 res=pass; (( rc )) && res=FAIL
 printf '%s %s %s %s %s\n' "$ab" "$dot" "$(date -Iseconds)" "$res" "$log" > "$state"
 [[ $res == pass ]] && cp "$state" "$state-pass"   # the bookmark fpush can ship while newer heads wait (tools/fleet canary_line)
-grep -E '^(FAIL|TIMEOUT|HUNG)' "$log" | head -3
+grep -E '^(FAIL|TIMEOUT|HUNG|ADVISORY FAIL)' "$log" | head -3
 echo "canary: $res for arch-bootstrap ${ab:0:7}, dotfiles ${dot:0:7} -- $log"
 (( rc )) && exit 75
 exit 0
