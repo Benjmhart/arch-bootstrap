@@ -73,8 +73,11 @@ if FW not in ("uefi", "bios") or not GUEST_DISK:
     sys.exit("FIRMWARE must be uefi|bios, DISK_BUS virtio|nvme|sata")
 SHAPE = os.environ.get("SHAPE", "")
 AB, DOT = os.environ.get("AB", ""), os.environ.get("DOT", "")   # provision, canary: the commits
-if PHASE in ("provision", "canary") and not all(re.fullmatch(r"[0-9a-f]{40}", x) for x in (AB, DOT)):
-    sys.exit("provision/canary need AB and DOT: full commit ids of arch-bootstrap and the dotfiles")
+ROLE = os.environ.get("ROLE", "")              # role: the fleet host whose configuration the guest takes
+if PHASE in ("provision", "canary", "role") and not all(re.fullmatch(r"[0-9a-f]{40}", x) for x in (AB, DOT)):
+    sys.exit("provision/canary/role need AB and DOT: full commit ids of arch-bootstrap and the dotfiles")
+if PHASE == "role" and not re.fullmatch(r"[a-z0-9-]+", ROLE):
+    sys.exit("role needs ROLE: the host whose bootstrap.conf values and hostname the guest takes")
 INSTALL_ARGS = os.environ.get("INSTALL_ARGS", "")
 WORK = os.path.expanduser(f"~/.cache/vm-rehearsal/{FW}-{BUS}" + (f"-{SHAPE}" if SHAPE else ""))
 REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -96,13 +99,14 @@ if PHASE == "install":
     print(f"ISO {os.path.basename(ISO)}; install.sh from {URL}", flush=True)
 DISK, VARS, SOCK = f"{WORK}/disk.raw", f"{WORK}/OVMF_VARS.fd", f"{WORK}/serial.sock"
 FMT = "raw"
-if PHASE == "canary":
+if PHASE in ("canary", "role"):
     # A copy-on-write layer over the baseline, merged into it only when the canary passes: the next canary starts from
     # what passed, as the next fpush starts from what shipped. A throwaway -snapshot left the baseline at its
     # 2026-11-10 provision, so each night applied a month of upgrades no host ever sees, and failed (aur 12-07) or hung
     # (12-08) on that (fleet-control fleet 39). A failed canary's layer is deleted.
     BASE_DISK, BASE_VARS = DISK, VARS
-    DISK, VARS, FMT = f"{WORK}/canary.qcow2", f"{WORK}/OVMF_VARS.canary.fd", "qcow2"
+    # role: the same over the baseline a passing canary just left, always deleted (no role's packages reach the baseline).
+    DISK, VARS, FMT = f"{WORK}/{PHASE}.qcow2", f"{WORK}/OVMF_VARS.{PHASE}.fd", "qcow2"
     for f in (DISK, VARS):
         if os.path.exists(f): os.unlink(f)
     subprocess.run(["qemu-img", "create", "-q", "-f", "qcow2", "-b", BASE_DISK, "-F", "raw", DISK], check=True)
@@ -165,6 +169,14 @@ if (PHASE in ("install", "convert") and SHAPE) or URL == "local" or ROLLBACK not
     for f in ("tools/encrypt-root-in-place", "tools/root-rollback", "install.sh"):
         shutil.copy(f"{REPO}/{f}", serve)
     open(f"{serve}/shape.sh", "w").write(SHAPE_SH)
+    if ROLE:   # that host's bootstrap.conf values, as its own `uname -n` resolves them, minus remotes and hardware ids
+        conf = os.path.expanduser(os.environ.get("ROLE_CONF", "~/secrets/arch-bootstrap/bootstrap.conf"))
+        if not os.path.isfile(conf): sys.exit(f"role: no {conf}")
+        out = subprocess.run(["bash", "-c", r"""uname() { [ "$1" = -n ] && echo "$ROLE" || command uname "$@"; }; . "$1"
+            for v in $(grep -oE '^[[:space:]]*[A-Z_]+=' "$1" | tr -d ' =' | sort -u); do
+              [[ $v =~ REMOTE|VAULT|UUID|WIFI|SERIAL|^DEPLOY_REPOS$|^MEDIA_DRIVES$|^CONFIG_FROM_SECRETS$ ]] || printf '%s=%q\n' "$v" "${!v}"
+            done""", "role", conf], capture_output=True, text=True, check=True, env={**os.environ, "ROLE": ROLE}).stdout
+        open(f"{serve}/role.conf", "w").write(out + "CONFIG_FROM_SECRETS=0\nDOTFILES_REMOTE=~/canary/dot.bundle\n")
     for name, src, br, sha in (("ab", os.path.expanduser(os.environ.get("AB_REPO", "~/projects/arch-bootstrap")), "main", AB),
                                ("dot", os.path.expanduser("~/.dot"), "master", DOT)):
         if not sha: continue
@@ -310,7 +322,7 @@ elif PHASE == "convert":
     run("cat /proc/mounts | grep -c eri; lsblk -f")
     send("poweroff"); wait_exit()
 
-elif PHASE in ("provision", "canary"):
+elif PHASE in ("provision", "canary", "role"):
     # 600: bootstrap's GRUB menu waits 5 min on the (unwatched) screen, unless skip_menu is set (end of provision).
     expect(r"[Pp]assphrase|password is required", 600); time.sleep(1); send(PW)
     expect(r"rehearsal login:", 240); send("ben"); expect(r"Password:", 30); send(PW)
@@ -351,6 +363,11 @@ elif PHASE in ("provision", "canary"):
         # run before timesyncd's first sync failed it as "new" (2026-11-10).
         step("clock NTP-synchronised, as on a running machine", run(
             "timeout 180 sh -c 'until [ $(timedatectl show -p NTPSynchronized --value) = yes ]; do sleep 2; done'", 200))
+        # A host in the guest (Ben 2026-12-19, fleet-control fleet 39 Q1): its name (pkglist `not:` rules, uname -n
+        # checks) and its bootstrap.conf values (PROFILES, CHORES, CONDOR_ROLE ...), then fpush's apply once more.
+        if ROLE:
+            step(f"hostname {ROLE}", run(f"sudo hostnamectl hostname {ROLE} && [ $(uname -n) = {ROLE} ]"))
+            step(f"bootstrap.conf: {ROLE}'s values", run(f"curl -fsS -o ~/projects/arch-bootstrap/bootstrap.conf {HOST}/role.conf"))
         # The fleet's package cache, as the hosts use it: straight from archive.archlinux.org the guest stalled at
         # <1 B/s (12-07: mindustry-bin's JDK, stage aur failed; 12-08: pacman's retry without the download timeout
         # hung). The guest cannot resolve "media-center" through QEMU's NAT, so the host's address for it goes in.
@@ -359,7 +376,7 @@ elif PHASE in ("provision", "canary"):
         if cip:
             step("package cache: the fleet's pacoloco", run(
                 "c=~/projects/arch-bootstrap/bootstrap.conf; sed -i '/^PKG_CACHE_/d' $c && "
-                f"printf 'PKG_CACHE_URL=http://{cip}:9129/repo/archive\\nPKG_CACHE_HOSTS=rehearsal\\n' >> $c"))
+                f"printf 'PKG_CACHE_URL=http://{cip}:9129/repo/archive\\nPKG_CACHE_HOSTS={ROLE or 'rehearsal'}\\n' >> $c"))
         # The guest is up only minutes per canary, so the trims a running host gets from its timers (journald's cap,
         # coredumps, build-prune's docker images) never happen, and each passing canary carries the growth into the
         # baseline: 2026-12-14 21:45 / had 4G of 32G free, under ensure_root_space's 5G (fleet-control fleet 39).
@@ -376,6 +393,26 @@ elif PHASE in ("provision", "canary"):
             "df -h / | tail -1", 900))
         # fleet-apply's rc is no test here: verify always fails in a guest (no YubiKey, origin not SSH): baseline FAILs.
         run(apply, 3 * 3600)
+        if ROLE:   # what did not complete, against this role's last run (the guest lacks a tailnet, drives, tokens)
+            run("{ grep -aoE \"stage '[a-z0-9_-]+' did not complete cleanly\" ~/canary/last.txt | grep -v \"'verify'\"; "
+                "grep -aoE '[^ ].*(not at their pins|makepkg failed).*' ~/canary/last.txt; cat ~/canary/fails; } | sort -u | sed 's/^/ROLEFAIL /'", 60)
+            cur = sorted({l.strip()[9:] for l in LAST.splitlines() if l.strip().startswith("ROLEFAIL ")})
+            base = f"{WORK}/role-{ROLE}.fails"
+            if not os.path.exists(base):
+                print(f"ok   first run as {ROLE}: its {len(cur)} failure(s) are its baseline", flush=True)
+            else:
+                new = sorted(set(cur) - set(open(base).read().splitlines()))
+                LAST = "\n".join(f"NEW  {l}" for l in new)
+                step(f"as {ROLE}: nothing fails that did not in its last run", len(new))
+            if not FAILS: open(base, "w").write("".join(l + "\n" for l in cur))
+            send("sudo poweroff"); wait_exit()
+            for f in (DISK, VARS):
+                if os.path.exists(f): os.unlink(f)
+            sys.exit(1 if FAILS else 0)
+        # The done stages beyond fpush's defaults whose code changed: chores/canary runs the other hosts' roles for them.
+        run("grep -aoE '^stage [a-z0-9_-]+: its code changed' ~/canary/apply.out | cut -d' ' -f2 | sort -u | sed 's/^/CHANGED /'", 60)
+        ch = [l.strip()[8:] for l in LAST.splitlines() if l.strip().startswith("CHANGED ")]
+        print(f"changed stages: {' '.join(ch) or '(none)'}", flush=True)
         step("fleet-apply moved to AB and DOT", run(f"[ $(git -C ~/projects/arch-bootstrap rev-parse HEAD) = {AB} ] && [ $(git --git-dir=$HOME/.dot rev-parse HEAD) = {DOT} ]"))
         step("every stage but verify completed", run("! grep -E 'did not complete cleanly|not at their pins|makepkg failed' ~/canary/last.txt | grep -v \"stage 'verify'\""))
         step("verify FAILs nothing the baseline did not", run("! comm -13 ~/canary/fails.base ~/canary/fails | sed 's/^/NEW  /' | grep ."))

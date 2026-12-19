@@ -9,7 +9,13 @@ S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
 mkdir -p "$S/work/uefi-virtio" "$S/ops" "$S/st" "$S/ab/chores/canary" "$S/ab/tests"
 : > "$S/work/uefi-virtio/provision.log"; echo x > "$S/work/uefi-virtio/disk.raw"
 # committed: run.sh takes tests/ from the commit under test (git archive), not the working tree
-printf '#!/bin/sh\necho ran >> %s/ran; exit ${FAKE_RC:-0}\n' "$S" > "$S/ab/tests/rehearse-install"
+cat > "$S/ab/tests/rehearse-install" <<EOF
+#!/bin/sh
+echo ran\${ROLE:+ \$ROLE} >> $S/ran
+[ "\$1" = canary ] && echo "changed stages: \${FAKE_CHANGED:-(none)}"
+[ -n "\$ROLE" ] && [ "\$ROLE" = "\${FAKE_ROLE_FAIL:-}" ] && exit 1
+exit \${FAKE_RC:-0}
+EOF
 printf '#!/bin/sh\nexit 0\n' > "$S/ab/tests/fleet-run"; chmod +x "$S/ab/tests/rehearse-install" "$S/ab/tests/fleet-run"
 g() { git -C "$S/ab" -c user.name=t -c user.email=t@t "$@"; }
 g init -q -b main; old=$(( $(date +%s) - 7200 )); g add tests
@@ -39,7 +45,7 @@ wait
 r CANARY_SETTLE_MIN=0; check "settled after the busy look: runs" 'ran && [[ $rc == 0 ]]'
 printf '#!/bin/sh\necho live >> %s/ran; exit 1\n' "$S" > "$S/ab/tests/rehearse-install"   # the live checkout's copy, uncommitted
 g commit -q --allow-empty -m c; g push -q origin main
-r CANARY_SETTLE_MIN=0; check "the harness comes from the commit under test, not the live checkout" '[[ $(cat "$S/ran") == ran && $rc == 0 ]]'
+r CANARY_SETTLE_MIN=0; check "the harness comes from the commit under test, not the live checkout" '[[ $(head -1 "$S/ran") == ran && $rc == 0 ]]'
 t70=$(( $(date +%s) - 4200 ))
 GIT_COMMITTER_DATE="@$t70 +0000" g commit -q --allow-empty -m d; g commit -q --allow-empty -m e; g push -q origin main
 r;                 check "first untested push 70 min old, another just now: runs (settle capped at 60 min)" 'ran && [[ $rc == 0 && $out != *"waiting"* ]]'
@@ -47,4 +53,13 @@ mkdir -p "$S/ab/tools" "$S/ab/infra/nomad/jobs"; echo 'job "j" {}' > "$S/ab/infr
 printf '#!/bin/sh\necho "smoked $*" >> %s/ran; echo "FAIL j: bad"; exit 1\n' "$S" > "$S/ab/tools/nomad-smoke"; chmod +x "$S/ab/tools/nomad-smoke"
 g add tools infra; g commit -q -m f; g push -q origin main
 r CANARY_SETTLE_MIN=0; check "a changed Nomad job is smoked; its FAIL is advisory, the canary passes" 'grep -q "^smoked infra/nomad/jobs/j.nomad.hcl$" "$S/ran" && [[ $rc == 0 && $out == *"ADVISORY FAIL j: bad"* ]]'
+roles() { grep '^ran ' "$S/ran" | cut -d' ' -f2 | xargs; }
+g commit -q --allow-empty -m h; g push -q origin main
+r CANARY_SETTLE_MIN=0; check "no stage beyond the defaults changed: micro's role only" '[[ $rc == 0 && $(roles) == micro ]]'
+g commit -q --allow-empty -m i; g push -q origin main
+r CANARY_SETTLE_MIN=0 FAKE_CHANGED=services; check "a changed stage: every host's role" '[[ $rc == 0 && $(roles) == "micro beast-arch carbon media-center surfboard" ]]'
+g commit -q --allow-empty -m j; g push -q origin main
+r CANARY_SETTLE_MIN=0 FAKE_ROLE_FAIL=micro; check "a failed role: canary FAIL, exit 75" '[[ $rc == 75 ]] && grep -q " FAIL " "$S/st/canary" && grep -q "^FAIL role micro" "$(cut -d" " -f5 "$S/st/canary")"'
+g commit -q --allow-empty -m k; g push -q origin main
+r CANARY_SETTLE_MIN=0 FAKE_RC=1; check "a failed canary runs no role" '[[ $rc == 75 && -z $(roles) ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

@@ -42,6 +42,18 @@ git -C "$repo" archive "$ab" | tar -x -C "$src" || { echo "canary: git archive $
 AB=$ab DOT=$dot AB_REPO=$repo VM_MEM=6144 VM_CPUS=6 flock -n -E 200 "$work/canary.lock" nice -n 19 ionice -c 3 "$src/tests/rehearse-install" canary > "$log" 2>&1
 rc=$?
 (( rc == 200 )) && { rm -f "$log"; echo "canary: the guest is busy (a rehearsal by hand): next look"; exit 0; }
+# Then the same apply in each host's role, on a throwaway layer over the disk that just passed: micro's always, the
+# others' when stages beyond fpush's defaults changed (Ben 2026-12-19, fleet-control fleet 39 Q1). A role that fails
+# makes the canary FAIL. ponytail: "changed" is the guest's `bootstrap.sh --changed`, not each host's own done stages.
+if (( rc == 0 )); then
+  roles=micro
+  [[ $(sed -n 's/^changed stages: //p' "$log" | tail -1) != "(none)" ]] && roles+=" ${CANARY_ROLES:-beast-arch carbon media-center surfboard}"
+  for r in $roles; do
+    echo "== role $r" >> "$log"
+    ROLE=$r AB=$ab DOT=$dot AB_REPO=$repo VM_MEM=6144 VM_CPUS=6 flock -n -E 200 "$work/canary.lock" nice -n 19 ionice -c 3 "$src/tests/rehearse-install" role >> "$log" 2>&1
+    case $? in 0) ;; 200) echo "note role $r not run: the guest is busy" >> "$log" ;; *) echo "FAIL role $r" >> "$log"; rc=1 ;; esac
+  done
+fi
 # fleet-run as the dotfiles head has it, through HTCondor (fleet 74 part 4); 75 = no slot free: noted, not a failure
 fr=$(mktemp); git --git-dir="$HOME/.dot" show "$dot:.local/bin/fleet-run" > "$fr"; chmod +x "$fr"
 echo "== tests/fleet-run" >> "$log"; "$src/tests/fleet-run" "$fr" >> "$log" 2>&1; frc=$?; rm -f "$fr"
