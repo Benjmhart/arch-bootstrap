@@ -19,6 +19,15 @@ check("each line sees only its own queued job", m.queued_jobs("r", plain) == 1 a
 check("ci_mem: 1.5x the peak", m.mem_from("2000 2931 false\n98 2931 false\n") == 3000)
 check("ci_mem: a memory hold doubles its request", m.mem_from("40 2931 false\n2944 2931 true\n") == 5862)
 check("ci_mem: no history", m.mem_from("") == 12288)
+class R: pass
+def fake(rows):   # rows per -af attribute: what condor_history/condor_q would print
+    def run(cmd, **kw):
+        r = R(); r.stdout = rows.get(cmd[cmd.index("-af") + 1], ""); return r
+    return run
+m.subprocess.run = fake({"MemoryUsage": "8000 12288 false\n", "CiMemPeakMB": "3000 12288 false\n"})
+check("ci_mem: CiMemPeakMB rows win over MemoryUsage", m.ci_mem("r", plain) == 4500)
+m.subprocess.run = fake({"MemoryUsage": "3000 12288 false\n"})
+check("ci_mem: no CiMemPeakMB yet keeps the old rule", m.ci_mem("r", plain) == 4500)
 # ci-runner-job and ci-gitlab-job find ci-sandbox beside their own $0: a copied executable (HTCondor's default) runs from
 # scratch as condor_exec.exe and every CI job exits 127 (2026-12-18, 4b6f9d4).
 check("jobs run in place (transfer_executable = false)", '"transfer_executable = false"' in open(sys.argv[1]).read())
@@ -27,5 +36,8 @@ check("no output transfer (transfer_output_files empty)", """'transfer_output_fi
 # A host with no systemd-resolved (surfboard): awk on its missing file was rc 2 under set -e, every job exit 2 (2026-12-18).
 sb = open(os.path.join(os.path.dirname(sys.argv[1]), "ci-sandbox")).read()
 check("ci-sandbox: no resolved is not fatal", "/etc/resolv.conf 2>/dev/null || true)" in sb and "stub-resolv.conf" not in sb)
+# tmpfs is shmem charged to the job and never swapped: carbon OOM-held dungeon-smash at 8192 with 7.9 GB shmem (2026-12-18).
+check("ci-sandbox: home overlay and /tmp on disk", "--tmp-overlay" not in sb and "--tmpfs /tmp" not in sb and '--bind "$scratch/.tmp" /tmp' in sb)
+check("ci_mem reads CiMemPeakMB, not MemoryUsage", '("CiMemPeakMB", "CiMemRule =?= 2")' in open(sys.argv[1]).read())
 sys.exit(not ok)
 PY

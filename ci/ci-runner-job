@@ -51,4 +51,19 @@ cd runner
 export ACTIONS_RUNNER_INPUT_JITCONFIG="$jit"
 # The sandbox (Ben 2026-12-18, beast-arch 161: "Sandbox every CI job"): ci-sandbox. Writable: this job's scratch dir and
 # its repo's FLEET_CI_CACHE and SCCACHE_DIR; nothing else.
-exec "$(dirname "$0")/ci-sandbox" "$(dirname "$PWD")" "$FLEET_CI_CACHE" "$SCCACHE_DIR" -- ./run.sh
+# CiMemPeakMB (fleet 64, 2026-12-19): the job cgroup's peak anon + shmem, what a memory limit really needs, for
+# ci-condor's ci_mem. HTCondor's MemoryUsage counts page cache too (target/ reads), which the kernel reclaims at the
+# limit, so ci_mem's 1.5x of it climbed to whatever the slot allowed (dungeon-smash: 4.3 GB peak, 9 MB anon). Sampled
+# every 5 s like HTCondor's own; a short peak it misses still ends in a memory hold, which ci_mem doubles.
+# ponytail: the job could chirp a false value through scratch's .chirp.config; it only sizes its own repo's next job.
+cg=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+chirp=$(condor_config_val LIBEXEC 2>/dev/null)/condor_chirp
+( peak=0; while sleep 5; do
+    v=$(awk '$1 == "anon" || $1 == "shmem" {s += $2} END {print int(s / 1048576)}' "$cg/memory.stat" 2>/dev/null) || break
+    [ "${v:-0}" -gt $((peak + 63)) ] || continue
+    peak=$v; "$chirp" set_job_attr CiMemPeakMB "$peak" >/dev/null 2>&1 || true
+  done ) &
+sampler=$!
+rc=0; "$(dirname "$0")/ci-sandbox" "$(dirname "$PWD")" "$FLEET_CI_CACHE" "$SCCACHE_DIR" -- ./run.sh || rc=$?
+kill "$sampler" 2>/dev/null || true
+exit "$rc"
