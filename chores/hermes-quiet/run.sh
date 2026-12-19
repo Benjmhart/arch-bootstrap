@@ -7,6 +7,12 @@
 set -euo pipefail
 d=$HOME/.local/share/pve
 last=${XDG_STATE_HOME:-$HOME/.local/state}/chores/hermes-quiet.last
+# Down = start it (2026-12-19: nothing started it after the 12:44 fleet reboot, so the 12-20 07:15 reports would have
+# been missed; Ben 2026-12-18 "fix the hermes agent cronjobs"). Hermes (VM 100) has onboot=1 inside PVE.
+started=
+if ! systemctl --user -q is-active pve-bench; then
+  timeout 600 "$HOME/.local/bin/pve" up >/dev/null 2>&1 && systemctl --user -q is-active pve-bench && started=1 && sleep 90
+fi
 if ! systemctl --user -q is-active pve-bench; then
   bad="vm-down"
 elif ! bad=$(timeout 60 ssh -o ConnectTimeout=15 -o BatchMode=yes -F "$d/ssh_config" hermes python3 - </dev/null 2>/dev/null <<'PY'
@@ -21,6 +27,7 @@ PY
   bad="vm-unreachable"
 fi
 was=$(cat "$last" 2>/dev/null || true)
+[[ -n $started ]] && echo "Hermes VM was down: started it (pve up)"
 echo "$bad" > "$last"
 if [[ $bad != "$was" ]]; then
   echo "Hermes cron: ${bad:-all on time}${was:+ (was: $was)}${bad:+; fix: station-maintenance beast-arch 161, pve ssh}"
