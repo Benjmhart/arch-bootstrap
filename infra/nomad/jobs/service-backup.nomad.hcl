@@ -129,6 +129,21 @@ job "service-backup" {
         }
         mount {
           type   = "volume"
+          source = "mealie-data" # SQLite + recipe pictures (the job "mealie")
+          target = "/src/mealie-data"
+        }
+        mount {
+          type   = "volume"
+          source = "ghostfolio-dumps" # ghostfolio's hourly pg_dump (the job "ghostfolio")
+          target = "/src/ghostfolio-dumps"
+        }
+        mount {
+          type   = "volume"
+          source = "ghostfolio-secrets" # its ACCESS_TOKEN_SALT: lost, Ben's login stops working
+          target = "/src/ghostfolio-secrets"
+        }
+        mount {
+          type   = "volume"
           source = "algo-buying" # SQLite price snapshots (the job "algo-buying")
           target = "/src/algo-buying"
         }
