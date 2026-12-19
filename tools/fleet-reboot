@@ -26,6 +26,7 @@ RESUME=0; [[ ${1:-} == --resume ]] && { RESUME=1; shift; }
 HOSTS=("$@"); (( ${#HOSTS[@]} )) || read -r -a HOSTS <<<"${FLEET_HOSTS:-beast-arch carbon media-center surfboard}"
 for h in "${HOSTS[@]}"; do [[ $h != "$(uname -n)" ]] || fail "not $h: this machine reboots last, by hand"; done
 (( DRY )) && OPS_UPFRONT=0   # the header promises no password in a dry run; ops_log asked one up front since fleet 75
+: "${OPS_FROM:=$(ops_agent_pane fleet-control)}"; OPS_WHAT=${OPS_WHAT:-fleet-reboot}   # tells that agent how it ended
 ops_log "$(uname -n)-fleet-reboot$( (( DRY )) && echo -dry)-$(date +%Y%m%d)"
 (( DRY )) && attn "DRY RUN: nothing is prompted, rebooted or resumed"
 r() { ssh -o BatchMode=yes -o ConnectTimeout=6 "$@"; }

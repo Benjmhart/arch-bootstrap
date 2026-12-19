@@ -181,12 +181,22 @@ forget_secrets() { local k; for k in "${!_SECRET[@]}"; do _SECRET[$k]=""; done; 
 # beast-arch 2026-09-30..11-27; station-maintenance fleet 56). The agent sets OPS_FROM=<its herdr pane, e.g. w2:pA>
 # before ops_log (<machine>:<pane> for an agent on another host); agent-prompt submits it there as a new turn.
 # No OPS_FROM, no message.
+# ops_agent_pane REPO: the herdr pane of the Claude agent working in ~/projects/REPO on this machine, for OPS_FROM (Ben
+# 2026-12-19, fleet-control fleet 39: fpush and fleet-reboot tell the fleet-control agent how they ended). Empty when
+# there is none, or when stdin is not a terminal: only a run Ben typed tells an agent (tests, CI and agents' own shells
+# have no terminal there). OPS_NO_TELL=1 also keeps it quiet.
+ops_agent_pane() {
+  [[ -t 0 && -z ${OPS_NO_TELL:-} ]] && command -v herdr >/dev/null || return 0
+  herdr agent list 2>/dev/null | jq -r --arg d "$HOME/projects/$1" \
+    '[.result.agents[]? | select(.agent == "claude" and .cwd == $d) | .pane_id][0] // empty' 2>/dev/null
+}
 ops_report() {
   [[ -n ${OPS_FROM:-} && -n ${OPS_LOG:-} && -x ~/.local/bin/agent-prompt ]] || return 0
   local how="finished ok"
   [[ -n ${_OPS_ATTN:-} ]] && how="finished with ATTENTION: $_OPS_ATTN"
   (( $1 != 0 )) && how="FAILED (exit $1)${_OPS_FAIL:+: $_OPS_FAIL}"
-  ~/.local/bin/agent-prompt "$OPS_FROM" "[ops] Ben ran \$OPS/$(basename "$OPS_LOG" .log).sh: $how. Log: $OPS_LOG" >/dev/null 2>&1 \
+  # FLEET_REBOOT_OK: a script's own end is no /loop nudge (a failed fleet-reboot leaves its flag fresh)
+  FLEET_REBOOT_OK=1 ~/.local/bin/agent-prompt "$OPS_FROM" "[ops] Ben ran ${OPS_WHAT:-\$OPS/$(basename "$OPS_LOG" .log).sh}: $how. Log: $OPS_LOG" >/dev/null 2>&1 \
     && printf '     ↩ told the agent that wrote this script (%s)\n' "$OPS_FROM"
 }
 trap 'rc=$?; _ops_helpers_stop; forget_secrets; touch_wait_off; ops_report $rc' EXIT

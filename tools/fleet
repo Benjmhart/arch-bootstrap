@@ -1388,6 +1388,12 @@ record_deploy() {  # record_deploy <kind> <started> <ab> <dot> <sec> [why: stopp
      --argjson ok "$ok" --argjson hosts "$hosts_json" \
      --arg why "${6:-}" '{kind:$k, started:$s, finished:$f, ab:$ab, dot:$dot, sec:$sec, ok:$ok, hosts:$hosts}
      + (if $why == "" then {} else {why:$why} end)' >> "$STATE/deploys.jsonl" || true
+  # ... and tells the fleet-control agent how it ended (Ben 2026-12-19, fleet-control fleet 39: no paste, no "done").
+  # In the background: agent-prompt waits up to 10 s for the agent to start.
+  local p; p=${OPS_FROM:-$(ops_agent_pane fleet-control)}
+  [[ -n $p && -x ~/.local/bin/agent-prompt ]] || return 0
+  local how=ok; [[ $ok == true ]] || how="FAILED${6:+ ($6)}"
+  ( FLEET_REBOOT_OK=1 ~/.local/bin/agent-prompt "$p" "[fleet] Ben ran $1 (arch-bootstrap ${3:0:7}, dotfiles ${4:0:7}): $how; per machine: $(jq -r 'to_entries | map("\(.key)=\(.value)") | join(", ")' <<<"$hosts_json"). Log: $STATE/fpush-${2:0:16}.log" >/dev/null 2>&1 & )
 }
 
 cmd=${1:-status}; shift || true
