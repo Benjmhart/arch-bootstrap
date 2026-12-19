@@ -1049,6 +1049,7 @@ echo "xss=$(pgrep -x xss-lock >/dev/null && echo 1 || echo 0)"   # the screen lo
 echo "broken=$(for f in /usr/lib/security/pam_unix.so /usr/lib/ssh/sshd-session /usr/bin/sudo /usr/bin/pacman; do ldd "$f" 2>/dev/null | grep -q "not found" && printf "%s " "${f##*/}"; done)"
 echo "free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)"'
 verify() {
+  REBOOT_HOSTS=() NO_REBOOT=()   # for reboot_offer: kernel waiting for a reboot / verify says do not reboot
   local h k v a="" d="" s="" out probe bad=0 up=0; local -a notes=(); local -A P=() herdrs=() plug=()
   [[ -s $SNAPS ]] && read -r _ a d s _ < <(tail -1 "$SNAPS")
   probe="AB=$a DOT=$d SEC=$s
@@ -1064,7 +1065,7 @@ $PROBE"
       out=$(ssh -o BatchMode=yes -o ConnectTimeout=8 -o ControlPath=none "$h" bash -s <<<"$probe" 2>/dev/null)
       if [[ $out != *"free="* ]] && out=$(ssh -o BatchMode=yes -o ConnectTimeout=8 "$h" bash -s <<<"$probe" 2>/dev/null) \
          && [[ $out == *"free="* ]]; then
-        note_ "$h: REFUSES NEW SSH (only an open connection answers): login is likely broken there. Do not reboot it; fix first"
+        note_ "$h: REFUSES NEW SSH (only an open connection answers): login is likely broken there. Do not reboot it; fix first"; NO_REBOOT+=("$h")
       fi
     fi
     [[ $out == *"free="* ]] || { printf '%-13s offline (skipped)\n' "$h"; continue; }
@@ -1076,7 +1077,7 @@ $PROBE"
       *) sn+="$r! "; note_ "$h: $r is not at the approved snapshot (has ${P[$h.$r]#other })" ;;
     esac; done; fi
     sn=${sn% }; sn=${sn:-ok}
-    [[ $kern == "${P[$h.installed]}" ]] || { notes+=("$h: running kernel $kern, installed ${P[$h.installed]}: reboot pending"); kern+="*"; }
+    [[ $kern == "${P[$h.installed]}" ]] || { notes+=("$h: running kernel $kern, installed ${P[$h.installed]}: reboot pending"); kern+="*"; REBOOT_HOSTS+=("$h"); }
     if [[ ${P[$h.x]} == 1 ]]; then desk=ok
       [[ ${P[$h.watch]} == 1 ]] || { desk=NO; note_ "$h: herdr-queues watcher not running"; }
       [[ ${P[$h.oio]} == 1 ]] || { desk=NO; note_ "$h: inandout daemon not running"; }
@@ -1084,7 +1085,7 @@ $PROBE"
     fi
     (( ${P[$h.free]:-0} >= 5 )) || note_ "$h: / has ${P[$h.free]}G free (bootstrap gate: 5G)"
     [[ -z ${P[$h.failed]// } ]] || note_ "$h: failed units: ${P[$h.failed]}"
-    [[ -z ${P[$h.broken]// } ]] || note_ "$h: LIBRARIES MISSING for ${P[$h.broken]}: sudo/login/ssh/pacman may fail (a half-done upgrade?). Do not reboot it; fix first"
+    [[ -z ${P[$h.broken]// } ]] || note_ "$h: LIBRARIES MISSING for ${P[$h.broken]}: sudo/login/ssh/pacman may fail (a half-done upgrade?). Do not reboot it; fix first"; NO_REBOOT+=("$h")
     printf '%-13s %-12s %-7s %-16s %-5s %-5s %s\n' "$h" "$sn" "${P[$h.herdr]:-none}" "$kern" "$desk" "${P[$h.free]}G" "${P[$h.failed]:--}"
     herdrs[${P[$h.herdr]:-none}]+="$h "
     for v in ${P[$h.plugins]}; do plug[${v%@*}]+="$h=${v#*@} "; done
@@ -1382,6 +1383,24 @@ after_checks() {
 pre_run() { if [[ $1 == "$SELF" ]]; then (cd ~ && bash -s <<<"$2" 2>/dev/null)
             else ssh -o BatchMode=yes -o ConnectTimeout=8 "$1" bash -s <<<"$2" 2>/dev/null; fi; }
 
+# reboot_offer: after a clean fpush, the machines whose new kernel waits for a reboot (verify's REBOOT_HOSTS), offered
+# at once (Ben 2026-12-19, fleet-control fleet 39: "reboot now? [y/N]", then fleet-reboot). micro is never in the batch
+# (fleet-reboot: it unlocks the others; rebooted by hand, last); a machine verify says not to reboot is left out.
+reboot_offer() {
+  local h a m="" hs=()
+  for h in "${REBOOT_HOSTS[@]}"; do
+    [[ " ${NO_REBOOT[*]} " == *" $h "* ]] && continue
+    if [[ $h == "$SELF" ]]; then m=1; else hs+=("$h"); fi
+  done
+  (( ${#hs[@]} )) || { [[ -z $m ]] || attn "$SELF: new kernel: reboot it yourself when convenient"; return 0; }
+  line_mode "$IN" 2>/dev/null
+  printf '\nnew kernel on %s: reboot them now with fleet-reboot? [y/N] ' "${hs[*]}"
+  IFS= read -r a < "$IN" 2>/dev/null || a=""
+  [[ $a == [yY] ]] || { echo "not now: fleet-reboot ${hs[*]} when you like"; return 0; }
+  [[ -z $m ]] || attn "$SELF also has a new kernel: reboot it yourself after this"
+  exec "$here/fleet-reboot" "${hs[@]}"
+}
+
 # Wait for the network before the first fetch: fpush is often typed the moment micro wakes, before wifi and DNS are
 # back (2026-11-30 12:18: resumed 12:18:46, wifi up 12:19:00, fpush failed on "Could not resolve hostname github.com").
 net_wait() { local i; for i in {1..30}; do getent hosts github.com >/dev/null && return 0
@@ -1593,7 +1612,7 @@ after)   # fleet push's last steps (reports, verify, nomad, the table), from the
   fi
   after_checks
   echo; "$here/dora" --days 30 --line 2>/dev/null || true
-  if (( rc == 0 )); then _OPS_ATTN= finish "FPUSH OK -- every machine is at this snapshot"
+  if (( rc == 0 )); then _OPS_ATTN= finish "FPUSH OK -- every machine is at this snapshot"; reboot_offer
   else printf '%s!!!  ❌ FPUSH FAILED -- see the lines above; full logs: %s/apply-<machine>.log%s\n' "$_R" "$STATE" "$_0"; fi
   exit $rc
   ;;
