@@ -37,7 +37,7 @@ job "changedetection" {
       }
       resources {
         cpu    = 500
-        memory = 384 # peak 124 MB on surfboard 2026-12-16; hard limit (oversubscription off, Ben 2026-12-17)
+        memory = 512 # OOM-killed at 384 on 2026-12-17 21:56, peak 318 MB in the 23 h after; hard limit (oversubscription off, Ben 2026-12-17)
       }
     }
     # Chrome for pages that refuse plain fetchers (the RAM shops: 403/503). Ben 2026-12-10 (decide, fleet 77): "Yes,
