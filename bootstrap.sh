@@ -4949,6 +4949,7 @@ install_chores() {
   [[ $(uname -n) == "${GH_WATCH_HOST:-beast-arch}" ]] && extra+=" gh-watch"   # upstream threads agents follow -> their inbox (herdr-queues, 2026-12-17)
   [[ $(uname -n) == "${SUBS_CANARY_HOST:-beast-arch}" ]] && extra+=" subs-canary"   # castiron's weekly subtitle-site check (not media-center: VPN; 2026-12-17)
   [[ ${CONDOR_ROLE:-} == cm && -n ${CI_CONDOR_REPOS:-} ]] && extra+=" ci-dead"   # every CI job failing, or ci-condor down (beast-arch 161)
+  pacman -Qq opensnitch >/dev/null 2>&1 && extra+=" opensnitch-review"   # learning mode's log -> weekly review mail (beast-arch 162)
   [[ -f $HOME/.local/share/pve/ssh_config ]] && extra+=" hermes-quiet"   # where the Hermes VM lives: its cron gone quiet (beast-arch 161)
   castiron_here && [[ -s $HOME/.config/castiron-pull/github-token ]] && extra+=" castiron-pull"   # CI-built castiron deploys (fleet 64)
   for c in low-disk virus-scan repo-hygiene clipboard-wipe vivaldi-theme boot-time reminders tailnet-paths cpu-temp build-prune $extra $CHORES; do
@@ -6855,6 +6856,29 @@ setup_opensnitch() {
     fi
     did "opensnitch: UI keeps its connection log on disk, 30 days ($ui)"
   fi
+  # 2 days, not 30: the log grew 440 MB a day on beast-arch (2026-12-19). chores/opensnitch-review keeps what each program
+  # reached in a small file of its own, daily, so the UI's database is only the raw feed.
+  if [[ -e $ui ]] && grep -q '^max_days=30$' "$ui"; then
+    (( DRY_RUN )) || sed -i 's/^max_days=30$/max_days=2/' "$ui"
+    did "opensnitch: UI log kept 2 days ($ui; restart opensnitch-ui to apply)"
+  fi
+  # Learning mode answers everything itself: without a rule, the UI still flashed a prompt and a notification for each new
+  # program ("annoying and disruptive", Ben 2026-12-19; disable_popups works only with a 0 s timeout, and even then it
+  # opens the dialog). One permanent allow-all rule, so the daemon never asks; every connection is still logged against
+  # it, and chores/opensnitch-review mails the week's new programs and destinations to station-maintenance. Delete this
+  # rule when real rules replace learning mode (beast-arch 162).
+  put_etc_file /etc/opensnitchd/rules/000-learning-allow-all.json '{
+  "created": "2026-12-19T00:00:00-05:00",
+  "updated": "2026-12-19T00:00:00-05:00",
+  "name": "000-learning-allow-all",
+  "description": "arch-bootstrap setup_opensnitch: learning mode, allow and log everything (beast-arch 162)",
+  "enabled": true,
+  "precedence": false,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {"type": "simple", "operand": "true", "sensitive": false, "data": "", "list": []}
+}' "opensnitch: learning-mode allow-all rule (no prompts)" || true
   if ! systemctl is-enabled --quiet opensnitchd 2>/dev/null; then
     run sudo systemctl enable --now opensnitchd && did "opensnitchd enabled and started (allow-all, logging)"
   else ok "opensnitchd already enabled"; fi

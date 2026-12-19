@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily: fold OpenSnitch's new program/destination pairs into $OPS; Mondays mail them for review (arch-bootstrap chores/opensnitch-review)
+
+[Timer]
+OnCalendar=*-*-* 07:40
+Persistent=true
+RandomizedDelaySec=5min
+Unit=chore@opensnitch-review.service
+
+[Install]
+WantedBy=timers.target
