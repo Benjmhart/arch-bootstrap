@@ -5219,7 +5219,10 @@ enable_system_units() {
 [ $# -eq 1 ] || { echo "usage: fleet-docker ci-jobs|prune|kuma-maint" >&2; exit 2; }
 case $1 in
   ci-jobs) exec /usr/bin/docker ps --format "{{.Names}}" --filter name=^runner- ;;
-  prune) /usr/bin/docker image prune -af && exec /usr/bin/docker builder prune -f --max-used-space 20GB ;;
+  # The legacy builder (no docker-buildx: media-center) knows only --keep-storage; --max-used-space there is exit 125
+  # (build-prune failed so 2026-12-12 and 12-19, station-maintenance on media-center).
+  prune) f=--max-used-space; /usr/bin/docker builder prune --help 2>/dev/null | grep -q -- "$f" || f=--keep-storage
+    /usr/bin/docker image prune -af && exec /usr/bin/docker builder prune -f "$f" 20GB ;;
   kuma-maint) c=$(/usr/bin/docker ps --format "{{.Names}}" | grep -m1 "^uptime-kuma-") &&
     exec /usr/bin/docker exec -i "$c" node -e "$(cat /usr/local/lib/fleet-docker/kuma-maint.js)" ;;
   *) echo "usage: fleet-docker ci-jobs|prune|kuma-maint" >&2; exit 2 ;;

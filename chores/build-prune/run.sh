@@ -58,6 +58,8 @@ fi
 # to 20 GB, in that order (the images hold cache back: 2026-12-06 beast-arch freed 36 G + 58 G). Both come back by
 # pulling or rebuilding. Volumes are never pruned here: an orphan one may hold a database.
 # As root through fleet-docker (fleet 85: the desk user is not in the docker group).
-if [[ -x /usr/local/bin/fleet-docker ]]; then
-  sudo -n /usr/local/bin/fleet-docker prune 2>&1 | sed -n 's/^Total reclaimed space/docker images freed/p; s/^Total:/docker build cache freed:/p'
+# FLEET_DOCKER: tests point it elsewhere (until 2026-12-19 tests/build-prune ran the host's real prune).
+fd=${FLEET_DOCKER:-/usr/local/bin/fleet-docker}
+if [[ -x $fd ]]; then
+  sudo -n "$fd" prune 2>&1 | sed -n 's/^Total reclaimed space/docker images freed/p; s/^Total:/docker build cache freed:/p'
 fi

@@ -17,6 +17,7 @@ mk ws/member tag toml; old ws/member
 mkdir -p "$t/c/idle/a/b" "$t/c/old/a" "$t/c/live/a" "$t/c2/idle/a" "$t/c2/live/a"
 touch -d '5 days ago' "$t/c/idle/a/b" "$t/c/idle/a" "$t/c/idle" "$t/c2/idle/a" "$t/c2/idle"
 touch -d '30 hours ago' "$t/c/old/a" "$t/c/old"
+export FLEET_DOCKER=/nonexistent  # never the real docker prune
 export BUILD_CACHE_ROOTS="$t/c 2 0
 $t/c2 2 99"
 out=$(BUILD_PRUNE_ROOT=$t "$d/build-prune/run.sh"); rc=$?
