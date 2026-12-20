@@ -47,7 +47,7 @@ job "algo-buying" {
         pids_limit    = 128
       }
       env {
-        REF             = "b280e55bff994e82c40bc216cf735ccf6f44db15"
+        REF             = "444ecc8f09160d991427cb5eca5f59984529d366"
         GIT_SSH_COMMAND = "ssh -i /secrets/deploy_key -o IdentitiesOnly=yes -o UserKnownHostsFile=/local/known_hosts"
       }
       template {
