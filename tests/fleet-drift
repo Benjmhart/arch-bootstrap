@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# tests/fleet-drift -- bootstrap.sh setup_config_drift's fleet-drift script (fleet 39, 2026-12-20): snapshot, a clean
+# check, package and file drift named (paths only), private copies, a new snapshot clears it. Offline: a stub aconfmgr
+# that also checks the ignores (/var ignored, /etc scanned). Run: tests/fleet-drift
+set -uo pipefail
+here=$(cd "$(dirname "$0")/.." && pwd); P=$(mktemp -d); trap 'rm -rf "$P"' EXIT; mkdir -p "$P/bin"
+awk "/put_etc_file \/usr\/local\/bin\/fleet-drift '/{f=1; sub(/.*fleet-drift '/,\"\"); print; next} f && /^esac' /{print \"esac\"; exit} f" "$here/bootstrap.sh" > "$P/fd"
+sed -i "s|d=/var/lib/fleet-drift|d=$P/state|; s|/usr/local/lib/aconfmgr/aconfmgr|$P/bin/acm|" "$P/fd"
+cat > "$P/bin/acm" <<'X'
+#!/bin/bash
+c=$2; grep -q 'IgnorePath "/var"' "$c/10-ignores.sh" || exit 3; grep -q '/etc"' "$c/10-ignores.sh" && exit 4
+cat "$SYS/list" > "$c/99-unsorted.sh"; mkdir -p "$c/files/etc"; cp -r "$SYS/etc/." "$c/files/etc/"
+X
+chmod +x "$P/bin/acm" "$P/fd"; export SYS=$P/sys; mkdir -p "$SYS/etc"; echo "AddPackage foo" > "$SYS/list"; echo a > "$SYS/etc/x"
+pass=0 fail=0
+t() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+bash "$P/fd" check; t "first check snapshots" '[[ -d $P/state/base && -s $P/state/snapshot-at ]]'
+bash "$P/fd" check; t "no change: report header only" '[[ $(wc -l < "$P/state/report") == 1 ]]'
+echo "AddPackage bar" >> "$SYS/list"; echo b > "$SYS/etc/x"; bash "$P/fd" check
+t "package and file drift named, paths only" 'grep -q "> AddPackage bar" "$P/state/report" && grep -q " /etc/x " "$P/state/report" && ! grep -qF "$P/state" "$P/state/report"'
+t "report 644, copies 700" '[[ $(stat -c %a "$P/state/report") == 644 && $(stat -c %a "$P/state/base") == 700 ]]'
+bash "$P/fd" snapshot; bash "$P/fd" check; t "after a snapshot: clean again" '[[ $(wc -l < "$P/state/report") == 1 ]]'
+echo "$pass passed, $fail failed"; (( fail == 0 ))

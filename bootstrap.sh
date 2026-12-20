@@ -7955,6 +7955,84 @@ WantedBy=timers.target" "disk-report timer (daily)" && run sudo systemctl daemon
   else run sudo systemctl enable --now disk-report.timer; did "disk-report timer on: /var/lib/disk-report/du.txt daily"; fi
 }
 
+# setup_config_drift (Ben 2026-12-20, fleet 39 OSS round 9: "aconfmgr - as a drift detector only"): aconfmgr, at a
+# pinned commit (its AUR package, aconfmgr-git, builds upstream's head), never applies anything. After each apply's
+# verify, fleet-drift snapshot saves what aconfmgr sees (packages; files under /etc, /usr, /boot, /opt that no package
+# owns or that differ from their package); daily, fleet-drift check saves again and writes what changed since to
+# /var/lib/fleet-drift/report: a change no apply made. Root-only copies (files may hold secrets); the report names
+# paths and packages only. Report-only until its ignores are tuned on the five machines; then a drift fails.
+ACONFMGR_URL=https://github.com/CyberShadow/aconfmgr.git
+ACONFMGR_COMMIT=85d645b99201baa6c9a493adf1084ea6a043d750   # 2026-11-22; read: bash, saves only with `save`
+setup_config_drift() {
+  local d=/usr/local/lib/aconfmgr tmp
+  if [[ $(sudo git -C "$d" rev-parse HEAD 2>/dev/null) == "$ACONFMGR_COMMIT" ]]; then ok "aconfmgr at ${ACONFMGR_COMMIT:0:7}"
+  elif (( DRY_RUN )); then info "(dry run) would check out aconfmgr ${ACONFMGR_COMMIT:0:7} into $d"
+  else
+    tmp=$(mktemp -d)
+    if git clone -q "$ACONFMGR_URL" "$tmp/a" && git -C "$tmp/a" checkout -q "$ACONFMGR_COMMIT"; then
+      if run sudo rm -rf "$d" && run sudo cp -r "$tmp/a" "$d" && run sudo chown -R root:root "$d"; then did "aconfmgr ${ACONFMGR_COMMIT:0:7} in $d"
+      else warn "aconfmgr: could not install into $d"; fi
+    else warn "aconfmgr: clone of ${ACONFMGR_COMMIT:0:7} failed -- next run"; fi
+    rm -rf "$tmp"
+  fi
+  put_etc_file /usr/local/bin/fleet-drift '#!/bin/bash
+# Written by arch-bootstrap (setup_config_drift, fleet 39). fleet-drift snapshot|check, as root. See bootstrap.sh.
+set -uo pipefail; umask 077
+d=/var/lib/fleet-drift; mkdir -p "$d"; chmod 755 "$d"
+exec 9> "$d/lock"; flock 9
+save() {   # an empty aconfmgr config but for the ignores: 99-unsorted.sh is the system as aconfmgr sees it
+  rm -rf "$1"; mkdir -p "$1"
+  { echo "IgnorePath \"*/__pycache__/*\""
+    # only /etc, /usr, /boot, /opt: the aconfmgr find crosses mounts and copies every unowned file (docker, media, snapshots)
+    for p in /* /.[!.]*; do case $p in /etc|/usr|/boot|/opt|/bin|/lib|/lib64|/sbin) ;; *) echo "IgnorePath \"$p\"";; esac; done
+    echo "IgnorePath \"/etc/pacman.d/gnupg/*\""; echo "IgnorePath \"/etc/ld.so.cache\""; } > "$1/10-ignores.sh"
+  nice -n 19 ionice -c 3 /usr/local/lib/aconfmgr/aconfmgr -c "$1" --yes save > "$d/save.log" 2>&1; }
+case ${1:-} in
+  snapshot) save "$d/new" || { echo "FAIL aconfmgr save (log $d/save.log)" > "$d/report.tmp"; chmod 644 "$d/report.tmp"; mv "$d/report.tmp" "$d/report"; exit 1; }
+            rm -rf "$d/base"; mv "$d/new" "$d/base"; date -Is > "$d/snapshot-at"; chmod 644 "$d/snapshot-at" ;;
+  check)    [[ -d $d/base ]] || exec "$0" snapshot
+            save "$d/new" || { echo "FAIL aconfmgr save (log $d/save.log)" > "$d/report.tmp"; chmod 644 "$d/report.tmp"; mv "$d/report.tmp" "$d/report"; exit 1; }
+            { echo "fleet-drift $(uname -n) $(date -Is): changes since the snapshot of $(cat "$d/snapshot-at" 2>/dev/null)"
+              diff "$d/base/99-unsorted.sh" "$d/new/99-unsorted.sh" | grep "^[<>]"
+              diff -rq --no-dereference "$d/base/files" "$d/new/files" 2>/dev/null | sed "s|$d/base/files||g; s|$d/new/files||g"
+            } > "$d/report.tmp"; chmod 644 "$d/report.tmp"; mv "$d/report.tmp" "$d/report"
+            rm -rf "$d/new" ;;
+  *) echo "usage: fleet-drift snapshot|check" >&2; exit 2 ;;
+esac' "fleet-drift script" && run sudo chmod 755 /usr/local/bin/fleet-drift
+  put_etc_file /etc/systemd/system/fleet-drift-snapshot.service "# Written by arch-bootstrap (setup_config_drift, fleet 39).
+[Unit]
+Description=Config drift: aconfmgr snapshot of this machine as the apply left it
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/usr/local/bin/fleet-drift snapshot" "fleet-drift snapshot unit" && run sudo systemctl daemon-reload
+  put_etc_file /etc/systemd/system/fleet-drift-check.service "# Written by arch-bootstrap (setup_config_drift, fleet 39).
+[Unit]
+Description=Config drift: what changed since the last apply, to /var/lib/fleet-drift/report
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=/usr/local/bin/fleet-drift check" "fleet-drift check unit" && run sudo systemctl daemon-reload
+  put_etc_file /etc/systemd/system/fleet-drift-check.timer "# Written by arch-bootstrap (setup_config_drift, fleet 39).
+[Unit]
+Description=Daily config drift check
+
+[Timer]
+OnCalendar=*-*-* 04:40
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target" "fleet-drift check timer (daily)" && run sudo systemctl daemon-reload
+  if systemctl is-enabled --quiet fleet-drift-check.timer 2>/dev/null; then ok "fleet-drift check timer on (daily)"
+  elif run sudo systemctl enable fleet-drift-check.timer; then did "fleet-drift check timer on: /var/lib/fleet-drift/report daily"
+  else warn "fleet-drift check timer not enabled"; fi
+}
+
 # setup_ci_subvols (fleet 39, Ben 2026-12-07): on a btrfs root with snapper (surfboard), Docker's and containerd's data
 # become their own subvolumes, which snapper's snapshots of / skip: on 2026-12-07 ten snapshots held CI's deleted images
 # and volumes, so a prune freed nothing and / filled. Recreated EMPTY, not copied: it is all cache (CI pulls the images
@@ -8069,6 +8147,7 @@ stage_services() {
   setup_log_purge
   setup_docker_prune
   setup_disk_report
+  setup_config_drift
   setup_ci_subvols
   setup_gh_dash
   install_rclone_conf
@@ -8553,6 +8632,14 @@ stage_verify() {
     check "obsidian-sync unit active"   "systemctl --user is-active obsidian-sync.service"
   elif [[ -n $OBSIDIAN_VAULT ]]; then
     info "obsidian stage not done yet (deferred to X) -- its checks are skipped"
+  fi
+
+  # Config drift (setup_config_drift): the daily check's report, then a new snapshot of what this apply left, in the
+  # background at idle priority. Report-only for now: a line, not a failed check.
+  if [[ -x /usr/local/bin/fleet-drift ]] && (( ! DRY_RUN )); then
+    _d=$(tail -n +2 /var/lib/fleet-drift/report 2>/dev/null | wc -l)
+    (( _d )) && info "config drift: $_d change(s) no apply made (/var/lib/fleet-drift/report)"
+    sudo systemctl start --no-block fleet-drift-snapshot.service || warn "fleet-drift snapshot did not start"
   fi
 
   if (( fails )); then

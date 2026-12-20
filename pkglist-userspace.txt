@@ -28,6 +28,7 @@ docker-compose
 dunst
 earlyoom
 eva
+expect               # unbuffer for aconfmgr (fleet-drift, fleet 39)
 eza
 fastfetch
 fcitx5
@@ -105,6 +106,7 @@ ollama
 openbsd-netcat
 openssh
 pacman-contrib
+pacutils             # paccheck for aconfmgr (fleet-drift, fleet 39)
 pam-u2f
 pango
 papirus-icon-theme
