@@ -49,6 +49,10 @@ VM canary (station-maintenance fleet 11): a fleet-like guest to try a push on be
       verify completes, and verify FAILs nothing the baseline did not (verify itself always fails in a guest). The guest gets both repos as git bundles over local HTTP (made from
       AB_REPO, default ~/projects/arch-bootstrap, and ~/.dot, after a fetch), so it holds no keys; ~/secrets
       is an empty local repo and sudo is passwordless (both rehearsal-only).
+  SMOKE_JOBS='infra/nomad/jobs/x.nomad.hcl ...' AB=<sha> DOT=<sha> tests/rehearse-install smoke   after a passing canary:
+      tools/nomad-smoke on each job, as root in the guest (nomad and docker installed there), on a throwaway layer over
+      the disk that passed (so at AB). Prints nomad-smoke's lines ("ok JOB" / "FAIL JOB: why"); chores/canary marks
+      the FAILs advisory (Ben 2026-12-19, fleet-control fleet 39 Q1: "lets have the canary run a nomad agent").
 
 First run, 2026-10-01: found the 0700 /etc that killed dbus (install.sh eeb2714)."""
 import functools, glob, http.server, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
@@ -74,10 +78,13 @@ if FW not in ("uefi", "bios") or not GUEST_DISK:
 SHAPE = os.environ.get("SHAPE", "")
 AB, DOT = os.environ.get("AB", ""), os.environ.get("DOT", "")   # provision, canary: the commits
 ROLE = os.environ.get("ROLE", "")              # role: the fleet host whose configuration the guest takes
-if PHASE in ("provision", "canary", "role") and not all(re.fullmatch(r"[0-9a-f]{40}", x) for x in (AB, DOT)):
-    sys.exit("provision/canary/role need AB and DOT: full commit ids of arch-bootstrap and the dotfiles")
+if PHASE in ("provision", "canary", "role", "smoke") and not all(re.fullmatch(r"[0-9a-f]{40}", x) for x in (AB, DOT)):
+    sys.exit("provision/canary/role/smoke need AB and DOT: full commit ids of arch-bootstrap and the dotfiles")
 if PHASE == "role" and not re.fullmatch(r"[a-z0-9-]+", ROLE):
     sys.exit("role needs ROLE: the host whose bootstrap.conf values and hostname the guest takes")
+SMOKE_JOBS = os.environ.get("SMOKE_JOBS", "").split()
+if PHASE == "smoke" and not (SMOKE_JOBS and all(re.fullmatch(r"infra/nomad/jobs/[A-Za-z0-9_.-]+\.nomad\.hcl", j) for j in SMOKE_JOBS)):
+    sys.exit("smoke needs SMOKE_JOBS: job files, as infra/nomad/jobs/NAME.nomad.hcl")
 INSTALL_ARGS = os.environ.get("INSTALL_ARGS", "")
 WORK = os.path.expanduser(f"~/.cache/vm-rehearsal/{FW}-{BUS}" + (f"-{SHAPE}" if SHAPE else ""))
 REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
@@ -99,13 +106,13 @@ if PHASE == "install":
     print(f"ISO {os.path.basename(ISO)}; install.sh from {URL}", flush=True)
 DISK, VARS, SOCK = f"{WORK}/disk.raw", f"{WORK}/OVMF_VARS.fd", f"{WORK}/serial.sock"
 FMT = "raw"
-if PHASE in ("canary", "role"):
+if PHASE in ("canary", "role", "smoke"):
     # A copy-on-write layer over the baseline, merged into it only when the canary passes: the next canary starts from
     # what passed, as the next fpush starts from what shipped. A throwaway -snapshot left the baseline at its
     # 2026-11-10 provision, so each night applied a month of upgrades no host ever sees, and failed (aur 12-07) or hung
     # (12-08) on that (fleet-control fleet 39). A failed canary's layer is deleted.
     BASE_DISK, BASE_VARS = DISK, VARS
-    # role: the same over the baseline a passing canary just left, always deleted (no role's packages reach the baseline).
+    # role, smoke: the same over the baseline a passing canary just left, always deleted (no role's packages reach the baseline).
     DISK, VARS, FMT = f"{WORK}/{PHASE}.qcow2", f"{WORK}/OVMF_VARS.{PHASE}.fd", "qcow2"
     for f in (DISK, VARS):
         if os.path.exists(f): os.unlink(f)
@@ -322,7 +329,7 @@ elif PHASE == "convert":
     run("cat /proc/mounts | grep -c eri; lsblk -f")
     send("poweroff"); wait_exit()
 
-elif PHASE in ("provision", "canary", "role"):
+elif PHASE in ("provision", "canary", "role", "smoke"):
     # 600: bootstrap's GRUB menu waits 5 min on the (unwatched) screen, unless skip_menu is set (end of provision).
     expect(r"[Pp]assphrase|password is required", 600); time.sleep(1); send(PW)
     expect(r"rehearsal login:", 240); send("ben"); expect(r"Password:", 30); send(PW)
@@ -357,6 +364,22 @@ elif PHASE in ("provision", "canary", "role"):
         # The menu once without its 5-minute wait, as tools/reboot-unlock does; each canary clears it only in its
         # -snapshot copy, so every canary boots straight through.
         step("GRUB: skip the menu at the next boot", run("sudo grub-editenv /boot/grub/grubenv set skip_menu=1"))
+    elif PHASE == "smoke":
+        # As root (a throwaway guest; the desk user has no docker socket since fleet 85). One dev agent per job and the
+        # images pruned after each: the guest root has ~17G free after the canary's trim, all jobs' images at once may
+        # not fit. nomad-smoke exit 2 = the harness is broken (no agent, no docker driver): its one line, no more jobs.
+        if not step("the guest is at AB", run(f"[ $(git -C ~/projects/arch-bootstrap rev-parse HEAD) = {AB} ]")) and not step(
+                "nomad, docker, jq in the guest", run(
+                "sudo pacman -S --needed --noconfirm nomad docker jq >/dev/null && sudo systemctl start docker", 900)):
+            run("cd ~/projects/arch-bootstrap && for f in " + " ".join(SMOKE_JOBS) + "; do sudo tools/nomad-smoke $f; "
+                "[ $? = 2 ] && break; sudo docker image prune -af >/dev/null; done 2>&1 | sed 's/^/SMOKE: /'; cd",
+                600 * len(SMOKE_JOBS) + 300)
+            for l in LAST.splitlines():
+                if l.strip().startswith("SMOKE: "): print(l.strip()[7:], flush=True)
+        send("sudo poweroff"); wait_exit()
+        for f in (DISK, VARS):
+            if os.path.exists(f): os.unlink(f)
+        sys.exit(1 if FAILS else 0)
     else:
         step("bundles of the candidate commits", run(get, 300))
         # A machine fpush reaches has been up for hours; this one booted a minute ago. verify checks NTP sync, and a

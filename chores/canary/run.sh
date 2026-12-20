@@ -65,16 +65,20 @@ fr=$(mktemp); git --git-dir="$HOME/.dot" show "$dot:.local/bin/fleet-run" > "$fr
 echo "== tests/fleet-run" >> "$log"; "$src/tests/fleet-run" "$fr" >> "$log" 2>&1; frc=$?; rm -f "$fr"
 (( frc && frc != 75 )) && { echo "FAIL tests/fleet-run (rc $frc)" >> "$log"; rc=1; }
 # Nomad jobs changed since the last pass, each started in a throwaway dev agent (tools/nomad-smoke; Ben 2026-12-18,
-# fleet 39 Q2). Advisory: an "ADVISORY FAIL" line in the log, not a canary FAIL; fpush skips that job (tools/fleet
-# smoke_failed).
+# fleet 39 Q2) inside the guest that just passed, as root on a throwaway layer (rehearse-install smoke; Ben 2026-12-19,
+# fleet 39 Q1 "lets have the canary run a nomad agent": the desk user here has no docker since fleet 85). Only after a
+# pass: smoke_failed reads pass logs only. Advisory: an "ADVISORY FAIL" line in the log, not a canary FAIL; fpush skips
+# that job (tools/fleet smoke_failed).
 pab=$(cut -d' ' -f1 "$state-pass" 2>/dev/null)
 # ... and every job that failed in the last pass's smoke and still exists: fpush does not deploy a job that failed here
 # (Ben 2026-12-19, fleet 39), so it is smoked again until it passes, changed or not.
 mapfile -t jobs < <({ git -C "$repo" diff --name-only --diff-filter=d "${pab:-$ab~1}" "$ab" -- 'infra/nomad/jobs/*.nomad.hcl' 2>/dev/null
   for f in $prevfail; do git -C "$repo" cat-file -e "$ab:$f" 2>/dev/null && echo "$f"; done; } | sort -u)
-if (( ${#jobs[@]} )) && [[ -x $src/tools/nomad-smoke ]]; then
-  echo "== tools/nomad-smoke ${jobs[*]##*/}" >> "$log"
-  (cd "$src" && "$src/tools/nomad-smoke" "${jobs[@]}") 2>&1 | sed 's/^FAIL/ADVISORY FAIL/' >> "$log"
+if (( rc == 0 && ${#jobs[@]} )) && [[ -x $src/tools/nomad-smoke ]]; then
+  echo "== tools/nomad-smoke in the guest: ${jobs[*]##*/}" >> "$log"
+  SMOKE_JOBS="${jobs[*]}" AB=$ab DOT=$dot AB_REPO=$repo VM_MEM=6144 VM_CPUS=6 flock -n -E 200 "$work/canary.lock" nice -n 19 ionice -c 3 \
+    "$src/tests/rehearse-install" smoke 2>&1 | sed -e 's/^FAIL/ADVISORY FAIL/' -e 's/^TIMEOUT\|^HUNG/ADVISORY &/' >> "$log"
+  (( PIPESTATUS[0] == 200 )) && echo "note nomad-smoke not run: the guest is busy" >> "$log"
 fi
 res=pass; (( rc )) && res=FAIL
 printf '%s %s %s %s %s\n' "$ab" "$dot" "$(date -Iseconds)" "$res" "$log" > "$state"

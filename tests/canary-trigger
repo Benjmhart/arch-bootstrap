@@ -11,6 +11,8 @@ mkdir -p "$S/work/uefi-virtio" "$S/ops" "$S/st" "$S/ab/chores/canary" "$S/ab/tes
 # committed: run.sh takes tests/ from the commit under test (git archive), not the working tree
 cat > "$S/ab/tests/rehearse-install" <<EOF
 #!/bin/sh
+# smoke: the guest's nomad-smoke, here the committed stub, on SMOKE_JOBS (relative to the checkout, as in the guest)
+[ "\$1" = smoke ] && { cd "\$(dirname "\$0")/.." && exec tools/nomad-smoke \$SMOKE_JOBS; }
 echo ran\${ROLE:+ \$ROLE} >> $S/ran
 [ "\$1" = canary ] && echo "changed stages: \${FAKE_CHANGED:-(none)}"
 [ -n "\$ROLE" ] && [ "\$ROLE" = "\${FAKE_ROLE_FAIL:-}" ] && exit 1
@@ -59,6 +61,8 @@ printf '#!/bin/sh\necho "smoked $*" >> %s/ran; echo "ok   j"\n' "$S" > "$S/ab/to
 r CANARY_SETTLE_MIN=0; check "  ... until it passes" 'grep -q "^smoked" "$S/ran"'
 g commit -q --allow-empty -m f4; g push -q origin main
 r CANARY_SETTLE_MIN=0; check "  ... then not again" '! grep -q "^smoked" "$S/ran"'
+echo 'job "j" { }' > "$S/ab/infra/nomad/jobs/j.nomad.hcl"; g add infra; g commit -q -m f5; g push -q origin main
+r CANARY_SETTLE_MIN=0 FAKE_RC=1; check "a failed canary smokes nothing (smoke_failed reads pass logs only)" '[[ $rc == 75 ]] && ! grep -q "^smoked" "$S/ran"'
 roles() { grep '^ran ' "$S/ran" | cut -d' ' -f2 | xargs; }
 g commit -q --allow-empty -m h; g push -q origin main
 r CANARY_SETTLE_MIN=0; check "no stage beyond the defaults changed: micro's role only" '[[ $rc == 0 && $(roles) == micro ]]'
