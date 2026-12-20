@@ -5555,10 +5555,12 @@ dev.tty.ldisc_autoload = 0" "kernel hardening sysctls"; then
 #    are charged on sda too. Applies to the running slice at daemon-reload (rehearsed 2026-11-26 10:45).
 #    Reads too, at CI_READ_CAP (Ben 2026-12-05: a CI Rust build stalled the desk at 12:16 with writes capped; reads
 #    were uncapped). ci.slice holds condor (and its docker containers, ci-gitlab-job), so this caps all CI.
+#    Both 150M -> 60M (Ben 2026-12-20 "put it in the fpush only"): at 150M castiron's CI (a Rust suite plus Actions
+#    runner copies) held sda at ~147 MB/s and io pressure at 72 %; xmobar sat in D state after an xmonad restart.
 #  - dirty page cache capped in bytes, not 20 % of RAM (~6 G): shorter stalls when writeback does pile up.
 DISK_STALL_HOSTS="${DISK_STALL_HOSTS:-beast-arch}"
-CI_WRITE_CAP="${CI_WRITE_CAP:-150M}"
-CI_READ_CAP="${CI_READ_CAP:-150M}"
+CI_WRITE_CAP="${CI_WRITE_CAP:-60M}"
+CI_READ_CAP="${CI_READ_CAP:-60M}"
 tune_disk_stalls() {
   [[ " $DISK_STALL_HOSTS " == *" $(uname -n) "* ]] || return 0
   if put_etc_file /etc/sysctl.d/90-dirty-bytes.conf \
