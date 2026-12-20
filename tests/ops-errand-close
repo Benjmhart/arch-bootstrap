@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# tests/ops-errand-close -- lib/ops.sh ops_errand_close (station-maintenance, 2026-12-19): a run Ben typed that ends 🎉
+# drops the errands naming its script, and only those; no terminal, a failure or an ATTENTION drops nothing.
+set -u
+# SHELL=/bin/bash: script(1) runs its command in $SHELL; zsh's startup files would put the real errands first on PATH.
+cd "$(dirname "$0")/.." || exit 1
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; mkdir -p "$t/bin" "$t/state/errands"
+printf '#!/bin/sh\necho "$2" >> %s/dropped\n' "$t" > "$t/bin/errands"; chmod +x "$t/bin/errands"
+pass=0 fail=0
+check() { if [[ $2 == "$3" ]]; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1: got '$2'"; fi; }
+go() {  # go RC ATTN TTY: the dropped ids
+  rm -f "$t/dropped"
+  echo '{"id":"aa11","what":"run bash ~/.local/state/ops/beast-arch-x-20261219.sh"}' > "$t/state/errands/aa11.json"
+  echo '{"id":"bb22","what":"press Create"}' > "$t/state/errands/bb22.json"
+  printf '%s\n' ". lib/ops.sh >/dev/null 2>&1; trap - EXIT; OPS_LOG=/x/beast-arch-x-20261219.log; _OPS_ATTN='$2'; ops_errand_close $1" > "$t/run"
+  if [[ $3 == tty ]]; then SHELL=/bin/bash PATH=$t/bin:$PATH XDG_STATE_HOME=$t/state script -qec "bash $t/run" /dev/null </dev/null >/dev/null
+  else PATH=$t/bin:$PATH XDG_STATE_HOME=$t/state bash "$t/run" </dev/null >/dev/null; fi
+  cat "$t/dropped" 2>/dev/null
+}
+check "🎉 from a terminal: its errand only" "$(go 0 '' tty)" "aa11"
+check "no terminal (agents, tests): none" "$(go 0 '' no)" ""
+check "failed: none" "$(go 1 '' tty)" ""
+check "ATTENTION: none" "$(go 0 'disk full' tty)" ""
+echo "$pass passed, $fail failed"; (( fail == 0 ))

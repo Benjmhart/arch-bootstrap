@@ -199,7 +199,19 @@ ops_report() {
   FLEET_REBOOT_OK=1 ~/.local/bin/agent-prompt "$OPS_FROM" "[ops] Ben ran ${OPS_WHAT:-\$OPS/$(basename "$OPS_LOG" .log).sh}: $how. Log: $OPS_LOG" >/dev/null 2>&1 \
     && printf '     ↩ told the agent that wrote this script (%s)\n' "$OPS_FROM"
 }
-trap 'rc=$?; _ops_helpers_stop; forget_secrets; touch_wait_off; ops_report $rc' EXIT
+# ops_errand_close RC: a run Ben typed (stdin a terminal) that ends 🎉 takes its own errand off his list: every errand on
+# this machine naming this script (its file name) is dropped. ops_report already told the agent, so drop, not done
+# (Ben 2026-12-19, station-maintenance: errands 37bf and 5b62 stayed on the list after their scripts ended 🎉).
+ops_errand_close() {
+  (( $1 == 0 )) && [[ -z ${_OPS_ATTN:-} && -n ${OPS_LOG:-} && -t 0 ]] && command -v errands >/dev/null || return 0
+  local n f id; n=$(basename "$OPS_LOG" .log).sh
+  for f in "${XDG_STATE_HOME:-$HOME/.local/state}"/errands/*.json; do
+    [[ -f $f ]] && grep -qF "$n" "$f" || continue
+    id=$(basename "$f" .json)
+    errands drop "$id" "its script $n ended 🎉" >/dev/null 2>&1 && printf '     ✔ errand %s is off your list\n' "$id"
+  done
+}
+trap 'rc=$?; _ops_helpers_stop; forget_secrets; touch_wait_off; ops_report $rc; ops_errand_close $rc' EXIT
 
 # --- 3. retry -------------------------------------------------------------------------------------------------------
 # with_secret NAME TRIES CMD...: runs CMD with the secret on stdin. CMD exits 3 for "wrong password" (asked again, up to
@@ -456,6 +468,7 @@ if [[ ${OPS_REHEARSE:-} == 1 ]]; then
   keyring_unlock() { _rh "unlock the keyring on $1"; }
   ops_do()         { _rh "$*"; }
   ops_report()     { :; }
+  ops_errand_close() { :; }
   _ops_upfront()   { :; }
   ops_log() { OPS_LOG=$OPS/$1.rehearse.log; : > "$OPS_LOG"; OPS_COLOR=1; _ops_colors; exec > >(tee -a "$OPS_LOG") 2>&1
               step "🎭 rehearsal: no root, no passwords (log: $OPS_LOG)"; _ops_about; }

@@ -12,7 +12,7 @@ J
 chmod +x "$t/bin/herdr"; pass=0 fail=0
 check() { if [[ $2 == "$3" ]]; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1: got '$2'"; fi; }
 run='. lib/ops.sh >/dev/null 2>&1; trap - EXIT; ops_agent_pane fleet-control'
-check "a terminal: the fleet-control claude pane" "$(PATH=$t/bin:$PATH script -qec "bash -c '$run'" /dev/null </dev/null | tr -d '\r')" "wP:p1"
+check "a terminal: the fleet-control claude pane" "$(SHELL=/bin/bash PATH=$t/bin:$PATH script -qec "bash -c '$run'" /dev/null </dev/null | tr -d '\r')" "wP:p1"
 check "no terminal (tests, CI, agents): nothing" "$(PATH=$t/bin:$PATH bash -c "$run" </dev/null)" ""
-check "OPS_NO_TELL=1: nothing" "$(PATH=$t/bin:$PATH OPS_NO_TELL=1 script -qec "bash -c '$run'" /dev/null </dev/null | tr -d '\r')" ""
+check "OPS_NO_TELL=1: nothing" "$(SHELL=/bin/bash PATH=$t/bin:$PATH OPS_NO_TELL=1 script -qec "bash -c '$run'" /dev/null </dev/null | tr -d '\r')" ""
 echo "$pass passed, $fail failed"; (( fail == 0 ))
