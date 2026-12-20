@@ -1841,7 +1841,13 @@ stage_aur() {
         "$(pacman -Q "$name" 2>/dev/null | cut -d' ' -f2 || echo none)" "$base" "${pin:0:8}"
       n=$((n + 1)); continue
     fi
-    if aur_build_pinned "$name" "$pin" "$base" "$ver"; then n=$((n + 1)); else failed+=("$name"); fi
+    # Already at its pin, rebuilt only because a library moved under it (aur-pin broken): a failed rebuild leaves the
+    # machine as it was, so it is said, not a failed stage (fpush 2026-12-20 00:07: pacmixer vs gnustep-base 1.32 under
+    # GCC 16 stopped micro, so every machine). ponytail: stays broken until the AUR or the pin moves; aur-pin broken lists it.
+    local was; was=$(pacman -Q "$name" 2>/dev/null | cut -d' ' -f2)
+    if aur_build_pinned "$name" "$pin" "$base" "$ver"; then n=$((n + 1))
+    elif [[ $was == "$ver" ]]; then attention "$name $ver: rebuild against the moved library failed; still broken ($("$SCRIPT_DIR/tools/aur-pin" broken "$name" | cut -d' ' -f2- | head -1)), left as it was"
+    else failed+=("$name"); fi
   done
   aur_built_prune
   if (( ${#failed[@]} )); then
