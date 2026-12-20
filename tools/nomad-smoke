@@ -28,6 +28,13 @@ cleanup() { local j; for j in $(nomad job status -short 2>/dev/null | awk 'NR > 
 trap cleanup EXIT
 for _ in $(seq 60); do nomad node status -self >/dev/null 2>&1 && break; sleep 1; done
 nomad node status -self 2>/dev/null | grep -q ready || { echo "FAIL nomad-smoke: the dev agent did not start: $(tail -2 "$d/agent.log")"; exit 2; }
+# No healthy docker driver = the harness is broken, not the jobs: name no job, so fpush skips none (smoke_failed). The
+# desk user has had no docker socket since fleet 85, so on beast-arch this is every run until the smoke gets a driver
+# (fleet 39, 2026-12-19: all 14 jobs "not placed", and fpush 19:08 kept 14 changed jobs back). Rootless podman was
+# tried: crun refuses Nomad's memory swappiness on cgroup v2, a false FAIL for every job.
+for _ in $(seq 30); do nomad node status -self -json 2>/dev/null | jq -e '.Drivers.docker.Healthy' >/dev/null && break; sleep 1; done
+nomad node status -self -json 2>/dev/null | jq -e '.Drivers.docker.Healthy' >/dev/null ||
+  { echo "FAIL nomad-smoke: no healthy docker driver on the smoke node (no job tested)"; exit 2; }
 bad=0
 for f in "$@"; do
   name=$(basename "$f" .nomad.hcl)

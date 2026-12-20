@@ -22,7 +22,7 @@ cat > "$S/bin/nomad" <<EOF
 #!/bin/sh
 case "\$1 \$2" in
   "agent -dev") exec sleep 60 ;;
-  "node status") echo "ID Name ready" ;;
+  "node status") case "\$*" in *-json*) echo "{\\"Drivers\\":{\\"docker\\":{\\"Healthy\\":\${FAKE_DOCKER_OK:-true}}}}" ;; *) echo "ID Name ready" ;; esac ;;
   "job run") cat "$S/job.json" ;;
   "var put") echo "\$@" >> "$S/vars" ;;
 esac
@@ -32,7 +32,8 @@ cat > "$S/bin/curl" <<EOF
 for a; do case "\$a" in @*) cp "\${a#@}" "$S/posted.json"; exit 0 ;; esac; done
 case "\$*" in *allocations*) echo "\$FAKE_ALLOCS" ;; *evaluations*) echo "\${FAKE_EVALS:-[]}" ;; esac
 EOF
-printf '#!/bin/sh\nexit 0\n' > "$S/bin/docker"; chmod +x "$S/bin/"*
+printf '#!/bin/sh\nexit 0\n' > "$S/bin/docker"
+chmod +x "$S/bin/"*
 pass=0 fail=0
 check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
 r() { out=$(env PATH="$S/bin:$PATH" NOMAD_SMOKE_WAIT=2 "$@" bash "$src" "$S/x.nomad.hcl" 2>&1); rc=$?; }
@@ -55,4 +56,6 @@ r FAKE_ALLOCS='[{"ClientStatus":"failed","TaskStates":{"app":{"State":"dead","Ev
 check "driver failure, alloc failed: FAIL"    '[[ $rc == 1 && $out == "FAIL x: app: bad mount"* ]]'
 r FAKE_ALLOCS='[]' FAKE_EVALS='[{"Status":"blocked","FailedTGAllocs":{"g":{"NodesExhausted":1}}}]'
 check "unplaceable: FAIL"                     '[[ $rc == 1 && $out == "FAIL x: not placed on the smoke node: g"* ]]'
+r FAKE_DOCKER_OK=false FAKE_ALLOCS='[]'
+check "no docker driver: names no job, rc 2"  '[[ $rc == 2 && $out == "FAIL nomad-smoke: no healthy docker driver"* ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))
