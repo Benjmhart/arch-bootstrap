@@ -27,7 +27,10 @@ case "\$1" in
   *) exit 1 ;;
 esac
 EOF
-chmod +x "$t/bin/"*
+# aur-pin broken: missing libraries once per $t/broken (the sent build links a library this archive dropped)
+SCRIPT_DIR=$t; mkdir -p "$t/tools"
+printf '#!/bin/sh\n[ -e "%s/broken" ] && { rm "%s/broken"; echo "pkg-a libgone.so.1"; exit 1; }; exit 0\n' "$t" "$t" > "$t/tools/aur-pin"
+chmod +x "$t/bin/"* "$t/tools/aur-pin"
 B=$t/cache/aur-pin/built/pkg-a@2222
 pass=0 fail=0
 check() { if eval "$2"; then echo "pass  $1"; pass=$((pass+1)); else echo "FAIL  $1"; cat "$LOG"; fail=$((fail+1)); fi; }
@@ -43,6 +46,10 @@ check "no sent build: built here, installed, the package kept in built/" '[[ -e 
 rm -f "$t/installed"; echo bad > "$B/pkg-a-2-1-x86_64.pkg.tar.zst"; : > "$LOG"
 aur_build_pinned pkg-a 2222 pkg-a 2-1
 check "a sent build that does not install: dropped, built here instead" '[[ -e $t/installed && $(cat "$B/pkg-a-2-1-x86_64.pkg.tar.zst") == good ]] && grep -q "did not install; building it here" "$LOG" && grep -q "^makepkg" "$LOG"'
+
+rm -f "$t/installed"; touch "$t/broken"; : > "$LOG"
+aur_build_pinned pkg-a 2222 pkg-a 2-1
+check "a sent build that installs but misses a library: dropped, built here" '[[ -e $t/installed ]] && grep -q "misses the libraries" "$LOG" && grep -q "^makepkg" "$LOG"'
 
 rm -rf "$t/cache/aur-pin/built"
 check "no built/ yet (nothing built this apply): the prune does not stop stage aur under set -e" 'XDG_CACHE_HOME=$t/cache bash -ec "$(declare -f aur_built_prune); aur_built_prune; true"'

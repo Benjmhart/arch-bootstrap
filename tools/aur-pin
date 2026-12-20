@@ -8,7 +8,9 @@ Order matters: a package whose dependency is itself an AUR package comes after i
   aur-pin bump NAME...        show what changed in the AUR repo since the pin (PKGBUILD, .install, patches),
                               ask, and move the pin in pkglist-aur.txt (commit and push it yourself; fpush reviews it)
   aur-pin find NAME VERSION   the AUR commit whose .SRCINFO says VERSION ([epoch:]pkgver-pkgrel)
-  aur-pin plan                "name commit base version" for every pin whose version is not the one installed
+  aur-pin plan                "name commit base version" for every pin whose version is not the one installed,
+                              or whose /usr/bin programs miss a shared library (a soname moved under it: rebuild)
+  aur-pin broken NAME...      print each NAME's missing libraries; exit 1 if any
                               (bootstrap.sh stage 20 builds exactly these)
   aur-pin changes [--diff] OLD NEW   the pins that differ between two copies of pkglist-aur.txt, as "name: old -> new"
                               (fpush's review calls it for every commit that touches the list); --diff adds each
@@ -150,6 +152,29 @@ def installed(name):
     r = subprocess.run(["pacman", "-Q", name], capture_output=True, text=True)
     return r.stdout.split()[1] if r.returncode == 0 else None
 
+def broken(name):
+    """The shared libraries a program of NAME's in /usr/bin needs and no longer finds: a repo package moved its soname
+    under an AUR build (fpush 2026-12-19: wxwidgets 3.2 -> 3.4 left espanso crash-looping, gnustep-base pacmixer).
+    /usr/bin only: plugins elsewhere may need optional deps that were never installed."""
+    r = subprocess.run(["pacman", "-Qlq", name], capture_output=True, text=True)
+    miss = set()
+    for f in r.stdout.split():
+        if not f.startswith("/usr/bin/") or os.path.islink(f) or not os.path.isfile(f):
+            continue
+        with open(f, "rb") as fh:
+            if fh.read(4) != b"\x7fELF":
+                continue
+        out = subprocess.run(["ldd", f], capture_output=True, text=True).stdout
+        miss |= {l.split()[0] for l in out.splitlines() if "not found" in l}
+    return sorted(miss)
+
+def cmd_broken(names):
+    bad = 0
+    for n in names:
+        if m := broken(n):
+            print(n, *m); bad = 1
+    sys.exit(bad)
+
 def head(path):
     return git(path, "rev-parse", "HEAD").strip()
 
@@ -175,7 +200,7 @@ def cmd_plan(_):
         if subprocess.run(["git", "--git-dir", p, "cat-file", "-e", f"{pin}^{{commit}}"]).returncode:
             p = repo(base)            # the pin is newer than the cache: fetch
         v = version(p, pin)
-        if installed(name) != v:
+        if installed(name) != v or broken(name):
             print(name, pin, base, v)
 
 def cmd_bump(names):
@@ -330,7 +355,7 @@ def cmd_auto(_):
     open(LIST, "w").write("".join(lines))
 
 if __name__ == "__main__":
-    cmds = {"fetch": cmd_fetch, "auto": cmd_auto, "test": cmd_test, "status": cmd_status, "find": cmd_find, "plan": cmd_plan, "bump": cmd_bump, "changes": cmd_changes}
+    cmds = {"fetch": cmd_fetch, "auto": cmd_auto, "test": cmd_test, "status": cmd_status, "find": cmd_find, "plan": cmd_plan, "broken": cmd_broken, "bump": cmd_bump, "changes": cmd_changes}
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         sys.exit(__doc__)
     cmds[sys.argv[1]](sys.argv[2:])

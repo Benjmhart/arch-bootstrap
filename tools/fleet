@@ -603,6 +603,10 @@ apply_one() {
   if (( rc == 0 )); then echo ok > "$STATE/result-$h"; out="ok ($(( (SECONDS - t0) / 60 ))m$(( (SECONDS - t0) % 60 ))s) ✅"
     # For the pre-flight's ETA line: date host seconds kernel(1 = it rebuilt the initramfs: a kernel or its hooks moved)
     echo "$(date +%F) $h $((SECONDS - t0)) $(grep -q '==> Building image from preset' "$log" && echo 1 || echo 0)" >> "$STATE/apply-times"
+    # A slow ok apply is kept too: 12-19 09:20's micro took 57 min (ETA 15) and the next fpush had overwritten why
+    # (fleet 39). The newest 20 stay.
+    if (( SECONDS - t0 > 900 )); then mkdir -p "$STATE/slow"; cp "$log" "$STATE/slow/$(date +%Y%m%d-%H%M)-$h.log"
+      command ls -1t "$STATE/slow"/*.log 2>/dev/null | tail -n +21 | xargs -r rm -f; fi
   else
     # Kept: the next fpush overwrites apply-<host>.log, and 6 of the 13 failed fpushes of 12-03..12-08 had no cause left
     # to read (fleet 39, 2026-12-11). The newest 20 stay.

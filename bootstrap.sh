@@ -1735,6 +1735,8 @@ aur_build_pinned() {
     f=$(printf '%s\n' "${files[@]}" | grep '/espanso-wayland-[0-9]')
     espanso_wayland_install "$f" "$ver" || rc=1
   fi
+  # A kept build linked against a library this archive dropped installs fine and still cannot run (fleet 39, 2026-12-19)
+  (( rc )) || "$SCRIPT_DIR/tools/aur-pin" broken "$name" >&2 || { warn "$name: its build misses the libraries above"; rc=1; }
   if (( rc )) && [[ -z $tmp ]]; then   # the fleet's build did not install here: build it here instead
     warn "$name: the fleet's build of $base@${pin:0:8} did not install; building it here"
     rm -rf "$built"; aur_build_pinned "$@"; return
@@ -1824,7 +1826,9 @@ stage_aur() {
     read -r name pin base ver <<<"$line"
     [[ " ${want[*]} " == *" $name "* ]] || continue
     # Already moved with another package of its build (aur_build_pinned installs the siblings together).
-    if [[ $(pacman -Q "$name" 2>/dev/null | cut -d' ' -f2) == "$ver" ]]; then ok "$name $ver (installed with its build)"; n=$((n + 1)); continue; fi
+    # (unless a library it links is gone: aur-pin broken exits 1, and plan listed it to be rebuilt)
+    if [[ $(pacman -Q "$name" 2>/dev/null | cut -d' ' -f2) == "$ver" ]] && "$SCRIPT_DIR/tools/aur-pin" broken "$name" >/dev/null; then
+      ok "$name $ver (installed with its build)"; n=$((n + 1)); continue; fi
     # pacman -U --noconfirm answers a "remove <conflicting package>?" question No, so remove it first.
     # Surfboard's legacy NVIDIA driver: stage 10's nvidia-prime depends on nvidia-utils, so pacman pulls
     # the current 615 build, which conflicts with nvidia-580xx-utils (fpush 2026-10-23 18:14). The 580xx package
