@@ -61,6 +61,7 @@ godot        # not: micro, media-center
 grim
 gst-plugin-pipewire
 inotify-tools
+informant            # only: micro   # Arch news gate: unread news holds fpush at pre-flight (Ben 2026-12-20, fleet 39 OSS round 9)
 jq
 kdenlive   # not: media-center
 keepassxc
@@ -129,6 +130,7 @@ python-plyvel
 qemu-system-x86
 qutebrowser
 rclone
+rebuild-detector     # checkrebuild: AUR builds a repo update left needing a rebuild (Ben 2026-12-20, fleet 39 OSS round 9)
 restic
 ripgrep
 ripgrep-all

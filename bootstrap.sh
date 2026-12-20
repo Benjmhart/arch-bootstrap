@@ -1428,6 +1428,14 @@ stage_packages() {
     did "${#missing[@]} user-space package(s) installed"
   fi
 
+  # informant (micro; Ben 2026-12-20, fleet 39 OSS round 9): its pacman hook aborts any install or upgrade while Arch
+  # news is unread. The news from before it came counts as read, at once, or the aur stage's first pacman -U would stop
+  # on years of items. New items hold the push at pre-flight (tools/fleet: "unread Arch news").
+  if pacman -Q informant >/dev/null 2>&1 && [[ ! -e /var/lib/informant.dat ]]; then
+    run sudo informant --no-cache read --all && did "informant: the news before today marked read" \
+      || { warn "informant: could not mark the old news read (its hook will stop pacman)"; return 1; }
+  fi
+
   # Dropping a package from the lists leaves it installed; naming it in pkglist-remove.txt
   # takes it off every machine at the next run (gemini-cli, 2026-10-14). Only installed
   # names reach pacman, so a re-run is a no-op.
