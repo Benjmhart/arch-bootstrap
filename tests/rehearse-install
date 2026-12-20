@@ -420,6 +420,12 @@ elif PHASE in ("provision", "canary", "role", "smoke"):
             run("{ grep -aoE \"stage '[a-z0-9_-]+' did not complete cleanly\" ~/canary/last.txt | grep -v \"'verify'\"; "
                 "grep -aoE '[^ ].*(not at their pins|makepkg failed).*' ~/canary/last.txt; cat ~/canary/fails; } | sort -u | sed 's/^/ROLEFAIL /'", 60)
             cur = sorted({l.strip()[9:] for l in LAST.splitlines() if l.strip().startswith("ROLEFAIL ")})
+            # AUR not at its pins fails the host's fpush itself: never a baseline (4933124 passed role micro with
+            # pacmixer unbuildable because its first run had absorbed it; fpush 2026-12-19 23:35 FAILED, fleet 39).
+            block = [l for l in cur if re.search("not at their pins|makepkg failed", l)]
+            cur = [l for l in cur if l not in block]
+            LAST = "\n".join(f"BLOCKS  {l}" for l in block)
+            step(f"as {ROLE}: AUR packages at their pins (fpush fails otherwise)", len(block))
             base = f"{WORK}/role-{ROLE}.fails"
             if not os.path.exists(base):
                 print(f"ok   first run as {ROLE}: its {len(cur)} failure(s) are its baseline", flush=True)
