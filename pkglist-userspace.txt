@@ -224,7 +224,7 @@ zsh
 ffmpeg
 dracut
 rofi                  # launcher on trial against dmenu (Ben 2026-11-07)
-wiremix               # terminal volume mixers on trial against pacmixer, mod-v scratchpad (Ben 2026-11-07)
+wiremix               # the terminal volume mixer, mod-v scratchpad (on trial 2026-11-07; pacmixer dropped 2026-12-20)
 pulsemixer
 
 # Steam, beast-arch only (Ben, 2026-10-17; station-maintenance beast-arch 110). From [multilib], which stage 10
