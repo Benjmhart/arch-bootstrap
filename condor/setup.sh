@@ -256,7 +256,27 @@ U
 } | put /etc/systemd/system/condor.service 644 && units=1 || true
 [ -n "$cimem" ] && [ -e /etc/systemd/system/ci.slice ] && printf '%s\n' "# Written by arch-bootstrap (condor/setup.sh): above HTCondor's MEMORY ($cimem MB), a backstop only (fleet 64)" \
   "[Slice]" "MemoryHigh=$((cimem / 1024 + 2))G" | put /etc/systemd/system/ci.slice.d/condor-memory.conf 644 && units=1 || true
+# A GCE cloud node powers off after 15 idle minutes (Ben 2026-12-20, fleet 95: "shut down after 15 idle minutes. start
+# automatically"): a guest poweroff leaves a GCE VM TERMINATED, billed for its disk only. GCE only: on Azure (az1) a
+# guest poweroff leaves the VM "Stopped" and still billed; only a deallocate from outside stops that.
+# Idle = no condor_starter (one runs per job). /run is tmpfs, so each boot gets its own 15 minutes.
+if [ -e /etc/condor/cloud-node ] && grep -qx 'Google Compute Engine' /sys/class/dmi/id/product_name 2>/dev/null; then
+  put /usr/local/sbin/cloud-idle-off 755 <<'S' && units=1 || true
+#!/bin/sh
+# Written by arch-bootstrap (condor/setup.sh, fleet 95): power off after 15 minutes with no HTCondor job.
+f=/run/cloud-idle-since
+if pgrep -x condor_starter >/dev/null || [ ! -e $f ]; then touch $f; exit 0; fi
+[ $(( $(date +%s) - $(stat -c %Y $f) )) -ge 900 ] && logger -t cloud-idle-off "15 idle minutes: poweroff" && systemctl poweroff
+exit 0
+S
+  printf '%s\n' "[Unit]" "Description=power off a cloud node after 15 idle minutes (fleet 95)" "[Service]" "Type=oneshot" \
+    "ExecStart=/usr/local/sbin/cloud-idle-off" | put /etc/systemd/system/cloud-idle-off.service 644 && units=1 || true
+  printf '%s\n' "[Unit]" "Description=check for an idle cloud node every minute (fleet 95)" "[Timer]" "OnBootSec=1min" \
+    "OnUnitActiveSec=1min" "[Install]" "WantedBy=timers.target" | put /etc/systemd/system/cloud-idle-off.timer 644 && units=1 || true
+  idleoff=1
+fi
 [ -n "${units:-}" ] && systemctl daemon-reload
+[ -n "${idleoff:-}" ] && { systemctl is-enabled -q cloud-idle-off.timer || { systemctl enable -q --now cloud-idle-off.timer; said "cloud-idle-off.timer"; }; }
 [ -n "$desk" ] && systemctl is-active -q condor-desk && systemctl restart condor-desk   # the loop only, not condor
 systemctl is-enabled -q condor-desk || systemctl enable -q --now condor-desk
 if ! systemctl is-active -q condor; then
