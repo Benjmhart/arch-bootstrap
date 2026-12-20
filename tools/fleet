@@ -858,7 +858,7 @@ sign_nodes() {
   finish "signed $k node(s): $(cut -d' ' -f2 <<<"$keys" | tr '\n' ' ')"
 }
 
-# sign_pending [DIR]: end of `fleet nomad` (so of fpush): sign each node locked out by Tailnet Lock whose name is a job's TS_HOSTNAME (Ben
+# sign_pending [DIR]: end of `fleet nomad` (so of `fleet jobs`): sign each node locked out by Tailnet Lock whose name is a job's TS_HOSTNAME (Ben
 # 2026-12-11 accepted micro's proposal: fpush signs new service nodes itself; he is at the pane running it). No wait: the
 # deployments are already successful, so a new sidecar has asked. Nothing locked out = silent; unknown nodes are left.
 sign_pending() {
@@ -892,11 +892,11 @@ sign_pending() {
   FLEET_SIGN_WAIT=0 "$here/fleet" sign $locked
 }
 
-# sign_ask BASE NEW: fpush, in Ben's part at the start (Ben 2026-12-17, fleet 39: "the fpush is no longer unattended, i
+# sign_ask BASE NEW: `fleet jobs`, first (in fpush until 2026-12-19) (Ben 2026-12-17, fleet 39: "the fpush is no longer unattended, i
 # have to sign all the nomad jobs partway through"; he chose "ask at the start"). Names the service nodes this push may
 # bring up: the TS_HOSTNAME of each job file changed BASE..NEW (a new job, or one moved to another machine, joins as a
 # new node; a restart keeps its signed node), and any job's node locked out now. One y/N; sets SIGN_PRE and SIGN_OK
-# (the approved names), which `fleet after` hands to `fleet nomad`, whose sign_pending then signs only those.
+# (the approved names), which `fleet jobs` (fjobs) asks first; its sign_pending then signs only those.
 ts_names() { sed -n 's/^[[:space:]]*TS_HOSTNAME[[:space:]]*=[[:space:]]*"\([a-z0-9-]*\)".*/\1/p' | sort -u; }
 sign_ask() {
   local f all changed locked names a
@@ -919,7 +919,7 @@ sign_ask() {
 # nomad_jobs [DIR] [check]: after the machines, the cluster runs what infra/nomad/jobs/*.nomad.hcl says (station-maintenance
 # fleet 76; Ben 2026-12-10: jobs deploy through fpush). Over the HTTP API with micro's token (micro hosts nothing, so no
 # nomad package here): parse, plan, and submit only a job whose plan shows a change. A job file removed is NOT stopped:
-# `nomad job stop` it by hand. A job that fails to parse, plan or submit, or no server answering, returns 1: fpush shows a
+# `nomad job stop` it by hand. A job that fails to parse, plan or submit, or no server answering, returns 1: `fleet jobs` shows a
 # "nomad" row and counts it as a failure (Ben 2026-12-10; until then a silent miss: DIR defaulted through `top`, which
 # exists only on the remote side, so no fpush ever deployed a job). Also alone: `fleet nomad`. "check" (pre-flight,
 # fleet 77): only parse each file, warn on any that does not. The token goes in a header file, never in argv (ps).
@@ -1041,7 +1041,7 @@ nomad_jobs() {
     esac
   done
   [[ ${kmaint:-} == 1 ]] && "$here/kuma-maint" off "fpush nomad" >/dev/null 2>&1
-  # Here, not in fpush's own body: fpush calls the on-disk `fleet nomad`, so this runs from the fpush that brings it.
+  # Here, inside `fleet nomad`: `fleet jobs` and a rollback both deploy through it.
   [[ $mode == check ]] || sign_pending "$dir" || { echo "Tailnet Lock: ❌ signing failed (above): fleet sign NAME"; bad=1; }
   return $bad
 }
@@ -1456,7 +1456,20 @@ record_deploy() {  # record_deploy <kind> <started> <ab> <dot> <sec> [why: stopp
   local p; p=${OPS_FROM:-$(ops_agent_pane fleet-control)}
   [[ -n $p && -x ~/.local/bin/agent-prompt ]] || return 0
   local how=ok; [[ $ok == true ]] || how="FAILED${6:+ ($6)}"
-  ( FLEET_REBOOT_OK=1 ~/.local/bin/agent-prompt "$p" "[fleet] Ben ran $1 (arch-bootstrap ${3:0:7}, dotfiles ${4:0:7}): $how; per machine: $(jq -r 'to_entries | map("\(.key)=\(.value)") | join(", ")' <<<"$hosts_json"). Log: $STATE/fpush-${2:0:16}.log" >/dev/null 2>&1 & )
+  ( FLEET_REBOOT_OK=1 ~/.local/bin/agent-prompt "$p" "[fleet] Ben ran $1 (arch-bootstrap ${3:0:7}, dotfiles ${4:0:7}): $how; per machine: $(jq -r 'to_entries | map("\(.key)=\(.value)") | join(", ")' <<<"$hosts_json"). Log: ${FLEET_LOG:-$STATE/fpush-${2:0:16}.log}" >/dev/null 2>&1 & )
+}
+
+# Nomad jobs deploy on their own, with `fleet jobs` (alias fjobs), not inside fpush (Ben 2026-12-19, fleet-control fleet 39:
+# "maybe we should have a secondary command JUST for nomad jobs"; 4 of the 22 fpushes since 12-14 failed only at the job
+# deploy, after every machine had applied). NOMAD_DONE: the arch-bootstrap head whose jobs `fleet jobs` last deployed.
+NOMAD_DONE=$STATE/nomad-deployed
+jobs_waiting() {  # end of fpush: how many job files this checkout has that `fleet jobs` has not deployed
+  local base n
+  base=$(cat "$NOMAD_DONE" 2>/dev/null) && gitr ab cat-file -e "$base^{commit}" 2>/dev/null ||
+    { note "nomad: jobs are deployed by fjobs now (fleet jobs): run it once"; return 0; }
+  n=$(gitr ab diff --name-only "$base" HEAD -- infra/nomad/jobs | grep -c '\.nomad\.hcl$')
+  (( n )) && attn "nomad: $n job file(s) changed since the last fjobs (${base:0:7}): run fjobs to deploy them"
+  return 0
 }
 
 cmd=${1:-status}; shift || true
@@ -1558,7 +1571,6 @@ push)
     *)    note "no recent pre-flight on these heads: it runs after you approve" ;;
   esac
   review_all "$b_ab" "$b_dot" "$b_sec"
-  sign_ask "$b_ab" "$ab"   # Tailnet Lock asked now, signed at the end without asking (Ben 2026-12-17)
   stamp unlock; unlock
   [[ $IN == /dev/tty ]] && clear >/dev/tty 2>/dev/null
   stamp approved; n_sum=${#SUMMARY[@]}
@@ -1633,7 +1645,7 @@ after)   # fleet push's last steps (reports, verify, nomad, the table), from the
   repos_report
   attention_report
   verify || true   # each machine as it is now (fleet 35); informs, never changes the push's result
-  if [[ -z ${stages[*]:-} ]]; then SIGN_PRE=${SIGN_PRE:-} SIGN_OK=${SIGN_OK:-} "$here/fleet" nomad || result[nomad]="job deploy failed (above)"; fi   # a row only when it failed
+  [[ -n ${stages[*]:-} ]] || jobs_waiting   # the jobs deploy with `fleet jobs` (fjobs), not here
   stamp end; table "fleet push: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}"; rc=$?
   [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec"   # a partial push (stages, keys) isn't a deploy
   changed_show
@@ -1732,8 +1744,27 @@ stick)
 verify) verify ;;
 checks) after_checks ;;
 nomad) nomad_jobs "$@" ;;
+jobs)   # fjobs: micro's checkout's job files (fpush brought them, the canary smoked them) onto the cluster
+  exec 3<"$IN" || die "no terminal ($IN)"
+  ab=$(gitr ab rev-parse HEAD); started=$(date -Iseconds); mkdir -p "$STATE"
+  FLEET_LOG=$STATE/fjobs-${started:0:16}.log; exec > >(tee -a "$FLEET_LOG") 2>&1
+  base=$(cat "$NOMAD_DONE" 2>/dev/null) || base=$(tail -2 "$SNAPS" 2>/dev/null | head -1 | cut -d' ' -f2)
+  sign_ask "${base:-$ab}" "$ab"   # Tailnet Lock: asked first, signed at the end without asking (Ben 2026-12-17)
+  keep=
+  if [[ -n $SIGN_OK ]]; then
+    sudo_login || die "sudo (needed to sign $SIGN_OK)"
+    # the ticket lives through the deployments (12-19 09:20: fpush's ticket had run out by its end, 4 nodes unsigned)
+    ( while sleep 60; do sudo -n -v 2>/dev/null || exit; done ) & keep=$!
+  fi
+  declare -A result
+  if nomad_jobs; then result[nomad]=ok; else result[nomad]="job deploy failed (above)"; fi
+  [[ -n $keep ]] && kill "$keep" 2>/dev/null
+  record_deploy nomad "$started" "$ab" "" ""
+  if [[ ${result[nomad]} == ok ]]; then echo "$ab" > "$NOMAD_DONE"; _OPS_ATTN= finish "FJOBS OK -- the cluster runs arch-bootstrap ${ab:0:7}'s jobs"
+  else printf '%s!!!  ❌ FJOBS FAILED -- see the lines above; log: %s%s\n' "$_R" "$FLEET_LOG" "$_0"; exit 1; fi
+  ;;
 sign) sign_nodes "$@" ;;
 sign-pending) sign_pending "$@" ;;
 dora) exec "$here/dora" "$@" ;;
-*) die "usage: fleet status | push [stage ...|keys] | verify | checks | nomad | sign NAME... | rollback [all] | stick | setup | canary now | dora [--days N] [--line]" ;;
+*) die "usage: fleet status | push [stage ...|keys] | verify | checks | jobs | nomad | sign NAME... | rollback [all] | stick | setup | canary now | dora [--days N] [--line]" ;;
 esac

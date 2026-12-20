@@ -721,6 +721,9 @@ check "nomad: deployments waited on: successful ok, failed and never-done fail t
 mkdir -p "$H/projects/arch-bootstrap/infra/nomad/jobs"; printf 'job "dflt" {\n}\n' > "$H/projects/arch-bootstrap/infra/nomad/jobs/dflt.nomad.hcl"
 rm -f "$N/submitted"; out=$(nf_default() { PATH="$N/bin:$PATH" FLEET_SECRETS=$N/sec fleet nomad; }; nf_default 2>&1); rc=$?
 check "nomad: no DIR = this repo's infra/nomad/jobs"  '(( rc == 0 )) && grep -q "dflt .*added\|dflt .*edited" <<<"$out" && grep -qx dflt "$N/submitted"'
+# fleet jobs (fjobs; 2026-12-19): the same deploy on its own, recorded for dora, its head remembered for fpush's notice
+rm -f "$N/submitted"; out=$(PATH="$N/bin:$PATH" FLEET_SECRETS=$N/sec fleet jobs 2>&1); rc=$?
+check "fleet jobs: deployed, a nomad deploy recorded, its head kept"  '(( rc == 0 )) && grep -qx dflt "$N/submitted" && grep -q FJOBS\ OK <<<"$out" && tail -1 "$H/.local/state/fleet/deploys.jsonl" | grep -q "\"kind\":\"nomad\",.*\"ok\":true" && [[ -s $H/.local/state/fleet/nomad-deployed ]]'
 rm -f "$H/projects/arch-bootstrap/infra/nomad/jobs/dflt.nomad.hcl"
 
 # ================= fleet sign NAME...: only the named locked-out nodes (and NAME-N), never a longer name (2026-12-11)
