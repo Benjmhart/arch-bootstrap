@@ -6,24 +6,27 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd); S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
 mkdir -p "$S/tools" "$S/bin" "$S/cache/aur-pin"; cp "$here/tools/aur-prebuild" "$S/tools/"
 h=$(uname -n)
-for b in good bad other built; do git init -q "$S/r$b"; git -C "$S/r$b" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
+for b in good bad other built stale; do git init -q "$S/r$b"; git -C "$S/r$b" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
   git clone -q --bare "$S/r$b" "$S/cache/aur-pin/$b.git"; eval "pin_$b=$(git -C "$S/r$b" rev-parse HEAD)"; done
 mkdir -p "$S/cache/aur-pin/built/built@$pin_built"; touch "$S/cache/aur-pin/built/built@$pin_built/built-1-1-x86_64.pkg.tar.zst"
-printf 'good %s\nbad %s\nother %s   # only: not-%s\nbuilt %s   # not: elsewhere\n' "$pin_good" "$pin_bad" "$pin_other" "$h" "$pin_built" > "$S/list"
-printf '#!/bin/sh\nprintf "good %s good 1-1\\nbad %s bad 1-1\\nother %s other 1-1\\nbuilt %s built 1-1\\n"\n' "$pin_good" "$pin_bad" "$pin_other" "$pin_built" > "$S/tools/aur-pin"
+mkdir -p "$S/cache/aur-pin/built/stale@$pin_stale"; echo old > "$S/cache/aur-pin/built/stale@$pin_stale/stale-1-1-x86_64.pkg.tar.zst"
+printf 'good %s\nbad %s\nother %s   # only: not-%s\nbuilt %s   # not: elsewhere\nstale %s\n' "$pin_good" "$pin_bad" "$pin_other" "$h" "$pin_built" "$pin_stale" > "$S/list"
+printf '#!/bin/sh\nprintf "good %s good 1-1\\nbad %s bad 1-1\\nother %s other 1-1\\nbuilt %s built 1-1\\nstale %s stale 1-1\\n"\n' "$pin_good" "$pin_bad" "$pin_other" "$pin_built" "$pin_stale" > "$S/tools/aur-pin"
+printf '#!/bin/sh\n[ "$2" = stale ] && echo "stale 1-1" && exit 0\nexit 1\n' > "$S/bin/pacman"   # stale: installed at its pin (broken)
 cat > "$S/bin/makepkg" <<'X'
 #!/bin/sh
 n=$(basename "$PWD")
 [ "$1" = --packagelist ] && { echo "$PWD/$n-1-1-x86_64.pkg.tar.zst"; exit 0; }
 echo "$n" >> "$MK_LOG"; [ "$n" = bad ] && exit 1; touch "$n-1-1-x86_64.pkg.tar.zst"
 X
-chmod +x "$S/tools/"* "$S/bin/makepkg"
+chmod +x "$S/tools/"* "$S/bin/makepkg" "$S/bin/pacman"
 out=$(PATH="$S/bin:$PATH" XDG_CACHE_HOME="$S/cache" MK_LOG="$S/mk" "$S/tools/aur-prebuild" "$S/list" 2>&1)
 pass=0 fail=0
 check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
 check "this machine's pin built into built/<base>@<pin>" '[[ -f $S/cache/aur-pin/built/good@$pin_good/good-1-1-x86_64.pkg.tar.zst ]]'
 check "another machine's pin not built" '! grep -qx other "$S/mk"'
 check "an already built pin not rebuilt" '! grep -qx built "$S/mk"'
-check "a failed build: left to the fpush, nothing kept" '[[ ! -d $S/cache/aur-pin/built/bad@$pin_bad ]] && [[ $out == "aur prebuilt: 1 built, 1 already built, left to the fpush: bad" ]]'
+check "a failed build: left to the fpush, nothing kept" '[[ ! -d $S/cache/aur-pin/built/bad@$pin_bad ]] && [[ $out == "aur prebuilt: 2 built, 1 already built, left to the fpush: bad" ]]'
+check "installed at its pin but planned (broken): kept build replaced" '[[ ! -s $S/cache/aur-pin/built/stale@$pin_stale/stale-1-1-x86_64.pkg.tar.zst ]] && grep -qx stale "$S/mk"'
 check "no prebuild.* work dirs left" '[[ -z $(ls -d "$S"/cache/aur-pin/prebuild.* 2>/dev/null) ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

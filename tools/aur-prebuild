@@ -4,7 +4,7 @@
 # (~/.cache/aur-pin/built/<base>@<pin>, bootstrap.sh aur_build_pinned). As this user, no root, no install: makepkg
 # without -s, so a build that needs a dependency not installed here fails and is left to the fpush, as before. At idle
 # priority. `fleet warm` runs it when pre-flight says GO (Ben 2026-12-19, fleet-control fleet 39: micro's aur stage
-# took 279 s of the fpush that morning). Prints one summary line; exit 0 unless LIST is missing.
+# took 279 s of the fpush that morning). A pin installed but broken (aur-pin plan) is rebuilt over its kept build. Prints one summary line; exit 0 unless LIST is missing.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 list=${1:?usage: aur-prebuild pkglist-aur.txt}; [[ -f $list ]] || { echo "aur-prebuild: no $list"; exit 1; }
@@ -21,11 +21,15 @@ built=0 have=0 left=()
 while read -r name pin base ver; do
   [[ " ${mine[*]} " == *" $name "* ]] || continue
   out=$cache/built/$base@$pin
-  if compgen -G "$out/*.pkg.tar.*" >/dev/null; then have=$((have + 1)); continue; fi
+  # Installed at the pin and still planned: aur-pin plan found its programs missing a library (a repo soname moved),
+  # so the kept build is that broken one: rebuild it now, not in micro's fpush (espanso, fpush 2026-12-19 23:35, 40+ min).
+  stale=; [[ $(pacman -Q "$name" 2>/dev/null | cut -d' ' -f2) == "$ver" ]] && stale=1
+  if [[ -z $stale ]] && compgen -G "$out/*.pkg.tar.*" >/dev/null; then have=$((have + 1)); continue; fi
   tmp=$(mktemp -d -p "$cache" prebuild.XXXXXX)
   gh=; [[ -d $cache/gnupg ]] && gh=$cache/gnupg   # the keys bootstrap fetched for signed sources
   if git clone -q "$cache/$base.git" "$tmp/$base" && git -C "$tmp/$base" checkout -q "$pin" &&
      ( cd "$tmp/$base" && env ${gh:+GNUPGHOME="$gh"} nice -n 19 ionice -c 3 makepkg --noconfirm >"$tmp/log" 2>&1 ); then
+    [[ -n $stale ]] && rm -rf "$out"   # only once the rebuild worked: a failed one leaves the fpush as it was
     mkdir -p "$out"
     while IFS= read -r f; do [[ -f $f ]] && mv "$f" "$out/"; done < <(cd "$tmp/$base" && makepkg --packagelist)
     built=$((built + 1))
