@@ -19,6 +19,9 @@
 /home/*/.config/gh
 /home/*/.local/share/keyrings
 /home/*/.local/share/nomad-snapshots
+# Gmail read tokens (fleet 94, 2026-12-20): mail-seen, and google-automation's old token until it is revoked.
+/home/*/.config/mail-seen
+/home/*/projects/google-automation/credentials
 
 # caches and trash
 /home/*/.cache
