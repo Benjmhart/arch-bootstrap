@@ -1750,15 +1750,12 @@ jobs)   # fjobs: micro's checkout's job files (fpush brought them, the canary sm
   FLEET_LOG=$STATE/fjobs-${started:0:16}.log; exec > >(tee -a "$FLEET_LOG") 2>&1
   base=$(cat "$NOMAD_DONE" 2>/dev/null) || base=$(tail -2 "$SNAPS" 2>/dev/null | head -1 | cut -d' ' -f2)
   sign_ask "${base:-$ab}" "$ab"   # Tailnet Lock: asked first, signed at the end without asking (Ben 2026-12-17)
-  keep=
   if [[ -n $SIGN_OK ]]; then
     sudo_login || die "sudo (needed to sign $SIGN_OK)"
-    # the ticket lives through the deployments (12-19 09:20: fpush's ticket had run out by its end, 4 nodes unsigned)
-    ( while sleep 60; do sudo -n -v 2>/dev/null || exit; done ) & keep=$!
+    sudo_keepalive   # the ticket lives through the deployments, to the signing at the end
   fi
   declare -A result
   if nomad_jobs; then result[nomad]=ok; else result[nomad]="job deploy failed (above)"; fi
-  [[ -n $keep ]] && kill "$keep" 2>/dev/null
   record_deploy nomad "$started" "$ab" "" ""
   if [[ ${result[nomad]} == ok ]]; then echo "$ab" > "$NOMAD_DONE"; _OPS_ATTN= finish "FJOBS OK -- the cluster runs arch-bootstrap ${ab:0:7}'s jobs"
   else printf '%s!!!  ❌ FJOBS FAILED -- see the lines above; log: %s%s\n' "$_R" "$FLEET_LOG" "$_0"; exit 1; fi
