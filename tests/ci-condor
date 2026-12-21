@@ -39,5 +39,13 @@ check("ci-sandbox: no resolved is not fatal", "/etc/resolv.conf 2>/dev/null || t
 # tmpfs is shmem charged to the job and never swapped: carbon OOM-held dungeon-smash at 8192 with 7.9 GB shmem (2026-12-18).
 check("ci-sandbox: home overlay and /tmp on disk", "--tmp-overlay" not in sb and "--tmpfs /tmp" not in sb and '--bind "$scratch/.tmp" /tmp' in sb)
 check("ci_mem reads CiMemPeakMB, not MemoryUsage", '("CiMemPeakMB", "CiMemRule =?= 2")' in open(sys.argv[1]).read())
+# cpus= (nihongo-smash 2026-12-21): its line's request_cpus; 4 without it
+subs = []
+def grab(cmd, **kw):
+    subs.append(kw.get("input", "")); r = R(); r.stdout = r.stderr = ""; return r
+m.subprocess.run, m.gh, m.SPOOL = grab, (lambda *a: {"encoded_jit_config": "x"}), __import__("tempfile").mkdtemp()
+m.CPUS[("r/a", ",".join(plain))] = 8
+m.submit("r/a", plain, 2048); m.submit("r/b", plain, 2048)
+check("cpus=: request_cpus follows the line, default 4", "request_cpus = 8" in subs[0] and "request_cpus = 4" in subs[1])
 sys.exit(not ok)
 PY
