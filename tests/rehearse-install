@@ -173,6 +173,7 @@ cat /mnt/etc/kernel/cmdline /mnt/etc/crypttab; ls -l /mnt/boot/EFI/Linux
 HOST = ""
 if (PHASE in ("install", "convert") and SHAPE) or URL == "local" or ROLLBACK not in ("", "after") or AB:
     serve = tempfile.mkdtemp()   # the WORKING TREE's files, for the guest
+    import atexit; atexit.register(shutil.rmtree, serve, True)   # ~400 MB of bundles; 104 leaked filled /home 2026-12-21
     for f in ("tools/encrypt-root-in-place", "tools/root-rollback", "install.sh"):
         shutil.copy(f"{REPO}/{f}", serve)
     open(f"{serve}/shape.sh", "w").write(SHAPE_SH)
