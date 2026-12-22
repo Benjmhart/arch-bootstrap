@@ -27,6 +27,9 @@ echo 0 > "$S/rc"; r; check "canary moved, pre-flight exit 0: ready, exit 75, cac
 r; check "...said once: quiet after" '[[ $rc == 0 ]] && ! ran'
 echo '{"kind":"verdict"}' >> "$S/st/deploys.jsonl"; g commit -q --allow-empty -m b; g push -q origin main
 echo 1 > "$S/rc"; r; check "a verdict counts as failed; new heads, NO-GO: quiet, ran, no cache fill" '[[ $rc == 0 ]] && ran && [[ $out == *"NO-GO"* ]] && [[ ! -f $S/warm ]]'
+r; check "...NO-GO, nothing moved: not run again" '[[ $rc == 0 ]] && ! ran'
+touch -d '+5 sec' "$S/st/preflight-last"; echo 0 > "$S/rc"; r
+check "...a pre-flight run by hand since (blocker cleared): looks again, ready" '[[ $rc == 75 ]] && ran'
 # After an ok fpush, the pre-flight runs (no notification) once the canary passed exactly the heads (fleet 39, 2026-12-18)
 echo '{"kind":"fpush","ok":true}' >> "$S/st/deploys.jsonl"
 printf '#!/bin/sh\necho "%s y t3 pass"\n' "$(g rev-parse HEAD)" > "$S/bin/ssh"

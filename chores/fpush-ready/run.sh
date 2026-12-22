@@ -24,7 +24,9 @@ if [[ ${prev%%$'\t'*} == "$key" ]]; then
   IFS=$'\t' read -r _ pt prc <<<"$prev"
   [[ $prc == 0 ]] && { echo "ready already said for ${heads:0:7}: fpush"; exit 0; }
   [[ -n $quiet ]] && { echo "pre-flight already run on ${heads:0:7} (rc $prc)"; exit 0; }
-  (( $(date +%s) - pt < 3 * 3600 )) && { echo "nothing moved since the last look (pre-flight rc $prc)"; exit 0; }
+  # A pre-flight run since (by hand, after Ben cleared a blocker such as unread Arch news; 2026-12-22) is a move too.
+  pl=$(stat -c %Y "$st/preflight-last" 2>/dev/null || echo 0)
+  (( $(date +%s) - pt < 3 * 3600 && pl <= pt )) && { echo "nothing moved since the last look (pre-flight rc $prc)"; exit 0; }
 fi
 out=$("$fleet" preflight 2>&1); rc=$?
 mkdir -p "$(dirname "$mine")"; printf '%s\t%s\t%s\n' "$key" "$(date +%s)" "$rc" >> "$mine"
