@@ -1,0 +1,33 @@
+#!/bin/bash
+# godot-smoke [--seconds N] [--keys "Right Right space"] [--shot FILE] [--path DIR]: boot a Godot project under Xvfb
+# for N seconds (default 5), send the keys (xdotool names, ~0.3 s apart, starting at 2 s), screenshot at the end.
+# Fails on a crash, an early exit, or SCRIPT ERROR / a failed load in the log. Log: /out/godot.log. (fleet 97)
+set -uo pipefail
+sec=5 keys= shot=/out/shot.png path=.
+while (( $# )); do
+  case $1 in
+    --seconds) sec=$2; shift ;; --keys) keys=$2; shift ;; --shot) shot=$2; shift ;; --path) path=$2; shift ;;
+    *) echo "godot-smoke: unknown option $1" >&2; exit 2 ;;
+  esac; shift
+done
+mkdir -p /out; log=/out/godot.log
+export DISPLAY=:99
+Xvfb :99 -screen 0 1280x720x24 -nolisten tcp & xv=$!
+trap 'kill $xv 2>/dev/null' EXIT
+for _ in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
+timeout 300 godot --headless --path "$path" --import >/out/import.log 2>&1 || echo "godot-smoke: import exited $? (see /out/import.log)"
+godot --path "$path" --rendering-driver opengl3 --audio-driver Dummy >"$log" 2>&1 & g=$!
+sleep 2
+if [[ -n $keys ]]; then
+  w=$(xdotool search --sync --onlyvisible --pid $g 2>/dev/null | head -1)
+  [[ -n $w ]] && xdotool windowactivate --sync "$w" 2>/dev/null
+  for k in $keys; do xdotool keydown "$k"; sleep 0.15; xdotool keyup "$k"; sleep 0.15; done
+fi
+sleep "$sec"
+import -window root "$shot" 2>/dev/null || echo "godot-smoke: no screenshot"
+fail=0
+if ! kill -0 $g 2>/dev/null; then wait $g; echo "godot-smoke: godot exited early (rc $?)"; fail=1; else kill $g; wait $g 2>/dev/null; fi
+if grep -nE 'SCRIPT ERROR|Parse Error|Failed to load|ERROR: ' "$log" | head -20 | grep .; then fail=1; fi
+cat "$log" | tail -40
+(( fail )) && echo "godot-smoke: FAIL" || echo "godot-smoke: ok ($sec s${keys:+, keys: $keys}, shot $shot)"
+exit $fail

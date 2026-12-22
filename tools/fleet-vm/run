@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# tools/fleet-vm/run [--minutes N] [--out TAR] [--image DIR] DIR CMDFILE: run CMDFILE (bash) on a copy of DIR in a
+# throwaway KVM guest: fleet-run --vm's job half (fleet 97, Ben 2026-12-22: "the code must be sandboxed").
+# Its output streams to stdout and its exit code is this script's. What the command writes to /out comes back in TAR.
+#   - the guest: ./image's Arch + godot; the command runs as an unprivileged guest user, killed after N minutes
+#     (default 10); every write to the image is thrown away (snapshot=on, the overlay in this job's scratch dir)
+#   - in: DIR as a read-only tar block device; back: a tar on a 1 GiB raw disk, re-packed here from archive to archive
+#     (bsdtar @), never extracted on this host
+#   - no network (-nic none), no shared folders, no guest agent (-nodefaults); QEMU's seccomp (-sandbox) inside
+#     bubblewrap with no home and no network: an escape lands as fleetjob in an empty namespace
+#   FLEET_CPUS (4) and FLEET_VM_MEM_MB (3072) size the guest; FLEET_VM_IMAGE (/var/lib/fleet-vm) is ./image's OUTDIR.
+set -euo pipefail
+min=10 outtar= img=${FLEET_VM_IMAGE:-/var/lib/fleet-vm}
+while (( $# )); do
+  case $1 in
+    --minutes) min=${2:?}; shift ;; --out) outtar=${2:?}; shift ;; --image) img=${2:?}; shift ;;
+    -*) echo "fleet-vm run: unknown option $1" >&2; exit 2 ;;
+    *) break ;;
+  esac; shift
+done
+(( $# == 2 )) || { echo "usage: run [--minutes N] [--out TAR] [--image DIR] DIR CMDFILE" >&2; exit 2; }
+[[ $min =~ ^[0-9]+$ ]] || { echo "--minutes: a whole number" >&2; exit 2; }
+dir=$(realpath -e "$1"); cmd=$(realpath -e "$2")
+for f in image.raw vmlinuz initramfs.img; do
+  [[ -f $img/$f ]] || { echo "[fleet-vm] $(uname -n): no guest image at $img (arch-bootstrap tools/fleet-vm/image)" >&2; exit 1; }
+done
+[[ -r /dev/kvm && -w /dev/kvm ]] || { echo "[fleet-vm] $(uname -n): /dev/kvm not usable" >&2; exit 1; }
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/fleet-vm.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/meta"; cp "$cmd" "$tmp/meta/cmd.sh"; echo "$min" > "$tmp/meta/minutes"
+tar -cf "$tmp/in.tar" -C "$tmp/meta" cmd.sh minutes
+tar -rf "$tmp/in.tar" --transform 's,^\.,work,' -C "$dir" .
+truncate -s 1G "$tmp/res.raw"
+echo "[fleet-vm] $(uname -n): guest $(grep '^godot ' "$img/packages.txt" 2>/dev/null | tr ' ' -), ${FLEET_CPUS:-4} CPU, ${FLEET_VM_MEM_MB:-3072} MB, $min min, no network"
+set +e
+timeout -k 10 $(( min * 60 + 180 )) bwrap --unshare-all --die-with-parent --new-session \
+  --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
+  --ro-bind /etc /etc --proc /proc --dev /dev --dev-bind /dev/kvm /dev/kvm --tmpfs /tmp \
+  --bind "$tmp" /work --ro-bind "$img" /img --chdir /work --setenv HOME /work --setenv TMPDIR /work \
+  qemu-system-x86_64 -enable-kvm -cpu host -m "${FLEET_VM_MEM_MB:-3072}" -smp "${FLEET_CPUS:-4}" \
+    -nodefaults -display none -no-reboot -nic none \
+    -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny \
+    -drive file=/img/image.raw,format=raw,if=virtio,snapshot=on \
+    -drive file=/work/in.tar,format=raw,if=virtio,readonly=on \
+    -drive file=/work/res.raw,format=raw,if=virtio \
+    -serial file:/work/console.log -serial stdio \
+    -kernel /img/vmlinuz -initrd /img/initramfs.img -append "root=LABEL=fleetvm rw console=ttyS0 quiet" </dev/null
+q=$?
+set -e
+rc=$(bsdtar -xOf "$tmp/res.raw" rc 2>/dev/null || true)
+if [[ -n $outtar ]]; then
+  bsdtar -cf "$outtar" --exclude rc @"$tmp/res.raw" 2>/dev/null || bsdtar -cf "$outtar" -T /dev/null
+fi
+if [[ ! $rc =~ ^[0-9]+$ ]]; then
+  echo "[fleet-vm] no exit code from the guest (qemu $q: crashed, killed or out of time); its console:"
+  tail -n 30 "$tmp/console.log" 2>/dev/null
+  exit 1
+fi
+exit "$rc"

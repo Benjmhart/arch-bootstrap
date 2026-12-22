@@ -1,0 +1,17 @@
+#!/bin/bash
+# fleet-vm-runner: the job, at boot, in the fleet 97 guest (arch-bootstrap tools/fleet-vm). /dev/vdb is a tar of
+# cmd.sh, minutes and work/ (the repo). cmd.sh runs in work/ as the unprivileged user runner, its output on /dev/ttyS1
+# (the host's stdout); then rc and /out go to /dev/vdc as a tar, and the VM powers off.
+exec >/dev/ttyS1 2>&1
+j=/home/runner/job
+mkdir -p $j /out && tar -xf /dev/vdb -C $j --no-same-owner && chown -R runner:runner $j /out
+m=$(cat $j/minutes 2>/dev/null); [[ $m =~ ^[0-9]+$ ]] || m=10
+cd $j/work
+timeout -k 10 "${m}m" runuser -u runner -- env -i HOME=/home/runner USER=runner LANG=C.UTF-8 \
+  PATH=/usr/local/bin:/usr/bin TERM=dumb bash ../cmd.sh
+rc=$?
+(( rc == 124 )) && echo "[fleet-vm] timed out after $m min"
+mkdir -p /run/res && echo $rc > /run/res/rc
+tar -cf /dev/vdc -C /run/res rc -C / out || echo "[fleet-vm] /out did not fit in the result disk"
+sync
+poweroff -f

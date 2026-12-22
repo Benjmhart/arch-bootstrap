@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# sandbox-vm [--net] [--in DIR] [--disk GiB] [ISO] -- a throwaway VM for running untrusted code.
+# sandbox-vm [--net] [--in DIR] [--disk GiB] [--disk-file FILE]... [--append ARGS] [ISO] -- a throwaway VM for running untrusted code.
 #
 # Boots the Arch live ISO (default: the newest signature-verified one the rescue-usb
 # chore cached) under KVM, console on this terminal. Log in as `root`, no password.
@@ -19,13 +19,19 @@
 #   - --in DIR copies DIR in as a read-only tar on /dev/vda (in the guest:
 #     `mkdir in && tar -xf /dev/vda -C in`). The copy is taken once; the VM never sees DIR.
 #   - --disk N adds an empty N GiB scratch disk (/dev/vdb, or /dev/vda without --in).
+#   - --disk-file FILE (repeatable) attaches FILE, raw, writable, after those: the one thing that outlives the VM
+#     (tools/fleet-vm/image builds the fleet 97 guest image on one). --append ARGS adds kernel parameters
+#     (script=URL runs a script at boot, as root: archiso's automated_script).
 set -euo pipefail
-net=0 in= disk=0
+net=0 in= disk=0 files=() append=
 while (( $# )); do
   case $1 in
     --net) net=1 ;;
     --in) in=${2:?--in needs a directory}; shift ;;
     --disk) disk=${2:?--disk needs a size in GiB}; shift ;;
+    --disk-file) [[ -f ${2:?--disk-file needs a file} ]] || { echo "--disk-file: no file $2" >&2; exit 2; }
+      files+=("$(realpath "$2")"); shift ;;
+    --append) append=${2:?--append needs kernel parameters}; shift ;;
     -h|--help) sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option $1" >&2; exit 2 ;;
     *) break ;;
@@ -55,6 +61,10 @@ if (( disk > 0 )); then
   truncate -s "${disk}G" "$tmp/scratch.img"
   drives+=(-drive "file=/work/scratch.img,format=raw,if=virtio")
 fi
+binds=() n=0
+for f in "${files[@]}"; do
+  binds+=(--bind "$f" "/work/file$n.img"); drives+=(-drive "file=/work/file$n.img,format=raw,if=virtio"); n=$((n+1))
+done
 nic=(-nic none); share=()
 # /etc/resolv.conf is a symlink into /run (systemd-resolved stub), which slirp's DNS reads
 (( net )) && { nic=(-nic user,model=virtio-net-pci); share=(--share-net --ro-bind-try /run/systemd/resolve /run/systemd/resolve); }
@@ -63,9 +73,9 @@ echo "sandbox-vm: $(basename "$iso"), network $( (( net )) && echo 'NAT (host lo
 bwrap --unshare-all "${share[@]}" --die-with-parent --new-session \
   --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
   --ro-bind /etc /etc --proc /proc --dev /dev --dev-bind /dev/kvm /dev/kvm --tmpfs /tmp \
-  --bind "$tmp" /work --ro-bind "$iso" /work/live.iso --chdir /work --setenv HOME /work \
+  --bind "$tmp" /work --ro-bind "$iso" /work/live.iso "${binds[@]}" --chdir /work --setenv HOME /work \
   qemu-system-x86_64 -enable-kvm -cpu host -m "${VM_MEM:-4096}" -smp "${VM_CPUS:-4}" \
     -nodefaults -display none -serial mon:stdio -no-reboot \
     -sandbox on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny \
     "${nic[@]}" -drive "file=/work/live.iso,media=cdrom,readonly=on" "${drives[@]}" \
-    -kernel /work/vmlinuz -initrd /work/initrd -append "$opts console=ttyS0"
+    -kernel /work/vmlinuz -initrd /work/initrd -append "$opts console=ttyS0${append:+ $append}"

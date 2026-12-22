@@ -99,6 +99,15 @@ if [ "$role" != submit ]; then
   id fleetjob >/dev/null 2>&1 || { useradd --system --create-home --home-dir "$fjh" --shell "$(command -v nologin || echo /usr/bin/nologin)" fleetjob; said "user fleetjob"; }
   chmod 700 "$fjh"
   command -v rustup >/dev/null && ! runuser -u fleetjob -- rustup default >/dev/null 2>&1 && { runuser -u fleetjob -- rustup -q default stable; said "fleetjob: rust stable"; }
+  # fleet-run --vm (fleet 97, Ben 2026-12-22): the job's command in a throwaway KVM guest. tools/fleet-vm/image builds
+  # the guest (no root) on beast-arch, which has the live ISO; the submitting user keeps /var/lib/fleet-vm current
+  # with rsync (fleetjob only reads it). FleetVM below needs /dev/kvm, qemu and that folder.
+  if [ -e /dev/kvm ] && [ ! -e /etc/condor/cloud-node ] && command -v qemu-system-x86_64 >/dev/null; then
+    put /usr/local/lib/fleet-vm/run 755 < "$here/../tools/fleet-vm/run" || true
+    if [ -n "${SUDO_USER:-}" ] && [ ! -d /var/lib/fleet-vm ]; then
+      install -d -m 755 -o "$SUDO_USER" -g "$SUDO_USER" /var/lib/fleet-vm; said "/var/lib/fleet-vm for $SUDO_USER"
+    fi
+  fi
   # A cloud node (AlmaLinux, no rustup package): build tools from dnf, Rust from rustup-init into fleetjob's home,
   # checked against its published sha256 (fleet 82: az1 had no compiler at all, 2026-12-14).
   if [ -e /etc/condor/cloud-node ] && command -v dnf >/dev/null; then
@@ -157,6 +166,7 @@ sed 's#^RELEASE_DIR *=.*#RELEASE_DIR = /opt/condor/usr#; s#^LOCAL_CONFIG_DIR *=.
   [ "$role" = submit ] || { echo 'STARTER_ALLOW_RUNAS_OWNER = (TARGET.Owner =?= "ci")'; echo "NOBODY_SLOT_USER = fleetjob"; }   # SLOT1_USER missed dynamic slots: jobs ran as nobody (az1, 2026-12-14)
   echo "FleetHost = \"$h\""; echo "HasKVM = $([ -e /dev/kvm ] && echo True || echo False)"
   echo "HasTestVMs = $([ "$h" = surfboard ] && echo True || echo False)"; echo "HasCI = $([ $ci = yes ] && echo True || echo False)"
+  echo "FleetVM = $([ -x /usr/local/lib/fleet-vm/run ] && [ -d /var/lib/fleet-vm ] && echo True || echo False)"   # fleet-run --vm
   # CI jobs at once (each asks 4 CPUs, 8 GB): beast-arch (16 CPUs) ran three repo runners side by side before HTCondor;
   # one slot made every repo's jobs queue behind each other (2026-12-04, fleet 64). The laptops: one.
   echo "MACHINE_RESOURCE_CiSlots = $ncis"
@@ -164,7 +174,7 @@ sed 's#^RELEASE_DIR *=.*#RELEASE_DIR = /opt/condor/usr#; s#^LOCAL_CONFIG_DIR *=.
   # Ben's screens (fleet 82, Ben 2026-12-13). /dev/dri/renderD128 is 0666, so a job as ben or nobody can open it.
   [ "$h" = beast-arch ] && echo "MACHINE_RESOURCE_Rx580 = 1"
   [ -n "$cimem" ] && echo "MEMORY = $cimem"
-  echo "STARTD_ATTRS = \$(STARTD_ATTRS) FleetHost HasKVM HasTestVMs HasCI"
+  echo "STARTD_ATTRS = \$(STARTD_ATTRS) FleetHost HasKVM HasTestVMs HasCI FleetVM"
   cat <<'POL'
 STARTD_CRON_JOBLIST = $(STARTD_CRON_JOBLIST) DESK
 STARTD_CRON_DESK_EXECUTABLE = /bin/cat

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# tests/fleet-vm IMAGE_DIR -- the fleet 97 guest end to end through tools/fleet-vm/run (no HTCondor): a tiny Godot
+# project passes godot-smoke (keys reach it, a screenshot comes back), the same with a script error fails, and a job
+# gets no network, cannot read its result disk, and is killed at --minutes. ~2.5 min; needs /dev/kvm.
+set -uo pipefail
+img=$(realpath "${1:?usage: tests/fleet-vm IMAGE_DIR (tools/fleet-vm/image)}")
+run=$(cd "$(dirname "$0")/.." && pwd)/tools/fleet-vm/run
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+for v in good bad; do
+  mkdir -p "$t/$v"
+  printf 'config_version=5\n\n[application]\n\nconfig/name="smoke"\nrun/main_scene="res://main.tscn"\n' > "$t/$v/project.godot"
+  printf '[gd_scene load_steps=2 format=3]\n\n[ext_resource type="Script" path="res://main.gd" id="1"]\n\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n' > "$t/$v/main.tscn"
+  printf 'extends Node2D\nfunc _ready():\n\tprint("SMOKE READY")%s\nfunc _unhandled_input(e):\n\tif e is InputEventKey and e.pressed:\n\t\tprint("KEY ", OS.get_keycode_string(e.keycode))\n' \
+    "$([[ $v == bad ]] && echo '; var n = null; n.explode()')" > "$t/$v/main.gd"
+  echo 'godot-smoke --keys "Right space"' > "$t/$v/cmd.sh"
+done
+out=$("$run" --image "$img" --minutes 3 --out "$t/good.tar" "$t/good" "$t/good/cmd.sh" 2>&1); rc=$?
+check "good project: exit 0"            '(( rc == 0 ))'
+check "good project: keys reach godot"  'grep -q "KEY Right" <<<"$out" && grep -q "KEY Space" <<<"$out"'
+check "good project: screenshot back"   'bsdtar -tf "$t/good.tar" | grep -qx out/shot.png'
+(( fail )) && sed 's/^/    | /' <<<"$out"
+out=$("$run" --image "$img" --minutes 3 "$t/bad" "$t/bad/cmd.sh" 2>&1); rc=$?
+check "script error: exit 1"            '(( rc == 1 )) && grep -q "SCRIPT ERROR" <<<"$out"'
+printf 'curl -m5 -sI https://example.com >/dev/null && echo NET-OPEN; cat /dev/vdc >/dev/null 2>&1 && echo VDC-READ; echo started; sleep 600\n' > "$t/probe.sh"
+out=$("$run" --image "$img" --minutes 1 "$t/good" "$t/probe.sh" 2>&1); rc=$?
+check "no network, result disk unreadable" 'grep -q started <<<"$out" && ! grep -qE "NET-OPEN|VDC-READ" <<<"$out"'
+check "killed at --minutes: 124"        '(( rc == 124 ))'
+echo "$pass passed, $fail failed"; (( fail == 0 ))
