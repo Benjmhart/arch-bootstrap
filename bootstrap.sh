@@ -8639,7 +8639,8 @@ stage_verify() {
   # Config drift (setup_config_drift): the daily check's report, then a new snapshot of what this apply left, in the
   # background at idle priority. Report-only for now: a line, not a failed check.
   if [[ -x /usr/local/bin/fleet-drift ]] && (( ! DRY_RUN )); then
-    _d=$(tail -n +2 /var/lib/fleet-drift/report 2>/dev/null | wc -l)
+    # No report before the first daily check: tail fails, and under pipefail that ended verify (fpush 2026-12-22 15:02).
+    _d=0; [[ -r /var/lib/fleet-drift/report ]] && _d=$(tail -n +2 /var/lib/fleet-drift/report | wc -l)
     if (( _d )); then info "config drift: $_d change(s) no apply made (/var/lib/fleet-drift/report)"; fi
     sudo systemctl start --no-block fleet-drift-snapshot.service || warn "fleet-drift snapshot did not start"
   fi
