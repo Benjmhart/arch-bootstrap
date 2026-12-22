@@ -64,7 +64,7 @@ echo "root-free $(df -BG --output=avail / | tail -1 | tr -dc 0-9)"
 since=$(date -d '-1 day' +%Y-%m-%dT%H:%M)
 for v in $(ls ~/service-backups 2>/dev/null | sed -n 's/^\(.*\)-[0-9]\{8\}-[0-9]\{4\}\.tar\.gz$/\1/p' | sort -u); do
   n=$(ls -t ~/service-backups/"$v"-*.tar.gz | head -1); a=$(( ($(date +%s) - $(stat -c %Y "$n")) / 3600 ))
-  [ "$a" -ge 26 ] && echo "backup-stale $v $a"
+  echo "backup-age $v $a"
 done
 [ -f "$ops/$h-cpu-temp.log" ] && echo "temp-max $(awk -v s="$since" '$1 >= s && $2 ~ /^[0-9]+$/ { if ($2 > m) m = $2 } END { print m+0 }' "$ops/$h-cpu-temp.log")"
 # Seconds throttled for heat in the last day: the sum of rises in the cumulative counter (it restarts at boot).
@@ -166,6 +166,8 @@ P
 
 {
 echo "fleet health $(date '+%F %H:%M') from $self"
+# A volume's freshest copy on any host counts: a job that moved hosts leaves its old tarballs behind (fleet 39, 2026-12-22).
+declare -A bk=()
 for h in $hosts; do
   if [[ $h == "$self" ]]; then r=$(probe | bash -s 2>/dev/null)
   else r=$(probe | SSH_AUTH_SOCK= ssh -o BatchMode=yes -o ConnectTimeout=10 "$h" bash -s 2>/dev/null) || r=; fi
@@ -201,7 +203,7 @@ for h in $hosts; do
       no-smartd)      echo "PROBLEM $h: SMART not watched (smartd not running)" ;;
       smart)          (( ${v%% *} > 0 )) && echo "PROBLEM $h: smartd warnings in the last day: ${v#* }" ;;
       chore-failing)  set -- $v; echo "PROBLEM $h: chore $1 failed its last $2 runs (last ok: ${3%%T*} ${3:11:5})" ;;
-      backup-stale)   set -- $v; echo "PROBLEM $h: service-backup: $1 last copied $2 h ago (nightly 23:15; job service-backup)" ;;
+      backup-age)     set -- $v; [[ -z ${bk[$1]-} ]] || (( $2 < ${bk[$1]%% *} )) && bk[$1]="$2 $h" ;;
       chore-stale)    set -- $v; echo "PROBLEM $h: chore $1 has not succeeded in $2 h (allowed $3 h)" ;;
       chore-long)     set -- $v; echo "PROBLEM $h: chore $1 running for $2 h" ;;
       restarts)       set -- $v; echo "PROBLEM $h: $1 restarted $2 times in the last day" ;;
@@ -216,6 +218,8 @@ for h in $hosts; do
     esac
   done <<<"$r"
 done
+for v in "${!bk[@]}"; do set -- ${bk[$v]}
+  (( $1 >= 26 )) && echo "PROBLEM $2: service-backup: $v last copied $1 h ago (nightly 23:15; job service-backup)"; done
 
 # Node keys: an expired key drops the node off the tailnet (ssh, backups, fpush). Expiry is turned off per machine
 # in the admin console (fleet 20); this catches any machine where it is still on, or a newly added one.
