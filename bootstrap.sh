@@ -8640,7 +8640,7 @@ stage_verify() {
   # background at idle priority. Report-only for now: a line, not a failed check.
   if [[ -x /usr/local/bin/fleet-drift ]] && (( ! DRY_RUN )); then
     _d=$(tail -n +2 /var/lib/fleet-drift/report 2>/dev/null | wc -l)
-    (( _d )) && info "config drift: $_d change(s) no apply made (/var/lib/fleet-drift/report)"
+    if (( _d )); then info "config drift: $_d change(s) no apply made (/var/lib/fleet-drift/report)"; fi
     sudo systemctl start --no-block fleet-drift-snapshot.service || warn "fleet-drift snapshot did not start"
   fi
 
