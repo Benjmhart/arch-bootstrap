@@ -92,6 +92,7 @@ cat > "$t/bin/pgrep" <<STUB
 exit 1
 STUB
 printf '#!/bin/sh\necho "xmonad: $* DISPLAY=$DISPLAY" >> "$HOME/xmonad.calls"\n' > "$t/bin/xmonad"   # stub: restarts nothing
+printf '#!/bin/sh\nexit 0\n' > "$t/bin/informant"   # stub: the real one reads THIS machine's Arch news (unread there = NO-GO here)
 printf '#!/bin/sh\necho "dunstctl: $*" >> "$HOME/dunst.calls"\n[ ! -e "$HOME/dunst.fail" ] || { echo "no bus" >&2; exit 1; }\n' > "$t/bin/dunstctl"; chmod +x "$t/bin/dunstctl"
 printf '#!/bin/sh\necho "fcitx5-remote: $*" >> "$HOME/fcitx.calls"\n' > "$t/bin/fcitx5-remote"; chmod +x "$t/bin/fcitx5-remote"
 cat > "$t/bin/systemctl" <<STUB
@@ -358,6 +359,11 @@ rm -f "$t/ticket"; printf 'y\n' > "$t/answers"
 out=$(echo pw-ok | fleet rollback 2>&1); rc=$?
 check "rollback (micro only): self back to the previous snapshot" '(( rc == 0 )) && [[ $(dotat self) == "$dot3" ]] && [[ $(dotat h1) == "$dot4" ]] && grep -q "^h1 .*not touched" <<<"$out"'
 check "...recorded as the newest snapshot"                    '[[ $(tail -1 "$SN") == *" $dot3 "*rollback-of* ]]'
+t4=$(sed -n 2p "$SN" | cut -d' ' -f1); out=$(fleet rollback --to nosuch 2>&1); rc=$?
+check "rollback --to no match: lists the snapshots, nothing applied" '(( rc == 2 )) && grep -q "^  $t4 " <<<"$out" && [[ $(dotat self) == "$dot3" ]]'
+rm -f "$t/ticket"; printf 'y\n' > "$t/answers"
+out=$(echo pw-ok | fleet rollback --to "$t4" 2>&1); rc=$?
+check "rollback --to TIME: any snapshot, not only the one before" '(( rc == 0 )) && [[ $(dotat self) == "$dot4" ]] && [[ $(tail -1 "$SN") == *" $dot4 "*rollback-of* ]]'
 
 # On a real terminal (2026-12-07/08: four fpushes failed at the login prompt, and every test above pipes its input, so
 # none saw it): the review answered by typing, a child that leaves the tty raw (-icanon -icrnl, as pre-flight's ffmpeg

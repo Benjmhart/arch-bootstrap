@@ -36,7 +36,8 @@
 #                                 commit + push it there (y/N); KeePassXC open: it asks Ben to close it and looks again.
 #   fleet verify                  every machine now, one line each: at the approved snapshot, herdr + plugins
 #                                 alike, kernel, desk helpers, / free, failed units (also the end of a push)
-#   fleet rollback [all]          re-apply the previous approved snapshot: micro only, or every
+#   fleet rollback [all] [--to X] re-apply the previous approved snapshot (--to: the newest one whose time or
+#                                 arch-bootstrap sha starts with X; a bad X lists them all): micro only, or every
 #                                 machine. Code, dotfiles AND packages go back (the repo-date of that
 #                                 commit; pacman -Syuu downgrades); secrets never do (the vault).
 #                                 It cannot undo what a bad commit already did as root -- after
@@ -1668,9 +1669,21 @@ after)   # fleet push's last steps (reports, verify, nomad, the table), from the
   exit $rc
   ;;
 rollback)
-  scope=${1:-micro}; [[ $scope == micro || $scope == all ]] || die "usage: fleet rollback [all]"
-  [[ $(wc -l < "$SNAPS" 2>/dev/null || echo 0) -ge 2 ]] || die "no earlier approved snapshot to roll back to"
-  read -r t ab dot sec _ < <(tail -2 "$SNAPS" | head -1)
+  # --to X: any line of $SNAPS whose time or arch-bootstrap sha starts with X, the newest such (without it the one
+  # before the newest, so a second plain rollback goes forward again: fleet 39, 2026-12-22).
+  scope=micro; to=""
+  while (( $# )); do case $1 in all|micro) scope=$1 ;; --to) to=${2:-}; shift ;; *) to="?" ;; esac; shift; done
+  usage_rb="usage: fleet rollback [all] [--to <time|arch-bootstrap sha>]"
+  if [[ -n $to ]]; then
+    line=$(awk -v x="$to" 'index($1, x) == 1 || index($2, x) == 1' "$SNAPS" 2>/dev/null | tail -1)
+    [[ -n $line && $to != "?" ]] || { echo "$usage_rb; the approved snapshots ($SNAPS):" >&2
+      awk '{ printf "  %s  ab %s  dot %s  %s\n", $1, substr($2,1,7), substr($3,1,7), $5 }' "$SNAPS" >&2 2>/dev/null; exit 2; }
+    [[ $line != "$(tail -1 "$SNAPS")" ]] || die "that is the current snapshot: nothing to roll back"
+  else
+    [[ $(wc -l < "$SNAPS" 2>/dev/null || echo 0) -ge 2 ]] || die "no earlier approved snapshot to roll back to"
+    line=$(tail -2 "$SNAPS" | head -1)
+  fi
+  read -r t ab dot sec _ <<<"$line"
   exec 3<"$IN" || die "no terminal ($IN)"
   line_mode "$IN"   # before the prompt: a key typed after it appears is kept
   printf 'roll %s back to the snapshot approved %s (arch-bootstrap %s, dotfiles %s; secrets stay; packages go back to the archive of %s)? [y/N] ' \
@@ -1767,5 +1780,5 @@ jobs)   # fjobs: micro's checkout's job files (fpush brought them, the canary sm
 sign) sign_nodes "$@" ;;
 sign-pending) sign_pending "$@" ;;
 dora) exec "$here/dora" "$@" ;;
-*) die "usage: fleet status | push [stage ...|keys] | verify | checks | jobs | nomad | sign NAME... | rollback [all] | stick | setup | canary now | dora [--days N] [--line]" ;;
+*) die "usage: fleet status | push [stage ...|keys] | verify | checks | jobs | nomad | sign NAME... | rollback [all] [--to X] | stick | setup | canary now | dora [--days N] [--line]" ;;
 esac
