@@ -29,10 +29,13 @@ case $rc in
   # Only xz errors (a truncated .xz somewhere: "premature end of compressed stream") and no hit: clean, said so. That
   # alone failed beast-arch's chore every Sunday (2026-11-15, station-maintenance fleet 39); the xz lines were already
   # hidden as noise, the rc 2 was not.
-  *) if ! grep -q ' FOUND$' <<<"$out" && ! grep -i 'error' <<<"$out" | grep -qv 'cli_scanxz'; then
-       echo "clean: $HOME ($(grep -c 'cli_scanxz.*Error\|Error.*cli_scanxz' <<<"$out") xz archive error(s): truncated archives, not infections)"; exit 0
+  # Also ClamAV 1.5's zip parser: "index_local_file_headers_within_bounds: Invalid offset arguments" (end_offset=0) on
+  # archives it cannot index; the only error in the 2026-12-20 beast-arch run (21 of them, 0 hits) that failed the chore.
+  *) noise='cli_scanxz|index_local_file_headers_within_bounds'
+     if ! grep -q ' FOUND$' <<<"$out" && ! grep -i 'error' <<<"$out" | grep -qEv "$noise"; then
+       echo "clean: $HOME ($(grep -i 'error' <<<"$out" | grep -cE "$noise") archive parse error(s): truncated or odd archives, not infections)"; exit 0
      fi
      printf '%s\n' "$out" | grep ' FOUND$'
-     printf '%s\n' "$out" | grep -i 'error' | grep -v 'cli_scanxz' | sort | uniq -c | sort -rn | head -40
+     printf '%s\n' "$out" | grep -i 'error' | grep -Ev "$noise" | sort | uniq -c | sort -rn | head -40
      echo "clamscan failed (rc $rc), $(grep -c ' FOUND$' <<<"$out") hit(s)"; exit "$rc" ;;
 esac
