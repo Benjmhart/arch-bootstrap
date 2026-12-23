@@ -7989,7 +7989,8 @@ save() {   # an empty aconfmgr config but for the ignores: 99-unsorted.sh is the
     # only /etc, /usr, /boot, /opt: the aconfmgr find crosses mounts and copies every unowned file (docker, media, snapshots)
     for p in /* /.[!.]*; do case $p in /etc|/usr|/boot|/opt|/bin|/lib|/lib64|/sbin) ;; *) echo "IgnorePath \"$p\"";; esac; done
     echo "IgnorePath \"/etc/pacman.d/gnupg/*\""; echo "IgnorePath \"/etc/ld.so.cache\""; } > "$1/10-ignores.sh"
-  nice -n 19 ionice -c 3 /usr/local/lib/aconfmgr/aconfmgr -c "$1" --yes save > "$d/save.log" 2>&1; }
+  # from its own dir: elsewhere aconfmgr sources /usr/lib/aconfmgr, the package path, and fails (fpush 12-23 12:56)
+  (cd /usr/local/lib/aconfmgr && exec nice -n 19 ionice -c 3 ./aconfmgr -c "$1" --yes save) > "$d/save.log" 2>&1; }
 case ${1:-} in
   snapshot) save "$d/new" || { echo "FAIL aconfmgr save (log $d/save.log)" > "$d/report.tmp"; chmod 644 "$d/report.tmp"; mv "$d/report.tmp" "$d/report"; exit 1; }
             rm -rf "$d/base"; mv "$d/new" "$d/base"; date -Is > "$d/snapshot-at"; chmod 644 "$d/snapshot-at" ;;

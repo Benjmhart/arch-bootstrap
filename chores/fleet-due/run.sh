@@ -34,7 +34,7 @@ for r in "arch-bootstrap $repo $ab" "dotfiles ${FLEET_DOTDIR:-$HOME/.dot} $snapd
   [[ ${FLEET_BACKLOG_FETCH:-1} == 1 ]] && timeout 60 git -C "$dir" fetch -q origin 2>/dev/null
   tip=$(git -C "$dir" rev-parse -q --verify origin/HEAD || git -C "$dir" rev-parse -q --verify origin/main ||
         git -C "$dir" rev-parse -q --verify origin/master) || continue
-  first=$(git -C "$dir" log --reverse --format=%ct "$snap..$tip" 2>/dev/null | head -1)
+  first=$(git -C "$dir" log --reverse --format=%ct "$snap..$tip" 2>/dev/null | sed -n 1p)   # head -1: SIGPIPE, rc 141 under pipefail (12-22)
   [[ -n $first ]] && (( (now - first) / 3600 >= bhours )) || continue
   backlog+="${backlog:+, }$name $(git -C "$dir" rev-list --count "$snap..$tip") commit(s), oldest $(( (now - first) / 3600 )) h"
 done

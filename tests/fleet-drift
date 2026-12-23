@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # tests/fleet-drift -- bootstrap.sh setup_config_drift's fleet-drift script (fleet 39, 2026-12-20): snapshot, a clean
 # check, package and file drift named (paths only), private copies, a new snapshot clears it. Offline: a stub aconfmgr
-# that also checks the ignores (/var ignored, /etc scanned). Run: tests/fleet-drift
+# that also checks the ignores (/var ignored, /etc scanned) and, as upstream, runs only from its own dir. Run: tests/fleet-drift
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd); P=$(mktemp -d); trap 'rm -rf "$P"' EXIT; mkdir -p "$P/bin"
 awk "/put_etc_file \/usr\/local\/bin\/fleet-drift '/{f=1; sub(/.*fleet-drift '/,\"\"); print; next} f && /^esac' /{print \"esac\"; exit} f" "$here/bootstrap.sh" > "$P/fd"
-sed -i "s|d=/var/lib/fleet-drift|d=$P/state|; s|/usr/local/lib/aconfmgr/aconfmgr|$P/bin/acm|" "$P/fd"
-cat > "$P/bin/acm" <<'X'
+sed -i "s|d=/var/lib/fleet-drift|d=$P/state|; s|/usr/local/lib/aconfmgr|$P/acm|" "$P/fd"
+mkdir -p "$P/acm/src"; touch "$P/acm/src/common.bash"
+cat > "$P/acm/aconfmgr" <<'X'
 #!/bin/bash
+[[ -f ./aconfmgr && -f ./src/common.bash ]] || exit 5   # upstream finds its src/ only from its own dir
 c=$2; grep -q 'IgnorePath "/var"' "$c/10-ignores.sh" || exit 3; grep -q '/etc"' "$c/10-ignores.sh" && exit 4
 cat "$SYS/list" > "$c/99-unsorted.sh"; mkdir -p "$c/files/etc"; cp -r "$SYS/etc/." "$c/files/etc/"
 X
-chmod +x "$P/bin/acm" "$P/fd"; export SYS=$P/sys; mkdir -p "$SYS/etc"; echo "AddPackage foo" > "$SYS/list"; echo a > "$SYS/etc/x"
+chmod +x "$P/acm/aconfmgr" "$P/fd"; export SYS=$P/sys; mkdir -p "$SYS/etc"; echo "AddPackage foo" > "$SYS/list"; echo a > "$SYS/etc/x"
 pass=0 fail=0
 t() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
 bash "$P/fd" check; t "first check snapshots" '[[ -d $P/state/base && -s $P/state/snapshot-at ]]'
