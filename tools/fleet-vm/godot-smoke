@@ -1,17 +1,21 @@
 #!/bin/bash
-# godot-smoke [--seconds N] [--keys "Right Right space"] [--shot FILE] [--path DIR] [--quit] [--godot VERSION]: boot a Godot project under
+# godot-smoke [--seconds N] [--keys "Right Right space"] [--shot FILE] [--path DIR] [--quit] [--godot VERSION]
+#   [--ready "LOG TEXT" [--ready-timeout N]]: boot a Godot project under
 # Xvfb for N seconds (default 5), send the keys (xdotool names, ~0.3 s apart, starting at 2 s), screenshot at the end.
 # Fails on a crash, an early exit, or SCRIPT ERROR / a failed load in the log. Log: /out/godot.log. (fleet 97)
 # --quit: the LAST key is the game's quit (Ben: every game has one): it is sent after the screenshot, and godot must
 # then exit 0 within 5 s (orchestrator 2026-12-23, gametris 3d8f5bd).
 # --godot VERSION: the official release binary baked in from arch-bootstrap tools/fleet-vm/godot-pins (4.7.1), not
 # Arch's godot package (dungeon-smash GODOT_PIN, orchestrator 2026-12-23).
+# --ready TEXT: the keys start when TEXT appears in godot's log, not at 2 s; it fails ("never ready") if TEXT is not
+# there within N s (default 60). dungeon-smash's menu takes input only after `cold-start: menu-interactive`.
 set -uo pipefail
-sec=5 keys= shot=/out/shot.png path=. quit=0 godot=godot
+sec=5 keys= shot=/out/shot.png path=. quit=0 godot=godot ready= rto=60
 while (( $# )); do
   case $1 in
     --seconds) sec=$2; shift ;; --keys) keys=$2; shift ;; --shot) shot=$2; shift ;; --path) path=$2; shift ;; --quit) quit=1 ;;
     --godot) godot=/opt/godot/$2/godot; shift ;;
+    --ready) ready=$2; shift ;; --ready-timeout) rto=$2; shift ;;
     *) echo "godot-smoke: unknown option $1" >&2; exit 2 ;;
   esac; shift
 done
@@ -24,7 +28,10 @@ trap 'kill $xv 2>/dev/null' EXIT
 for _ in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
 timeout 300 "$godot" --headless --path "$path" --import >/out/import.log 2>&1 || echo "godot-smoke: import exited $? (see /out/import.log)"
 "$godot" --path "$path" --rendering-driver opengl3 --audio-driver Dummy >"$log" 2>&1 & g=$!
-sleep 2
+if [[ -n $ready ]]; then
+  for (( i = 0; i < rto * 5; i++ )); do grep -qF -- "$ready" "$log" && break; kill -0 $g 2>/dev/null || break; sleep 0.2; done
+  grep -qF -- "$ready" "$log" || { echo "godot-smoke: never ready: no '$ready' in the log within $rto s"; kill $g 2>/dev/null; tail -40 "$log"; echo "godot-smoke: FAIL"; exit 1; }
+else sleep 2; fi
 press() { xdotool keydown "$1"; sleep 0.15; xdotool keyup "$1"; sleep 0.15; }
 read -ra ks <<<"$keys"; last=
 (( quit )) && { (( ${#ks[@]} )) || { echo "godot-smoke: --quit needs --keys ending with the quit key"; exit 2; }; last=${ks[-1]}; unset 'ks[-1]'; }
