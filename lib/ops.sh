@@ -211,7 +211,23 @@ ops_errand_close() {
     errands drop "$id" "its script $n ended 🎉" >/dev/null 2>&1 && printf '     ✔ errand %s is off your list\n' "$id"
   done
 }
-trap 'rc=$?; _ops_helpers_stop; forget_secrets; touch_wait_off; ops_report $rc; ops_errand_close $rc' EXIT
+# app_step HOST URL DONE_IF WHAT: a step Ben must take inside an app after this script (a web UI's button). Printed now
+# and filed as an errand at the end of a run Ben typed that did not fail, so it can't be lost (Ben 2026-12-23, fleet 39:
+# yes; the 12-13 Google script ended on "then in cal: Install" with no errand behind it). The why names the script
+# without .sh, so ops_errand_close of a later run does not drop it.
+_OPS_APP=()
+app_step() { printf '%s👉  then at %s, in %s: %s%s\n' "${_B:-}" "$1" "$2" "$4" "${_0:-}"; _OPS_APP+=("$1"$'\t'"$2"$'\t'"$3"$'\t'"$4"); }
+ops_app_errands() {
+  (( $1 == 0 && ${#_OPS_APP[@]} )) && [[ -t 0 ]] && command -v errands >/dev/null || return 0
+  local e h u d w
+  for e in "${_OPS_APP[@]}"; do
+    IFS=$'\t' read -r h u d w <<<"$e"
+    if errands add --at "$h" --link "$u" --done-if "$d" --why "the step $(basename "${OPS_LOG:-script}" .log) left for you in the app" "$w" >/dev/null 2>&1
+    then printf '     📋 on your errands list: %s\n' "$w"
+    else attn "could not file the errand, do it yourself: at $h, $u: $w"; fi
+  done
+}
+trap 'rc=$?; _ops_helpers_stop; forget_secrets; touch_wait_off; ops_report $rc; ops_errand_close $rc; ops_app_errands $rc' EXIT
 
 # --- 3. retry -------------------------------------------------------------------------------------------------------
 # with_secret NAME TRIES CMD...: runs CMD with the secret on stdin. CMD exits 3 for "wrong password" (asked again, up to
@@ -469,6 +485,7 @@ if [[ ${OPS_REHEARSE:-} == 1 ]]; then
   ops_do()         { _rh "$*"; }
   ops_report()     { :; }
   ops_errand_close() { :; }
+  ops_app_errands() { local e; for e in "${_OPS_APP[@]}"; do _rh "file the errand: ${e//$'\t'/ | }"; done; }
   _ops_upfront()   { :; }
   ops_log() { OPS_LOG=$OPS/$1.rehearse.log; : > "$OPS_LOG"; OPS_COLOR=1; _ops_colors; exec > >(tee -a "$OPS_LOG") 2>&1
               step "🎭 rehearsal: no root, no passwords (log: $OPS_LOG)"; _ops_about; }

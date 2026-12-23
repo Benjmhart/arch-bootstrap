@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# tests/ops-app-step -- lib/ops.sh app_step (Ben 2026-12-23, fleet 39): a step left inside an app is filed as an errand
+# at the end of a run Ben typed that did not fail; no terminal or a failure files nothing; a rehearsal only says so.
+set -u
+cd "$(dirname "$0")/.." || exit 1
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; mkdir -p "$t/bin"
+printf '#!/bin/sh\necho "$*" >> %s/filed\n' "$t" > "$t/bin/errands"; chmod +x "$t/bin/errands"
+pass=0 fail=0
+check() { if [[ $2 == "$3" ]]; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1: got '$2'"; fi; }
+go() {  # go RC TTY [REHEARSE]: what errands was called with
+  rm -f "$t/filed"
+  printf '%s\n' ". lib/ops.sh >/dev/null 2>&1; OPS_LOG=/x/micro-cal-20261223.log
+app_step beast-arch https://cal.example/apps 'Installed shows' 'Settings > Apps > Google Calendar > Install' >/dev/null; exit $1" > "$t/run"
+  if [[ $2 == tty ]]; then SHELL=/bin/bash OPS_REHEARSE=${3:-} PATH=$t/bin:$PATH script -qec "bash $t/run" /dev/null </dev/null >"$t/out"
+  else PATH=$t/bin:$PATH bash "$t/run" </dev/null >"$t/out"; fi
+  cat "$t/filed" 2>/dev/null
+}
+check "ok from a terminal: filed with host, link, done-if" "$(go 0 tty)" \
+  "add --at beast-arch --link https://cal.example/apps --done-if Installed shows --why the step micro-cal-20261223 left for you in the app Settings > Apps > Google Calendar > Install"
+check "no terminal: nothing" "$(go 0 no)" ""
+check "failed: nothing" "$(go 1 tty)" ""
+check "rehearsal: nothing filed" "$(go 0 tty 1)" ""
+check "rehearsal: says it would" "$(grep -c 'would file the errand: beast-arch' "$t/out")" "1"
+echo "$pass passed, $fail failed"; (( fail == 0 ))
