@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/fleet-vm IMAGE_DIR -- the fleet 97 guest end to end through tools/fleet-vm/run (no HTCondor): a tiny Godot
 # project passes godot-smoke (keys reach it, a screenshot comes back), the same with a script error fails, and a job
-# gets no network, cannot read its result disk, and is killed at --minutes. ~2.5 min; needs /dev/kvm.
+# gets no network, cannot read its result disk, and is killed at --minutes. ~3.5 min; needs /dev/kvm.
 set -uo pipefail
 img=$(realpath "${1:?usage: tests/fleet-vm IMAGE_DIR (tools/fleet-vm/image)}")
 run=$(cd "$(dirname "$0")/.." && pwd)/tools/fleet-vm/run
@@ -12,7 +12,7 @@ for v in good bad; do
   mkdir -p "$t/$v"
   printf 'config_version=5\n\n[application]\n\nconfig/name="smoke"\nrun/main_scene="res://main.tscn"\n' > "$t/$v/project.godot"
   printf '[gd_scene load_steps=2 format=3]\n\n[ext_resource type="Script" path="res://main.gd" id="1"]\n\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n' > "$t/$v/main.tscn"
-  printf 'extends Node2D\nfunc _ready():\n\tprint("SMOKE READY")%s\nfunc _unhandled_input(e):\n\tif e is InputEventKey and e.pressed:\n\t\tprint("KEY ", OS.get_keycode_string(e.keycode))\n' \
+  printf 'extends Node2D\nfunc _ready():\n\tprint("SMOKE READY")%s\nfunc _unhandled_input(e):\n\tif e is InputEventKey and e.pressed:\n\t\tprint("KEY ", OS.get_keycode_string(e.keycode))\n\t\tif e.keycode == KEY_ESCAPE: get_tree().quit()\n' \
     "$([[ $v == bad ]] && echo '; var n = null; n.explode()')" > "$t/$v/main.gd"
   echo 'godot-smoke --keys "Right space"' > "$t/$v/cmd.sh"
 done
@@ -23,6 +23,11 @@ check "good project: screenshot back"   'bsdtar -tf "$t/good.tar" | grep -qx out
 (( fail )) && sed 's/^/    | /' <<<"$out"
 out=$("$run" --image "$img" --minutes 3 "$t/bad" "$t/bad/cmd.sh" 2>&1); rc=$?
 check "script error: exit 1"            '(( rc == 1 )) && grep -q "SCRIPT ERROR" <<<"$out"'
+echo 'godot-smoke --keys "Right Escape" --quit' > "$t/q.sh"; echo 'godot-smoke --keys "Right space" --quit' > "$t/noq.sh"
+out=$("$run" --image "$img" --minutes 3 "$t/good" "$t/q.sh" 2>&1); rc=$?
+check "--quit: Escape quits clean, exit 0" '(( rc == 0 )) && grep -q "quit clean" <<<"$out"'
+out=$("$run" --image "$img" --minutes 3 "$t/good" "$t/noq.sh" 2>&1); rc=$?
+check "--quit: a key that does not quit fails" '(( rc == 1 )) && grep -q "still running" <<<"$out"'
 printf 'curl -m5 -sI https://example.com >/dev/null && echo NET-OPEN; cat /dev/vdc >/dev/null 2>&1 && echo VDC-READ; echo started; sleep 600\n' > "$t/probe.sh"
 out=$("$run" --image "$img" --minutes 1 "$t/good" "$t/probe.sh" 2>&1); rc=$?
 check "no network, result disk unreadable" 'grep -q started <<<"$out" && ! grep -qE "NET-OPEN|VDC-READ" <<<"$out"'
