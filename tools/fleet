@@ -899,6 +899,19 @@ sign_pending() {
 # new node; a restart keeps its signed node), and any job's node locked out now. One y/N; sets SIGN_PRE and SIGN_OK
 # (the approved names), which `fleet jobs` (fjobs) asks first; its sign_pending then signs only those.
 ts_names() { sed -n 's/^[[:space:]]*TS_HOSTNAME[[:space:]]*=[[:space:]]*"\([a-z0-9-]*\)".*/\1/p' | sort -u; }
+# new_nodes BASE HEAD: the service nodes a job deploy from BASE to HEAD may add to the tailnet, so need Ben's Tailnet Lock
+# signature: a changed job's TS_HOSTNAME that is no peer now (cal, or cal-N), plus any locked out now. Empty = the
+# deploy adds none: `fleet jobs --auto` may run it (Ben 2026-12-23, fleet 39 decide: "option 1").
+new_nodes() {
+  local peers changed locked n out=()
+  peers=$(tailscale status --json 2>/dev/null | jq -r '.Peer // {} | .[] | .DNSName // empty' | cut -d. -f1 | sed 's/-[0-9]*$//' | sort -u)
+  changed=$(gitr ab diff --name-only "$1" "$2" -- infra/nomad/jobs 2>/dev/null | grep '\.nomad\.hcl$' |
+    while read -r n; do gitr ab show "$2:$n" 2>/dev/null; done | ts_names)
+  locked=$(tailscale lock status --json 2>/dev/null | jq -r '.FilteredPeers[]?.DNSName // empty' | cut -d. -f1 | sed 's/-[0-9]*$//')
+  for n in $changed; do grep -qxF "$n" <<<"$peers" || out+=("$n"); done
+  printf '%s\n' "${out[@]}" $locked | grep . | sort -u | xargs
+}
+
 sign_ask() {
   local f all changed locked names a
   SIGN_PRE=1 SIGN_OK=
@@ -1777,11 +1790,30 @@ checks) after_checks ;;
 cloud) cloud_nodes ;;   # what fpush runs after the apply, by hand
 nomad) nomad_jobs "$@" ;;
 jobs)   # fjobs: micro's checkout's job files (fpush brought them, the canary smoked them) onto the cluster
-  exec 3<"$IN" || die "no terminal ($IN)"
+  # --auto (chores/fjobs-auto, every 20 min; Ben 2026-12-23 decide "option 1"): only when job files changed since the last
+  # deploy and none may add a tailnet node; else exit 75 once per head: "run fjobs" (a new node needs Ben's signature).
+  auto=; [[ ${1:-} == --auto ]] && auto=1
+  [[ -n $auto ]] || exec 3<"$IN" || die "no terminal ($IN)"
   ab=$(gitr ab rev-parse HEAD); started=$(date -Iseconds); mkdir -p "$STATE"
-  FLEET_LOG=$STATE/fjobs-${started:0:16}.log; exec > >(tee -a "$FLEET_LOG") 2>&1
   base=$(cat "$NOMAD_DONE" 2>/dev/null) || base=$(tail -2 "$SNAPS" 2>/dev/null | head -1 | cut -d' ' -f2)
-  sign_ask "${base:-$ab}" "$ab"   # Tailnet Lock: asked first, signed at the end without asking (Ben 2026-12-17)
+  exec 9>"$STATE/fjobs.lock"; flock -n 9 || { [[ -n $auto ]] && { echo "an fjobs is running"; exit 0; }; die "another fjobs is running"; }
+  if [[ -n $auto ]]; then
+    why=
+    if [[ ! -s $NOMAD_DONE ]] || ! gitr ab cat-file -e "$(cat "$NOMAD_DONE")^{commit}" 2>/dev/null; then
+      why="no fjobs recorded yet, so which jobs changed is unknown"
+    else
+      base=$(cat "$NOMAD_DONE")
+      gitr ab diff --quiet "$base" "$ab" -- infra/nomad/jobs && { echo "no job changes since ${base:0:7}"; exit 0; }
+      nn=$(new_nodes "$base" "$ab"); [[ -z $nn ]] || why="job changes since ${base:0:7} may add tailnet node(s) $nn (Tailnet Lock: your signature)"
+    fi
+    if [[ -n $why ]]; then
+      [[ $(cat "$STATE/fjobs-auto-said" 2>/dev/null) == "$ab" ]] && { echo "said already for ${ab:0:7}: run fjobs"; exit 0; }
+      echo "$ab" > "$STATE/fjobs-auto-said"
+      echo "fjobs needed: $why. Run fjobs on $SELF."; exit 75
+    fi
+  fi
+  FLEET_LOG=$STATE/fjobs-${started:0:16}.log; exec > >(tee -a "$FLEET_LOG") 2>&1
+  SIGN_OK=; [[ -n $auto ]] || sign_ask "${base:-$ab}" "$ab"   # Tailnet Lock: asked first, signed at the end without asking (Ben 2026-12-17)
   if [[ -n $SIGN_OK ]]; then
     sudo_login || die "sudo (needed to sign $SIGN_OK)"
     sudo_keepalive   # the ticket lives through the deployments, to the signing at the end
@@ -1789,6 +1821,11 @@ jobs)   # fjobs: micro's checkout's job files (fpush brought them, the canary sm
   declare -A result
   if nomad_jobs; then result[nomad]=ok; else result[nomad]="job deploy failed (above)"; fi
   record_deploy nomad "$started" "$ab" "" ""
+  if [[ -n $auto && ${result[nomad]} == ok ]]; then echo "$ab" > "$NOMAD_DONE"
+    lk=$(tailscale lock status --json 2>/dev/null | jq -r '.FilteredPeers[]?.DNSName // empty' | cut -d. -f1 | xargs)
+    [[ -z $lk ]] || { echo "jobs of ${ab:0:7} deployed, but locked out of the tailnet now: $lk (fleet sign NAME)"; exit 75; }
+    echo "FJOBS OK (auto) -- the cluster runs arch-bootstrap ${ab:0:7}'s jobs"; exit 0
+  fi
   if [[ ${result[nomad]} == ok ]]; then echo "$ab" > "$NOMAD_DONE"; _OPS_ATTN= finish "FJOBS OK -- the cluster runs arch-bootstrap ${ab:0:7}'s jobs"
   else printf '%s!!!  ❌ FJOBS FAILED -- see the lines above; log: %s%s\n' "$_R" "$FLEET_LOG" "$_0"; exit 1; fi
   ;;

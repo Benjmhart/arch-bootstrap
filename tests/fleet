@@ -730,6 +730,24 @@ check "nomad: no DIR = this repo's infra/nomad/jobs"  '(( rc == 0 )) && grep -q 
 # fleet jobs (fjobs; 2026-12-19): the same deploy on its own, recorded for dora, its head remembered for fpush's notice
 rm -f "$N/submitted"; out=$(PATH="$N/bin:$PATH" FLEET_SECRETS=$N/sec fleet jobs 2>&1); rc=$?
 check "fleet jobs: deployed, a nomad deploy recorded, its head kept"  '(( rc == 0 )) && grep -qx dflt "$N/submitted" && grep -q FJOBS\ OK <<<"$out" && tail -1 "$H/.local/state/fleet/deploys.jsonl" | grep -q "\"kind\":\"nomad\",.*\"ok\":true" && [[ -s $H/.local/state/fleet/nomad-deployed ]]'
+# fleet jobs --auto (chores/fjobs-auto; Ben 2026-12-23 "option 1"): job changes since the last fjobs deploy alone, unless one
+# may add a tailnet node (or no fjobs is recorded): then exit 75 once per head, nothing submitted
+A=$H/projects/arch-bootstrap; gc() { git -C "$A" -c commit.gpgsign=false -c user.name=t -c user.email=t@t "$@"; }
+fa() { PATH="$N/bin:$PATH" FLEET_SECRETS=$N/sec fleet jobs --auto 2>&1; }
+gc add -A infra/nomad/jobs && gc commit -qm "dflt job"; git -C "$A" rev-parse HEAD > "$H/.local/state/fleet/nomad-deployed"
+rm -f "$N/submitted"; out=$(fa); rc=$?
+check "jobs --auto: no job change since the last fjobs: nothing submitted"  '(( rc == 0 )) && grep -q "no job changes since" <<<"$out" && [[ ! -e $N/submitted ]]'
+printf 'job "dflt" {\n  # edited\n}\n' > "$A/infra/nomad/jobs/dflt.nomad.hcl"; gc commit -qam "dflt edited"
+out=$(fa); rc=$?
+check "...a change adding no tailnet node: deployed alone, its head kept"  '(( rc == 0 )) && grep -qx dflt "$N/submitted" && grep -q "FJOBS OK (auto)" <<<"$out" && [[ $(cat "$H/.local/state/fleet/nomad-deployed") == $(git -C "$A" rev-parse HEAD) ]]'
+printf 'job "newsvc" {\n  TS_HOSTNAME = "newsvc"\n}\n' > "$A/infra/nomad/jobs/newsvc.nomad.hcl"; gc add -A; gc commit -qm "newsvc"
+rm -f "$N/submitted"; out=$(fa); rc=$?
+check "...a new tailnet node: 75, names it, nothing submitted"  '(( rc == 75 )) && grep -q "may add tailnet node(s) newsvc" <<<"$out" && [[ ! -e $N/submitted ]]'
+out=$(fa); rc=$?
+check "...said once per head"  '(( rc == 0 )) && grep -q "said already" <<<"$out"'
+rm -f "$H/.local/state/fleet/nomad-deployed" "$H/.local/state/fleet/fjobs-auto-said"; out=$(fa); rc=$?
+check "...no fjobs recorded yet: 75, nothing submitted"  '(( rc == 75 )) && grep -q "no fjobs recorded yet" <<<"$out" && [[ ! -e $N/submitted ]]'
+gc rm -q infra/nomad/jobs/newsvc.nomad.hcl; gc commit -qm "newsvc gone"
 rm -f "$H/projects/arch-bootstrap/infra/nomad/jobs/dflt.nomad.hcl"
 
 # ================= fleet sign NAME...: only the named locked-out nodes (and NAME-N), never a longer name (2026-12-11)

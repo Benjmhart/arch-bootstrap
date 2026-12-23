@@ -1,0 +1,9 @@
+[Unit]
+Description=Every 20 min: Nomad job changes fpush brought onto the cluster, or one notice when one needs Tailnet Lock (arch-bootstrap chores/fjobs-auto)
+
+[Timer]
+OnCalendar=*:0/20
+Unit=chore@fjobs-auto.service
+
+[Install]
+WantedBy=timers.target
