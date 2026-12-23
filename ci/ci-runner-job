@@ -41,7 +41,10 @@ mkdir -p "$FLEET_CI_CACHE"
 # must not plant objects another repo links), but shared by the host's slots; 8 GB each (sccache evicts the oldest).
 # Outside the sandbox's throwaway $HOME overlay, so it outlives the job; its server runs inside the job's sandbox and
 # dies with it. A workflow that sets RUSTC_WRAPPER itself wins. ponytail: incremental builds (CARGO_INCREMENTAL=1) bypass it.
-export SCCACHE_DIR="$HOME/.cache/ci-sccache/${repo:-unknown}" SCCACHE_CACHE_SIZE=8G RUSTC_WRAPPER=sccache
+# Only where sccache is installed: cloud nodes (AlmaLinux) have none, and castiron lint failed "could not execute
+# process sccache" on az1 (run 51406200417, 2026-12-23). ponytail: cold builds there; a pinned release in setup if it matters.
+export SCCACHE_DIR="$HOME/.cache/ci-sccache/${repo:-unknown}" SCCACHE_CACHE_SIZE=8G
+command -v sccache >/dev/null && export RUSTC_WRAPPER=sccache
 mkdir -p "$SCCACHE_DIR"
 if [ "$(du -sk "$FLEET_CI_CACHE" | cut -f1)" -gt 41943040 ]; then rm -rf "$FLEET_CI_CACHE"; mkdir -p "$FLEET_CI_CACHE"; fi
 cp -R /opt/actions-runner/. ./runner
