@@ -60,7 +60,8 @@ r FAKE_DOCKER_OK=false FAKE_ALLOCS='[]'
 check "no docker driver: names no job, rc 2"  '[[ $rc == 2 && $out == "FAIL nomad-smoke: no healthy docker driver"* ]]'
 # smoke-http: the page from inside the task's namespace (docker ps/inspect + nsenter stubs)
 printf '# smoke-http: app 3000 /auth/login\njob "x" {}\n' > "$S/h.nomad.hcl"
-printf '#!/bin/sh\ncase "$1" in ps) echo c1 ;; inspect) echo 42 ;; esac\n' > "$S/bin/docker"
+# docker ps answers only the container's real name (TASK-ALLOCID): no stub hides a filter that matches nothing
+printf '#!/bin/sh\ncase "$*" in "ps -q --filter name=^/?app-a1\\$") echo c1 ;; inspect*) echo 42 ;; esac\n' > "$S/bin/docker"
 printf '#!/bin/sh\necho "$*" >> %s/ns; echo "${FAKE_HTTP:-200}"\n' "$S" > "$S/bin/nsenter"; chmod +x "$S/bin/"*
 rh() { out=$(env PATH="$S/bin:$PATH" NOMAD_SMOKE_WAIT=2 NOMAD_SMOKE_HTTP_WAIT=2 "$@" bash "$src" "$S/h.nomad.hcl" 2>&1); rc=$?; }
 up="[{\"ID\":\"a1\",\"ClientStatus\":\"running\",\"TaskStates\":{\"app\":$started}}]"

@@ -94,7 +94,9 @@ for f in "$@"; do
     code=000 hw=${NOMAD_SMOKE_HTTP_WAIT:-300}
     for _ in $(seq "$hw"); do
       for i in $(curl -sf "$NOMAD_ADDR/v1/job/$id/allocations" | jq -r '.[] | select(.ClientStatus == "running") | .ID'); do
-        c=$(docker ps -q --filter "label=com.hashicorp.nomad.alloc_id=$i" --filter "label=com.hashicorp.nomad.task_name=$ht" | sed -n 1p)
+        # by name (Nomad's docker driver names it TASK-ALLOCID): the task_name label exists only with the plugin's
+        # extra_labels, which no agent here sets, so that filter matched nothing (every cal smoke 000, 12-23 14:30-16:15)
+        c=$(docker ps -q --filter "name=^/?$ht-$i\$" | sed -n 1p)
         [[ -n $c ]] && pid=$(docker inspect -f '{{.State.Pid}}' "$c") &&
           code=$(nsenter -t "$pid" -n curl -s -o /dev/null -m5 -w '%{http_code}' "http://127.0.0.1:$hp$hpath")
       done
