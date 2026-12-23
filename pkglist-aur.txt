@@ -13,9 +13,9 @@ cbonsai                              6a643ecb56b91b3ef5f54f4fbfd69c9745b8437c   
 dracula-gtk-theme                    3f4c6f263e23a97a63e5be911474541053946456
 eww                                  756d212e04e2909b7408f33a8fee16e186d38aa5   # only: micro,beast-arch,carbon,media-center   # the dashboard (fleet 28, Ben 2026-11-14); PKGBUILD read: signed upstream commit (validpgpkeys, verified) + b2sums
 espanso-x11                          f66257bbb59116dea6d002ab486be930c06c6d19 espanso
-google-chrome                        3d70e37835387ee6872ed687f2992b85e2d8ea6b   # not: media-center
+google-chrome                        d1468938c8e16b17e8cdd048a08e584a6c93c299   # not: media-center
 google-cloud-cli                     bc1fadc9de32d2f5f21dd94df021e85970542170   # only: beast-arch   # gcloud for the GCP credits (fleet 82, Ben 2026-12-13 "get it on the bootstrap"); PKGBUILD read: Google's tarball + sha256, system python; the split's gke-auth-plugin half runs `gcloud components install` at build (Google's server, HTTPS, not checksummed here; not installed)
-handy-bin                            f7d6f29052701da5aeb52c9586463b2117fabecd
+handy-bin                            a11251dc42f602a0f665e35c91606ed59ad8f7c0
 # surfboard's Quadro M600M (Maxwell): the 580xx legacy driver, utils before the DKMS module and lib32 (both depend
 # on it). Pinned at 580.178.04 (2026-10-05/08-08); 580.196.07 landed 2026-10-23, inside the 3-day cooldown.
 nvidia-580xx-utils                   0b45a07013d6cc1d19dbf61c110f9b97d6fc429b   # only: surfboard
@@ -36,12 +36,12 @@ pam_rssh                             88dedd0b7b7f1ff2e3f69d357efff676826c4769
 # The Haskell swap (fleet 39, Ben 2026-12-19): static release binaries instead of pandoc-cli and shellcheck, which with
 # stack and xmonad held ~180 haskell-* libraries every Arch upgrade rebuilt and re-registered. Same /usr/bin paths.
 # PKGBUILD read (both): upstream GitHub release tarball + sha256/sha512, package() only copies files; no build step.
-pandoc-bin                           bd03d552bfc328a147f7cd3d196407875e4e98fd
+pandoc-bin                           271f6c5b3096174dacbdce2e33ecf556077b6913
 shellcheck-bin                       093f4987af440a25816424651791e31b44dbe844
 python-elgato-streamdeck             8d104c56189aa8973453605b23a331d31e92a882   # only: beast-arch
 streamdeck-ui                        fd887de11f6eaa3265e2fdc7645712136b3fc640   # only: beast-arch
 # Zen (Firefox-based) replaced Rambox for the chat/social apps (Ben 2026-12-16, fleet 67: Rambox runs its pages unsandboxed).
-zen-browser-bin                      98764ca9b1d194993dcb81fbfc22fd3d16a33bce   # not: micro, media-center
+zen-browser-bin                      d0b8c538d0c9787bc7cd47ce9ef66acb221910e2   # not: micro, media-center
 ventoy-bin                           befd0b9349d99551845bb1890ad53043cf04f7a6
 xdg-desktop-portal-termfilechooser   7b759fbd09fd94dad25005891061a2a267d0c4f6
 yay                                  a856562dc26bb1ea060e167983cd22ca6bcac9ec
@@ -49,7 +49,7 @@ zoom                                 b5fd0c07c9c69c95928445d69d9d616b1039a3f6   
 # RTK (Rust Token Killer; Ben 2026-11-11, station-maintenance fleet 21): compresses build/test output before Claude Code
 # sees it, through a PreToolUse hook in the dotfiles' ~/.claude/settings.json. The release binary needs AVX2: on micro
 # (i3-3227U) it dies with SIGILL, so micro has none and the hook passes commands through there.
-rtk-bin                              8f81609ce67b2a267cef67546f796514cd0a3fe3   # not: micro
+rtk-bin                              5826eda01e175d7187344d8aea4c76b88a177b0e   # not: micro
 # Local AI toys on beast-arch's RX 580 and a roguelike (Ben 2026-11-28, station-maintenance fleet 59 follow-up).
 # llm (Simon Willison's CLI) with its Ollama plugin; its dependency chain comes first. PKGBUILDs read 2026-11-28:
 # each pulls a tagged upstream tarball with a sha256/sha512, except python-sqlite-fts4 (sha256 SKIP on a GitHub tag)
@@ -109,12 +109,12 @@ powder-toy                           dbfee5bad4268d48293355f34004017f47be5e6f   
 beszel-agent-bin                     89480b6c22f64a99fe1f3378307c59fabdfc86ec   # Beszel agent (Ben 2026-12-10, fleet 39); PKGBUILD read 2026-12-11: GitHub release tarball, sha256-pinned; unit hardened by setup_beszel_agent
 # Zen browser 1.25.1b (Ben 2026-12-12, fleet 67: replaces Rambox; "lets just enable firefox sync in zen browser then"):
 # PKGBUILD read 2026-12-07 (beast-arch $OPS zen-trial): GitHub release tarball, sha256-pinned; DisableAppUpdate policy.
-zen-browser-bin                      98764ca9b1d194993dcb81fbfc22fd3d16a33bce   # only: beast-arch,carbon
+zen-browser-bin                      d0b8c538d0c9787bc7cd47ce9ef66acb221910e2   # only: beast-arch,carbon
 # Workbench tools (orchestrator briefs/workbenches-2026-12-13.md; run sandboxed by dotfiles `bench`, bwrap). PKGBUILDs
 # read 2026-12-13: vendor tarballs from the vendor's own download host (prod.download.cli.kiro.dev, downloads.cursor.com),
 # sha256/b2 pinned. cursor-cli's patch only blocks self-update. Pins are the newest past the 3-day cooldown.
-kiro-cli                             532e710bd49dc63c1b85bc4010945c71f33a9537   # only: beast-arch
-cursor-cli                           c7f6c1fe1d4ee7b2f4702f73d5d10c502be2a619   # only: beast-arch
+kiro-cli                             a622120fd05fca4101e9af17e2900c2e648bb765   # only: beast-arch
+cursor-cli                           65af8baf4dabf97ceda906366b29d66325a59125   # only: beast-arch
 # Grok Build (`grok`, the `other` workbench; Ben: free Grok plan only). PKGBUILD read 2026-12-13: binary from x.ai/cli,
 # sha512 pinned; newest commit past the 3-day cooldown.
 grok-build                           69d0ffcde951e0e4ebb9a73594989747b83d2d2c   # only: beast-arch
