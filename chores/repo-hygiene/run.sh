@@ -152,10 +152,13 @@ d = sys.argv[1]
 for a in json.loads(sys.stdin.read())["result"]["agents"]:
     if a.get("agent") == "claude" and a.get("cwd") == d and a.get("agent_status") in ("idle", "done"):
         print(a["pane_id"]); break' "$d" <<<"$agents" 2>/dev/null)
-    msg="From the repo-hygiene chore on $host ($(date +%F)): this repo has work not committed or pushed: ${need[$d]}Please commit what belongs in the repo, .gitignore what does not (never commit secrets, credentials or personal documents), and push by this repo's own convention. Reply in one line: what you committed and pushed, and anything you left and why. Details: $log"
+    msg="From the repo-hygiene chore on $host ($(date +%F)): this repo (${d/#$HOME/\~}) has work not committed or pushed: ${need[$d]}Please commit what belongs in the repo, .gitignore what does not (never commit secrets, credentials or personal documents), and push by this repo's own convention. Reply in one line: what you committed and pushed, and anything you left and why. Details: $log"
     if [[ -z $pane ]]; then   # busy or no agent: its inbox, read when its turn ends (Stop hook) or at its next start
       r=$(basename "$(dirname "$(git -C "$d" rev-parse --path-format=absolute --git-common-dir)")"); ib=$HOME/projects/station-maintenance/bin/inbox   # (Ben 2026-11-30: "we can nudge agents who are not idle")
       [[ -x $ib ]] || continue
+      # a system repo's own work tree (secrets-dev, ab-algo, arch-bootstrap-dev) has no agent of that name: its system
+      # repo's mailbox, which station-maintenance reads at every start (dead "unread" bounce, 2026-12-23)
+      case $r in secrets-*) r=secrets ;; arch-bootstrap-*|ab-*) r=arch-bootstrap ;; dotfiles-*) r=dotfiles ;; esac
       "$ib" list "$r" 2>/dev/null | grep -q 'repo-hygiene' && continue   # one pending nudge at a time
       if [[ -n ${REPO_HYGIENE_DRY:-} ]]; then out "WOULD-INBOX ${d/#$HOME/\~}"; continue; fi
       # Sent from station-maintenance, which owns this chore (beast-arch 134): from $HOME the sender was "ben", a mailbox
