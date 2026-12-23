@@ -1,24 +1,29 @@
 #!/bin/bash
-# godot-smoke [--seconds N] [--keys "Right Right space"] [--shot FILE] [--path DIR] [--quit]: boot a Godot project under
+# godot-smoke [--seconds N] [--keys "Right Right space"] [--shot FILE] [--path DIR] [--quit] [--godot VERSION]: boot a Godot project under
 # Xvfb for N seconds (default 5), send the keys (xdotool names, ~0.3 s apart, starting at 2 s), screenshot at the end.
 # Fails on a crash, an early exit, or SCRIPT ERROR / a failed load in the log. Log: /out/godot.log. (fleet 97)
 # --quit: the LAST key is the game's quit (Ben: every game has one): it is sent after the screenshot, and godot must
 # then exit 0 within 5 s (orchestrator 2026-12-23, gametris 3d8f5bd).
+# --godot VERSION: the official release binary baked in from arch-bootstrap tools/fleet-vm/godot-pins (4.7.1), not
+# Arch's godot package (dungeon-smash GODOT_PIN, orchestrator 2026-12-23).
 set -uo pipefail
-sec=5 keys= shot=/out/shot.png path=. quit=0
+sec=5 keys= shot=/out/shot.png path=. quit=0 godot=godot
 while (( $# )); do
   case $1 in
     --seconds) sec=$2; shift ;; --keys) keys=$2; shift ;; --shot) shot=$2; shift ;; --path) path=$2; shift ;; --quit) quit=1 ;;
+    --godot) godot=/opt/godot/$2/godot; shift ;;
     *) echo "godot-smoke: unknown option $1" >&2; exit 2 ;;
   esac; shift
 done
+[[ $godot == godot || -x $godot ]] || { echo "godot-smoke: no $godot; this image has: $(ls /opt/godot 2>/dev/null | tr '\n' ' ')"; exit 2; }
 mkdir -p /out; log=/out/godot.log
+echo "godot-smoke: $("$godot" --version 2>/dev/null | tail -1)"
 export DISPLAY=:99
 Xvfb :99 -screen 0 1280x720x24 -nolisten tcp & xv=$!
 trap 'kill $xv 2>/dev/null' EXIT
 for _ in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
-timeout 300 godot --headless --path "$path" --import >/out/import.log 2>&1 || echo "godot-smoke: import exited $? (see /out/import.log)"
-godot --path "$path" --rendering-driver opengl3 --audio-driver Dummy >"$log" 2>&1 & g=$!
+timeout 300 "$godot" --headless --path "$path" --import >/out/import.log 2>&1 || echo "godot-smoke: import exited $? (see /out/import.log)"
+"$godot" --path "$path" --rendering-driver opengl3 --audio-driver Dummy >"$log" 2>&1 & g=$!
 sleep 2
 press() { xdotool keydown "$1"; sleep 0.15; xdotool keyup "$1"; sleep 0.15; }
 read -ra ks <<<"$keys"; last=

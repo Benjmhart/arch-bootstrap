@@ -19,6 +19,11 @@ printf '%s\n' 'MODULES=(virtio_pci virtio_blk ext4)' 'HOOKS=(base udev modconf b
 arch-chroot /mnt mkinitcpio -p linux
 arch-chroot /mnt useradd -m -u 1000 runner
 echo fleetvm > /mnt/etc/hostname; echo LANG=C.UTF-8 > /mnt/etc/locale.conf
+curl -fsS "$base/godot-pins" | grep -v '^#' | while read -r v _; do   # ./image checked their sha512
+  mkdir -p "/mnt/opt/godot/$v"; curl -fsS "$base/godot-$v.zip" | bsdtar -xf - -C "/mnt/opt/godot/$v"
+  mv "/mnt/opt/godot/$v"/Godot_v*_linux.x86_64 "/mnt/opt/godot/$v/godot"; chmod 755 "/mnt/opt/godot/$v/godot"
+  echo "godot-official $v" >> /tmp/official
+done
 for f in runner godot-smoke; do curl -fsS "$base/$f" -o "/mnt/usr/local/bin/fleet-vm-$f"; done
 mv /mnt/usr/local/bin/fleet-vm-godot-smoke /mnt/usr/local/bin/godot-smoke
 chmod 755 /mnt/usr/local/bin/fleet-vm-runner /mnt/usr/local/bin/godot-smoke
@@ -36,7 +41,7 @@ systemctl --root=/mnt enable fleet-vm-runner.service
 systemctl --root=/mnt mask getty.target systemd-firstboot.service
 systemctl --root=/mnt set-default multi-user.target
 mkdir -p /tmp/res
-pacman --root /mnt -Q > /tmp/res/packages.txt
+{ pacman --root /mnt -Q; cat /tmp/official 2>/dev/null; } > /tmp/res/packages.txt
 cp /mnt/boot/vmlinuz-linux /tmp/res/vmlinuz; cp /mnt/boot/initramfs-linux.img /tmp/res/initramfs.img
 rm -f /mnt/boot/initramfs-linux-fallback.img
 tar -cf /dev/vdc -C /tmp/res .

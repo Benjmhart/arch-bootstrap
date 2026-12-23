@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/fleet-vm IMAGE_DIR -- the fleet 97 guest end to end through tools/fleet-vm/run (no HTCondor): a tiny Godot
-# project passes godot-smoke (keys reach it, a screenshot comes back), the same with a script error fails, and a job
-# gets no network, cannot read its result disk, and is killed at --minutes. ~3.5 min; needs /dev/kvm.
+# project passes godot-smoke (keys reach it, a screenshot comes back), the same with a script error fails, --godot 4.7.1
+# runs the pinned official build, and a job gets no network, cannot read its result disk, and is killed at --minutes. ~3.5 min; needs /dev/kvm.
 set -uo pipefail
 img=$(realpath "${1:?usage: tests/fleet-vm IMAGE_DIR (tools/fleet-vm/image)}")
 run=$(cd "$(dirname "$0")/.." && pwd)/tools/fleet-vm/run
@@ -28,6 +28,10 @@ out=$("$run" --image "$img" --minutes 3 "$t/good" "$t/q.sh" 2>&1); rc=$?
 check "--quit: Escape quits clean, exit 0" '(( rc == 0 )) && grep -q "quit clean" <<<"$out"'
 out=$("$run" --image "$img" --minutes 3 "$t/good" "$t/noq.sh" 2>&1); rc=$?
 check "--quit: a key that does not quit fails" '(( rc == 1 )) && grep -q "still running" <<<"$out"'
+printf 'godot-smoke --godot 9.9; [[ $? == 2 ]] && echo NOPIN-OK; godot-smoke --godot 4.7.1 --keys "Right Escape" --quit\n' > "$t/pin.sh"
+out=$("$run" --image "$img" --minutes 3 "$t/good" "$t/pin.sh" 2>&1); rc=$?
+check "--godot 4.7.1: the official build, quits clean" '(( rc == 0 )) && grep -q "4.7.1.stable.official" <<<"$out" && grep -q "quit clean" <<<"$out"'
+check "--godot 9.9: not in the image, exit 2" 'grep -q NOPIN-OK <<<"$out"'
 printf 'curl -m5 -sI https://example.com >/dev/null && echo NET-OPEN; cat /dev/vdc >/dev/null 2>&1 && echo VDC-READ; echo started; sleep 600\n' > "$t/probe.sh"
 out=$("$run" --image "$img" --minutes 1 "$t/good" "$t/probe.sh" 2>&1); rc=$?
 check "no network, result disk unreadable" 'grep -q started <<<"$out" && ! grep -qE "NET-OPEN|VDC-READ" <<<"$out"'

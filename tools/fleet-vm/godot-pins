@@ -1,0 +1,3 @@
+# Official Godot release binaries baked into the fleet 97 guest as /opt/godot/VERSION/godot (godot-smoke --godot VERSION).
+# VERSION SHA512 of Godot_vVERSION-stable_linux.x86_64.zip, from that release's SHA512-SUMS.txt. 4.7.1: dungeon-smash GODOT_PIN (orchestrator 2026-12-23).
+4.7.1 4ccdab7a48eeccbe8819a2fc1f6262f8d72065d98601bcb3743fcbd7ebd39f373758a788ee3293a05ec5b2c48538266c437404312e372225cd2df273945a2de9

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # tools/fleet-vm/image OUTDIR: build the fleet 97 guest image without root: Arch base + godot, Xvfb, xdotool,
-# imagemagick, mesa (llvmpipe/lavapipe), the boot-time job runner and godot-smoke. It runs guest-build.sh inside
+# imagemagick, mesa (llvmpipe/lavapipe), the boot-time job runner, godot-smoke and ./godot-pins' official godot builds
+# (fetched here, sha512-checked, before the VM starts). It runs guest-build.sh inside
 # sandbox-vm --net (the verified live ISO), served from a loopback port only to that VM. OUTDIR gets image.raw,
 # vmlinuz, initramfs.img, packages.txt and build.log; ./run boots them. ~5 min, ~1 GB of downloads.
 set -euo pipefail
@@ -8,7 +9,11 @@ out=${1:?usage: image OUTDIR}; here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$out"; out=$(realpath "$out")
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/fleet-vm-image.XXXXXX"); hp=
 trap '[[ -n $hp ]] && kill $hp 2>/dev/null; rm -rf "$tmp"' EXIT
-mkdir "$tmp/srv"; cp "$here"/{guest-build.sh,runner,godot-smoke} "$tmp/srv/"
+mkdir "$tmp/srv"; cp "$here"/{guest-build.sh,runner,godot-smoke,godot-pins} "$tmp/srv/"
+grep -v '^#' "$here/godot-pins" | while read -r v sum; do
+  curl -fsSL --retry 3 -o "$tmp/srv/godot-$v.zip" "https://github.com/godotengine/godot/releases/download/$v-stable/Godot_v$v-stable_linux.x86_64.zip"
+  echo "$sum  $tmp/srv/godot-$v.zip" | sha512sum -c --quiet || { echo "image: godot $v: sha512 mismatch" >&2; exit 1; }
+done
 truncate -s 6G "$tmp/image.raw"; truncate -s 1G "$tmp/res.raw"
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 python3 -m http.server -b 127.0.0.1 -d "$tmp/srv" "$port" >/dev/null 2>&1 & hp=$!
