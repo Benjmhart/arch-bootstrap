@@ -1176,7 +1176,7 @@ ${want##*$'\n'}"
 # mirrorlist proves it.
 synced_since_pin() {
   local last
-  last=$(grep -F "[PACMAN] Running 'pacman -Suu --needed --noconfirm" /var/log/pacman.log 2>/dev/null | tail -1 | cut -d']' -f1 | tr -d '[')
+  last=$(grep -F "[PACMAN] Running 'pacman -Suu --needed --noconfirm" /var/log/pacman.log 2>/dev/null | tail -1 | cut -d']' -f1 | tr -d '[') || true
   [[ -n $last ]] || return 1
   (( $(date -d "$last" +%s) > $(stat -c %Y /etc/pacman.d/mirrorlist) ))
 }
@@ -1188,7 +1188,7 @@ synced_since_pin() {
 # takes effect on the next fleet push.
 hold_in_pacman_conf() {
   local f=/etc/pacman.d/fleet-holds.conf want tmp pkgs
-  pkgs=$(tr , '\n' <<<"$1" | awk 'NF && !seen[$0]++' | paste -sd' ')   # a package can be in both hold lists
+  pkgs=$(tr , '\n' <<<"$1" | awk 'NF && !seen[$0]++' | paste -sd' ') || true   # a package can be in both hold lists
   want="# Managed by arch-bootstrap: packages held back on this machine (arch-bootstrap holds + ~/.config/fleet/hold).
 ${pkgs:+IgnorePkg = $pkgs}"
   grep -qxF "Include = $f" /etc/pacman.conf ||
@@ -1232,7 +1232,7 @@ ensure_root_space() {
   if (( free >= ROOT_MIN_FREE_GB )); then ok "/ has ${free}G free"; return 0; fi
   warn "/ has ${free}G free (want ${ROOT_MIN_FREE_GB}G): clearing old packages from pacman's cache"
   if have paccache; then run sudo paccache -rqk1 || true; run sudo paccache -rquk0 || true; fi
-  free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+  free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9) || true
   if (( free >= ROOT_MIN_FREE_GB )); then did "/ now has ${free}G free"; return 0; fi
   (( DRY_RUN )) && return 0   # nothing was cleared, so a dry run cannot tell
   warn "/ still has only ${free}G free -- nothing installed. Look with: sudo du -xh --max-depth=2 / | sort -h | tail"
@@ -1277,7 +1277,7 @@ remove_debug_packages() {
 ROOT_SMALL_GB=${ROOT_SMALL_GB:-64}
 pacman_cache_on_home() {
   local f=/etc/pacman.d/fleet-cache.conf dir=/home/pacman-cache old=/var/cache/pacman/pkg size
-  size=$(df --output=size -BG / | tail -1 | tr -dc 0-9)
+  size=$(df --output=size -BG / | tail -1 | tr -dc 0-9) || true
   if (( size >= ROOT_SMALL_GB )) || ! mountpoint -q /home; then ok "pacman cache stays on / (${size}G root)"; return 0; fi
   (( DRY_RUN )) || run sudo install -d -m 755 "$dir" || return 1
   if put_etc_file "$f" "# Managed by arch-bootstrap (pacman_cache_on_home): / is under ${ROOT_SMALL_GB}G, so the package cache is on /home.
@@ -1740,7 +1740,7 @@ aur_build_pinned() {
   done
   if (( have_name )); then run sudo pacman -U --noconfirm "${pkgs[@]}" || rc=1; else warn "$name: its build made no $name package"; rc=1; fi
   if [[ $name == espanso-x11 ]] && (( ! rc )); then
-    f=$(printf '%s\n' "${files[@]}" | grep '/espanso-wayland-[0-9]')
+    f=$(printf '%s\n' "${files[@]}" | grep '/espanso-wayland-[0-9]') || true
     espanso_wayland_install "$f" "$ver" || rc=1
   fi
   # A kept build linked against a library this archive dropped installs fine and still cannot run (fleet 39, 2026-12-19)
@@ -1860,7 +1860,7 @@ stage_aur() {
 
   # A machine whose espanso-x11 was already at its pin never went through the copy above: build once more for it.
   if [[ " ${want[*]} " == *" espanso-x11 "* ]] && (( ! DRY_RUN )); then
-    ver=$(pacman -Q espanso-x11 2>/dev/null | cut -d' ' -f2)
+    ver=$(pacman -Q espanso-x11 2>/dev/null | cut -d' ' -f2) || true
     if [[ $(cat "$ESPANSO_WL/version" 2>/dev/null) != "$ver" || $(getcap "$ESPANSO_WL/espanso" 2>/dev/null) != *cap_dac_override* ]]; then
       read -r _ pin base _ < <(grep -m1 '^espanso-x11 ' "$SCRIPT_DIR/pkglist-aur.txt")
       aur_build_pinned espanso-x11 "$pin" "$base" "$ver" || return 1
@@ -2132,7 +2132,7 @@ install_herdr_integrations() {
   # Only the hosts Ben works at (micro, beast-arch, carbon); media-center and surfboard are viewed, not viewers.
   if have herdr && [[ " ${HERDR_VIEWERS:-micro beast-arch carbon} " == *" $(uname -n) "* ]]; then
     local m saved
-    saved=$(herdr machine list 2>/dev/null | awk '{print $3}')
+    saved=$(herdr machine list 2>/dev/null | awk '{print $3}') || true
     for m in ${HERDR_MACHINES:-beast-arch carbon media-center surfboard}; do
       [[ $m == "$(uname -n)" ]] && continue
       if grep -qxF "$m" <<<"$saved"; then
@@ -2201,7 +2201,7 @@ install_tui_plugins() {
   local op ev
   for op in $(pgrep -u "$USER" -f '[o]ldinout.py daemon'); do
     [[ -x $HOME/.local/bin/herdr-inandout ]] || break
-    ev=$(tr '\0' '\n' < "/proc/$op/environ" | grep -E '^(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|SWAYSOCK|XDG_RUNTIME_DIR)=' | tr '\n' ' ')
+    ev=$(tr '\0' '\n' < "/proc/$op/environ" | grep -E '^(DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|SWAYSOCK|XDG_RUNTIME_DIR)=' | tr '\n' ' ') || true
     kill "$op" && env $ev setsid -f "$HOME/.local/bin/herdr-inandout" >/dev/null 2>&1 </dev/null \
       && did "herdr-inandout daemon started (was herdr-oldinout)"
   done
@@ -5921,7 +5921,7 @@ setup_condor() {
   if curl -fsSL -o "$g/key" $CONDOR_URL/repo/keys/HTCondor-26.0-Key && curl -fsSL -o "$g/sums.gpg" $CONDOR_URL/tarball/26.0/current/sha256sum.txt.gpg &&
      GNUPGHOME=$g gpg -q --import "$g/key" 2>/dev/null &&
      GNUPGHOME=$g gpg --status-fd 1 -o "$g/sums" -d "$g/sums.gpg" 2>/dev/null | grep -q "VALIDSIG $CONDOR_FPR "; then
-    sum=$(grep ' condor-[0-9.]*-x86_64_AlmaLinux10-stripped.tar.gz$' "$g/sums" | cut -d' ' -f1)
+    sum=$(grep ' condor-[0-9.]*-x86_64_AlmaLinux10-stripped.tar.gz$' "$g/sums" | cut -d' ' -f1) || true
   else warn "HTCondor: the checksums are not signed by $CONDOR_FPR (or the download failed): skipped"; rm -rf "$g"; return 0; fi
   rm -rf "$g"
   echo "$sum  $c/condor.tgz" | sha256sum -c --quiet 2>/dev/null ||
@@ -6007,7 +6007,7 @@ setup_nomad() {
   have nomad || return 0
   [[ -n $NOMAD_SERVERS ]] || { warn "nomad is installed but NOMAD_SERVERS is empty: not configured"; return 0; }
   local ts s list= server=false n=0 lan= changed=0
-  ts=$(tailscale ip -4 2>/dev/null | head -1)
+  ts=$(tailscale ip -4 2>/dev/null | head -1) || true
   [[ -n $ts ]] || { warn "nomad: no tailnet address yet -- not set up"; return 0; }
   for s in $NOMAD_SERVERS; do list+="\"$s\", "; n=$((n + 1)); [[ $s == "$ts" ]] && server=true; done
   local nd=$SECRETS_DIR/nomad h f; h=$(uname -n)
@@ -6718,7 +6718,7 @@ ReadOnlyPaths=${ro# }" "castiron sandbox: video folders writable, the rest read-
       top=${top%/}; [[ " $ro_dirs " == *" ${top##*/} "* ]] || tops+=("$top")
     done
     (( ${#tops[@]} )) || continue
-    n=$(find "${tops[@]}" -type d ! -exec sh -c "$lacks" _ {} \; -print | wc -l)
+    n=$(find "${tops[@]}" -type d ! -exec sh -c "$lacks" _ {} \; -print | wc -l) || true
     (( n )) || { ok "castiron may write in $r's ${#tops[@]} video folders"; continue; }
     find "${tops[@]}" -type d ! -exec sh -c "$lacks" _ {} \; -print0 | run sudo xargs -0 -r setfacl -m u:castiron:rwx,d:u:castiron:rwx \
       && did "castiron may write in $r's video folders ($n folders given the ACL)" || warn "castiron: ACL on $r's video folders failed"
@@ -6932,9 +6932,9 @@ setup_opensnitch() {
 setup_adguardhome() {
   pacman -Qq adguardhome >/dev/null 2>&1 || return 0
   local d=/var/lib/adguardhome f=/var/lib/adguardhome/AdGuardHome.yaml dev lan ts tmp
-  dev=$(ip route show default | awk '{print $5; exit}')
-  lan=$(ip -4 -o addr show dev "$dev" 2>/dev/null | awk '{print $4; exit}'); lan=${lan%/*}
-  ts=$(tailscale ip -4 2>/dev/null | head -1)
+  dev=$(ip route show default | awk '{print $5; exit}') || true
+  lan=$(ip -4 -o addr show dev "$dev" 2>/dev/null | awk '{print $4; exit}') || true; lan=${lan%/*}
+  ts=$(tailscale ip -4 2>/dev/null | head -1) || true
   [[ -n $lan && -n $ts ]] || { warn "adguardhome: no LAN ($dev) or tailnet address yet -- not set up"; return 0; }
   # DNS_VIP (setup_dns_vip) is bound too, before keepalived brings it here: ip_nonlocal_bind allows that.
   local bind="    - $lan"$'\n'"    - $ts"
@@ -6981,7 +6981,7 @@ setup_dns_vip() {
   [[ -n ${DNS_VIP_PRIORITY:-} && -n ${DNS_VIP:-} ]] || return 0
   pacman -Qq keepalived adguardhome >/dev/null 2>&1 || { warn "dns: keepalived or adguardhome not installed (pkglist-profile-dns.txt)"; return 0; }
   local dev changed=0
-  dev=$(ip route show default | awk '{print $5; exit}')
+  dev=$(ip route show default | awk '{print $5; exit}') || true
   [[ -n $dev ]] || { warn "dns: no default route -- keepalived not set up"; return 0; }
   put_etc_file /etc/sysctl.d/60-dns-vip.conf '# Written by arch-bootstrap (setup_dns_vip): AdGuard Home binds DNS_VIP before keepalived brings it here.
 net.ipv4.ip_nonlocal_bind = 1' "dns: nonlocal bind for DNS_VIP" && run sudo sysctl -q -p /etc/sysctl.d/60-dns-vip.conf

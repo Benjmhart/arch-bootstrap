@@ -35,8 +35,21 @@ while IFS= read -r l; do
 done < <(grp "$(dirname "$f")"/condor/*.sh)
 pg=$(mktemp); printf '{\n  echo a\n  [ x = y ] && echo b\n} | put f && changed=1\n' > "$pg"
 [[ -n $(grp "$pg") ]] || { echo "FAIL  the group scan no longer sees a planted case"; bad=$((bad+1)); }; rm -f "$pg"
+# `x=$(a | b)` in bootstrap.sh runs under set -euo pipefail: a first command that finds nothing (grep, tail on a missing
+# file, tailscale down) ends the whole stage before the next line's `[[ -n $x ]] || warn`. Micro's verify stopped that
+# way at two fpushes on 2026-12-22 (fleet-drift report not written yet). End such a line in `|| true` (or `|| { ...; }`).
+# Heredoc bodies are skipped (embedded scripts run their own shell); a line that must stay bare says `pipefail-ok`.
+pf() { awk '{ if (hd != "") { if ($0 ~ "^[[:space:]]*" hd "[[:space:]]*$") hd=""; next } }
+  { if (match($0, /<<-?'"'"'?"?[A-Za-z_]+'"'"'?"?/) && $0 !~ /<<</) { w=substr($0, RSTART, RLENGTH); gsub(/[<'"'"'"-]/, "", w); hd=w }
+    if ($0 ~ /^[[:space:]]+(local )?[A-Za-z_][A-Za-z0-9_]*=\$\([^)]*[^|]\|[^|]/ && $0 !~ /\|\||\\$|pipefail-ok/) printf "%d: %s\n", NR, substr($0, 1, 120) }' "$@"; }
+while IFS= read -r l; do
+  [[ -z $l ]] && continue
+  echo "FAIL  bootstrap.sh: an unguarded pipeline assignment under pipefail: $l"; bad=$((bad+1))
+done < <(pf "$f")
+pp=$(mktemp); printf 'x() {\n  v=$(grep a /nope | head -1)\n  w=$(grep a /nope | head -1) || true\n  cat <<EOF\n  u=$(a | b)\nEOF\n}\n' > "$pp"
+[[ $(pf "$pp") == "2: "* && $(pf "$pp" | wc -l) == 1 ]] || { echo "FAIL  the pipefail scan no longer sees a planted case"; bad=$((bad+1)); }; rm -f "$pp"
 # The check itself: a planted case must be caught.
 planted=$(printf 'x() {\n  run a && did b\n}\n' | awk '/^[a-z_][a-z0-9_]*\(\) *\{/{fn=1;next} fn&&/^}/{print last;fn=0;next} fn{last=$0}')
 [[ $planted == *"&&"* ]] || { echo "FAIL  the scan no longer sees a planted case"; bad=$((bad+1)); }
 (( bad )) && exit 1
-echo "pass  no function ends on an unguarded && list (predicates allowed: $OK); no bare pkill/pgrep in fleet-apply; no piped { } group in condor/ ends on one"
+echo "pass  no function ends on an unguarded && list (predicates allowed: $OK); no bare pkill/pgrep in fleet-apply; no piped { } group in condor/ ends on one; no unguarded pipeline assignment"
