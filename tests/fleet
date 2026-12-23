@@ -777,4 +777,9 @@ out=$(PATH="$C/bin:$PATH" FLEET_CLOUD_CONDOR=$C/cc fleet cloud 2>&1); rc=$?
 check "fleet cloud: az1 set up; offline gc1 and untagged carbon not"  '(( rc == 0 )) && [[ $(cat "$C/cc.ran") == "setup az1" ]] && grep -q "cloud node az1: condor/ci at this snapshot" <<<"$out"'
 out=$(PATH="$C/bin:$PATH" FLEET_CLOUD_CONDOR=$C/cc CC_FAIL=1 fleet cloud 2>&1); rc=$?
 check "...a failed setup: ATTENTION, not a failure"  '(( rc == 0 )) && grep -q "ATTENTION: cloud node az1: cloud-condor setup failed" <<<"$out"'
+# ================= record_deploy: once per run (2026-12-23: `fleet after` again recorded the 12:24 fpush twice)
+R=$t/rec; mkdir -p "$R"
+out=$(STATE=$R HOME=$R bash -c 'source <(sed -n "/^record_deploy() {/,/^}/p" "$1"); declare -A result=([h1]=ok)
+  record_deploy fpush 2026-12-23T12:24:05 a d s; record_deploy fpush 2026-12-23T12:24:05 a d s; record_deploy fpush 2026-12-23T13:00:00 a d s' _ "$root/tools/fleet" 2>&1)
+check "record_deploy: a second record of the same run is dropped, a new run is kept"  '[[ $(grep -c "" "$R/deploys.jsonl") == 2 ]]'
 echo; echo "$pass passed, $fail failed"; (( fail == 0 ))

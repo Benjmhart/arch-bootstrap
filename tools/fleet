@@ -1458,6 +1458,8 @@ net_wait() { local i; for i in {1..30}; do getent hosts github.com >/dev/null &&
 # "every time ... the script doesn't finish successfully it's a failure" (before 2026-12-10 those lines were added by hand).
 record_deploy() {  # record_deploy <kind> <started> <ab> <dot> <sec> [why: stopped before any apply]
   local h hosts_json='{}' ok=true
+  # once per run: `fleet after` run again by hand recorded the 12-23 12:24 fpush twice (dora counts each line)
+  grep -qF "\"kind\":\"$1\",\"started\":\"$2\"" "$STATE/deploys.jsonl" 2>/dev/null && return 0
   [[ -n ${6:-} ]] && ok=false
   for h in "${!result[@]}"; do
     hosts_json=$(jq -c --arg h "$h" --arg r "${result[$h]}" '. + {($h): $r}' <<<"$hosts_json")
