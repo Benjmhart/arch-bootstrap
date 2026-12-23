@@ -1071,6 +1071,17 @@ echo "oio=$(pgrep -f "[i]nandout.py daemon" >/dev/null && echo 1 || echo 0)"
 echo "xss=$(pgrep -x xss-lock >/dev/null && echo 1 || echo 0)"   # the screen lock (fleet 36: broke silently for two days)
 echo "broken=$(for f in /usr/lib/security/pam_unix.so /usr/lib/ssh/sshd-session /usr/bin/sudo /usr/bin/pacman; do ldd "$f" 2>/dev/null | grep -q "not found" && printf "%s " "${f##*/}"; done)"
 echo "free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)"'
+# cloud_nodes: every online tag:ci node (az1, gc1) gets this snapshot's condor/ci files by `cloud-condor setup` (4 s
+# when nothing changed). They take no fpush apply, so a condor/ or ci/ fix sat until an agent asked micro by hand
+# (2026-12-23: bffdde4 and d443b44, castiron CI waiting on it). Informs, never fails the push.
+cloud_nodes() {
+  local n
+  for n in $(tailscale status --json 2>/dev/null | jq -r '.Peer // {} | .[] | select(.Online and ((.Tags // []) | index("tag:ci"))) | .HostName' 2>/dev/null); do
+    if "${FLEET_CLOUD_CONDOR:-$here/cloud-condor}" setup "$n" >/dev/null 2>&1; then echo "cloud node $n: condor/ci at this snapshot"
+    else attn "cloud node $n: cloud-condor setup failed (run it by hand: cloud-condor setup $n)"; fi
+  done
+}
+
 verify() {
   REBOOT_HOSTS=() NO_REBOOT=()   # for reboot_offer: kernel waiting for a reboot / verify says do not reboot
   local h k v a="" d="" s="" out probe bad=0 up=0; local -a notes=(); local -A P=() herdrs=() plug=()
@@ -1650,6 +1661,7 @@ after)   # fleet push's last steps (reports, verify, nomad, the table), from the
   repos_report
   attention_report
   verify || true   # each machine as it is now (fleet 35); informs, never changes the push's result
+  [[ -n ${stages[*]:-} ]] || cloud_nodes
   [[ -n ${stages[*]:-} ]] || jobs_waiting   # the jobs deploy with `fleet jobs` (fjobs), not here
   stamp end; table "fleet push: arch-bootstrap ${ab:0:7}  dotfiles ${dot:0:7}  secrets ${sec:0:7}"; rc=$?
   [[ ${stages[*]:-} ]] || record_deploy fpush "$started" "$ab" "$dot" "$sec"   # a partial push (stages, keys) isn't a deploy
@@ -1760,6 +1772,7 @@ stick)
   ;;
 verify) verify ;;
 checks) after_checks ;;
+cloud) cloud_nodes ;;   # what fpush runs after the apply, by hand
 nomad) nomad_jobs "$@" ;;
 jobs)   # fjobs: micro's checkout's job files (fpush brought them, the canary smoked them) onto the cluster
   exec 3<"$IN" || die "no terminal ($IN)"

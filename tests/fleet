@@ -769,4 +769,12 @@ out=$(fleet checks 2>&1)
 check "fleet checks: pass reported and dropped, failure kept"  'grep -q "ok .*self: passes" <<<"$out" && grep -q "self: fails: not yet" <<<"$out" && [[ $(cat "$H/.local/state/fleet/after-fpush") == $'"'"'self\tfails\tfalse'"'"' ]] && grep -q " ok self: passes" "$H/.local/state/fleet/after-fpush.log"'
 # ================= memory oversubscription is off (Ben 2026-12-17): memory_max would be ignored, so no job may use it
 check "no nomad job uses memory_max"  '! grep -rq "^[^#]*memory_max" "$root/infra/nomad/jobs"'
+# ================= fleet cloud (fpush's after step): setup on online tag:ci nodes only; a failure informs (2026-12-23)
+C=$t/cloud; mkdir -p "$C/bin"
+printf '%s\n' '#!/bin/sh' 'echo '"'"'{"Peer":{"a":{"HostName":"az1","Online":true,"Tags":["tag:ci"]},"b":{"HostName":"gc1","Online":false,"Tags":["tag:ci"]},"c":{"HostName":"carbon","Online":true}}}'"'" > "$C/bin/tailscale"
+printf '%s\n' '#!/bin/sh' 'echo "$@" >> "$0.ran"; [ "$2" != az1 ] || [ -z "$CC_FAIL" ]' > "$C/cc"; chmod +x "$C/bin/tailscale" "$C/cc"
+out=$(PATH="$C/bin:$PATH" FLEET_CLOUD_CONDOR=$C/cc fleet cloud 2>&1); rc=$?
+check "fleet cloud: az1 set up; offline gc1 and untagged carbon not"  '(( rc == 0 )) && [[ $(cat "$C/cc.ran") == "setup az1" ]] && grep -q "cloud node az1: condor/ci at this snapshot" <<<"$out"'
+out=$(PATH="$C/bin:$PATH" FLEET_CLOUD_CONDOR=$C/cc CC_FAIL=1 fleet cloud 2>&1); rc=$?
+check "...a failed setup: ATTENTION, not a failure"  '(( rc == 0 )) && grep -q "ATTENTION: cloud node az1: cloud-condor setup failed" <<<"$out"'
 echo; echo "$pass passed, $fail failed"; (( fail == 0 ))
