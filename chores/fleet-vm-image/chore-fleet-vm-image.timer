@@ -1,0 +1,10 @@
+[Unit]
+Description=Monthly: rebuild the fleet-run --vm guest image, test it, copy it to the FleetVM hosts (arch-bootstrap chores/fleet-vm-image)
+
+[Timer]
+OnCalendar=*-*-01 04:30
+Persistent=true
+Unit=chore@fleet-vm-image.service
+
+[Install]
+WantedBy=timers.target
