@@ -123,6 +123,18 @@ if [ "$role" != submit ]; then
       rpm -q rpmfusion-free-release >/dev/null 2>&1 || dnf install -y -q "https://mirrors.rpmfusion.org/free/el/rpmfusion-free-release-$(rpm -E %rhel).noarch.rpm" >/dev/null || said "cloud: FAILED RPM Fusion release"
       dnf install -y -q ffmpeg >/dev/null && said "cloud: ffmpeg (RPM Fusion)" || said "cloud: FAILED dnf install ffmpeg"
     fi
+    # bwrap with --overlay-src (ci-sandbox's ~ci overlay; bubblewrap 0.11+): EL10 ships 0.10.0, so upstream's release,
+    # pinned and checked, built into /usr/local/bin, which ci-sandbox prefers (fleet-run 16811 on az1, 2026-12-23)
+    bv=0.13.1 bsum=0e85c8702248b8dd64144f594147553650cdd0e4c951690345faace79c217c4d
+    if [ "$(/usr/local/bin/bwrap --version 2>/dev/null)" != "bubblewrap $bv" ]; then
+      t=$(mktemp -d)
+      { rpm -q meson ninja-build libcap-devel >/dev/null 2>&1 || dnf install -y -q meson ninja-build libcap-devel >/dev/null; } &&
+        curl -fsSL -o "$t/b.tar.xz" "https://github.com/containers/bubblewrap/releases/download/v$bv/bubblewrap-$bv.tar.xz" &&
+        echo "$bsum  $t/b.tar.xz" | sha256sum -c --quiet && tar -C "$t" -xf "$t/b.tar.xz" &&
+        (cd "$t/bubblewrap-$bv" && meson setup _b -Dselinux=disabled -Dman=disabled -Dtests=false >/dev/null && ninja -C _b >/dev/null) &&
+        install -m 755 "$t/bubblewrap-$bv/_b/bwrap" /usr/local/bin/bwrap && said "cloud: bwrap $bv" || said "cloud: bwrap $bv FAILED (deps, download, checksum or build)"
+      rm -rf "$t"
+    fi
     mv=2026.12.10 msum=9de5b9bcd0b7e06762581ec0294a6b3bca49da30833a63256287a6ef87572470
     if [ "$(/usr/local/bin/mise --version 2>/dev/null | cut -d' ' -f1)" != "$mv" ]; then
       t=$(mktemp)

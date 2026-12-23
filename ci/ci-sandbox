@@ -19,6 +19,11 @@ while [ $# -gt 0 ] && [ "$1" != -- ]; do rw+=(--bind "$1" "$1"); shift; done
 [ "${1:-}" = -- ] && shift
 [ $# -gt 0 ] || { echo "usage: ci-sandbox SCRATCH [RWDIR...] -- CMD..." >&2; exit 2; }
 command -v pasta >/dev/null || { echo "ci-sandbox: no pasta (passt): not running a CI job unsandboxed" >&2; exit 1; }
+# nft by full path: AlmaLinux (az1) has it in /usr/sbin, off a job user's PATH (fleet-run 16811 2026-12-23: "nft: command
+# not found", every job refused)
+# bwrap: /usr/local/bin's first, where condor/setup.sh builds one with --overlay-src on a cloud node (EL10 has 0.10)
+bwrap=$(command -v /usr/local/bin/bwrap || command -v bwrap) || { echo "ci-sandbox: no bwrap: not running a CI job unsandboxed" >&2; exit 1; }
+nft=$(PATH=$PATH:/usr/sbin:/sbin command -v nft) || { echo "ci-sandbox: no nft: not running a CI job unsandboxed" >&2; exit 1; }
 # The host's real upstream: resolved's list where it runs, else /etc/resolv.conf itself (surfboard: no resolved,
 # tailscale writes it). Not a bare awk on resolved's file: a missing file is awk rc 2, and set -e ended every CI job
 # on surfboard in 1 s with exit 2 (2026-12-18 18:50-21:51, ~40 dungeon-smash jobs). And the job's resolv.conf goes over
@@ -38,8 +43,8 @@ mkdir -p "$scratch/.home-upper" "$scratch/.home-work" "$scratch/.tmp"
 links=(); for l in /bin /sbin /lib /lib64; do [ -L "$l" ] && links+=(--symlink "$(readlink "$l")" "$l"); done
 hide=(); for d in /etc/ci-condor "$HOME/ci-condor"; do [ -e "$d" ] && hide+=(--tmpfs "$d"); done
 exec pasta --config-net --no-map-gw -q --dns-forward 169.254.1.53 ${up:+--dns-host "$up"} -t none -u none -U none -T none \
-  -- sh -c 'printf %s "$1" | nft -f - || exit 1; shift; exec "$@"' sh "$rules" \
-  bwrap --unshare-all --share-net --die-with-parent --new-session \
+  -- sh -c 'printf %s "$2" | "$1" -f - || exit 1; shift 2; exec "$@"' sh "$nft" "$rules" \
+  "$bwrap" --unshare-all --share-net --die-with-parent --new-session \
   --ro-bind /usr /usr "${links[@]}" \
   --ro-bind /etc /etc --ro-bind "$scratch/.resolv.conf" "$(readlink -f /etc/resolv.conf)" --ro-bind-try /opt /opt \
   --proc /proc --dev /dev --ro-bind /sys /sys --tmpfs /dev/shm --bind "$scratch/.tmp" /tmp \
