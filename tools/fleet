@@ -979,7 +979,7 @@ nomad_jobs() {
     [[ -e $f ]] || continue
     if [[ $skip == *" $(basename "$f" .nomad.hcl) "* ]]; then
       printf '%-18s ⚠️  not deployed: its smoke test failed in the canary (log on %s); the running version stays\n' \
-        "$(basename "$f" .nomad.hcl)" "${FLEET_CANARY_HOST:-beast-arch}"; continue; fi
+        "$(basename "$f" .nomad.hcl)" "${FLEET_CANARY_HOST:-beast-arch}"; NOMAD_HELD+="$(basename "$f" .nomad.hcl) "; continue; fi
     if ! j=$(jq -Rs '{JobHCL: ., Canonicalize: true}' "$f" | nq jobs/parse x) || ! id=$(jq -er .ID <<<"$j" 2>/dev/null); then
       msg="$(basename "$f" .nomad.hcl) does not parse: $(head -c 200 <<<"$j")"
       if [[ $mode == check ]]; then OPS_WARN+=("nomad: $msg -- fpush will not submit it"); attn "${OPS_WARN[-1]}"
@@ -1804,6 +1804,8 @@ jobs)   # fjobs: micro's checkout's job files (fpush brought them, the canary sm
     else
       base=$(cat "$NOMAD_DONE")
       gitr ab diff --quiet "$base" "$ab" -- infra/nomad/jobs && { echo "no job changes since ${base:0:7}"; exit 0; }
+      # a job held back by its canary smoke at this head: tried again at the next head (fpush), not every 20 min
+      [[ $(cat "$STATE/nomad-held" 2>/dev/null) == "$ab" ]] && { echo "held at ${ab:0:7} (canary smoke): next head"; exit 0; }
       nn=$(new_nodes "$base" "$ab"); [[ -z $nn ]] || why="job changes since ${base:0:7} may add tailnet node(s) $nn (Tailnet Lock: your signature)"
     fi
     if [[ -n $why ]]; then
@@ -1818,9 +1820,18 @@ jobs)   # fjobs: micro's checkout's job files (fpush brought them, the canary sm
     sudo_login || die "sudo (needed to sign $SIGN_OK)"
     sudo_keepalive   # the ticket lives through the deployments, to the signing at the end
   fi
-  declare -A result
+  declare -A result; NOMAD_HELD=
   if nomad_jobs; then result[nomad]=ok; else result[nomad]="job deploy failed (above)"; fi
   record_deploy nomad "$started" "$ab" "" ""
+  # A job held by its canary smoke keeps the old head in nomad-deployed, so fjobs-auto deploys it at the next head whose
+  # canary passed it (2026-12-23: cal held, nomad-deployed said efcbb5c, so it would never have been retried).
+  if [[ ${result[nomad]} == ok && -n $NOMAD_HELD ]]; then echo "$ab" > "$STATE/nomad-held"
+    echo "nomad: held at their running version: ${NOMAD_HELD% } -- tried again at the next head"
+    [[ -n $base ]] && gitr ab cat-file -e "$base^{commit}" 2>/dev/null && echo "$base" > "$NOMAD_DONE"
+    [[ -n $auto ]] && exit 0
+    _OPS_ATTN= finish "FJOBS OK but ${NOMAD_HELD% } held -- the rest of the cluster runs ${ab:0:7}'s jobs"; exit 0
+  fi
+  rm -f "$STATE/nomad-held"
   if [[ -n $auto && ${result[nomad]} == ok ]]; then echo "$ab" > "$NOMAD_DONE"
     lk=$(tailscale lock status --json 2>/dev/null | jq -r '.FilteredPeers[]?.DNSName // empty' | cut -d. -f1 | xargs)
     [[ -z $lk ]] || { echo "jobs of ${ab:0:7} deployed, but locked out of the tailnet now: $lk (fleet sign NAME)"; exit 75; }

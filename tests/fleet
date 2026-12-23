@@ -748,6 +748,19 @@ check "...said once per head"  '(( rc == 0 )) && grep -q "said already" <<<"$out
 rm -f "$H/.local/state/fleet/nomad-deployed" "$H/.local/state/fleet/fjobs-auto-said"; out=$(fa); rc=$?
 check "...no fjobs recorded yet: 75, nothing submitted"  '(( rc == 75 )) && grep -q "no fjobs recorded yet" <<<"$out" && [[ ! -e $N/submitted ]]'
 gc rm -q infra/nomad/jobs/newsvc.nomad.hcl; gc commit -qm "newsvc gone"
+# a job its canary smoke held back (2026-12-23, cal): nomad-deployed keeps the old head, retried at the next head only
+fs=$H/.local/state/fleet; git -C "$A" rev-parse HEAD > "$fs/nomad-deployed"; b0=$(cat "$fs/nomad-deployed")
+printf 'job "dflt" {\n  # held\n}\n' > "$A/infra/nomad/jobs/dflt.nomad.hcl"; gc commit -qam "dflt held"; h1=$(git -C "$A" rev-parse HEAD)
+printf 'ADVISORY FAIL dflt: page answered 000\n' > "$t/smoke1.log"; echo "$h1 d t pass $t/smoke1.log" > "$fs/canary"
+rm -f "$N/submitted"; out=$(FLEET_CANARY_HOST=self fa); rc=$?
+check "jobs --auto: smoke-held job: not submitted, old head kept, held head noted"  '(( rc == 0 )) && grep -q "held at their running version: dflt" <<<"$out" && [[ ! -e $N/submitted && $(cat "$fs/nomad-deployed") == "$b0" && $(cat "$fs/nomad-held") == "$h1" ]]'
+out=$(FLEET_CANARY_HOST=self fa); rc=$?
+check "...same head again: not retried"  '(( rc == 0 )) && grep -q "held at ${h1:0:7} (canary smoke)" <<<"$out" && [[ ! -e $N/submitted ]]'
+printf 'job "dflt" {\n  # fixed\n}\n' > "$A/infra/nomad/jobs/dflt.nomad.hcl"; gc commit -qam "dflt fixed"; h2=$(git -C "$A" rev-parse HEAD)
+: > "$t/smoke2.log"; echo "$h2 d t pass $t/smoke2.log" > "$fs/canary"
+out=$(FLEET_CANARY_HOST=self fa); rc=$?
+check "...next head, smoke ok: deployed, its head kept, hold cleared"  '(( rc == 0 )) && grep -qx dflt "$N/submitted" && [[ $(cat "$fs/nomad-deployed") == "$h2" && ! -e $fs/nomad-held ]]'
+rm -f "$fs/canary"
 rm -f "$H/projects/arch-bootstrap/infra/nomad/jobs/dflt.nomad.hcl"
 
 # ================= fleet sign NAME...: only the named locked-out nodes (and NAME-N), never a longer name (2026-12-11)
