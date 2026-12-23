@@ -44,9 +44,15 @@ def commands(tpl, date, empty):
     return ", commands = [ " + ", ".join(run) + " ]"
 
 
+XVFB_HELP = subprocess.run(["Xvfb", "-help"], capture_output=True, text=True).stderr if shutil.which("Xvfb") else ""
+
+
 def pink_span(rc, tpl, width, line, disp):
     """Draws the bar; returns (leftmost, rightmost) column of clock pink, or None when there is none."""
-    x = subprocess.Popen(["Xvfb", f":{disp}", "-screen", "0", f"{width}x200x24", "-nolisten", "tcp"],
+    # Xvfb 26 reports a 1280x1024 RandR output whatever -screen says, and xmobar sizes the bar from it (every host FAILed,
+    # fpush 2026-12-23 13:31): -crtcs gives the output the screen's size. Older Xvfb has no -crtcs.
+    crtc = ["-crtcs", f"1@{width}x200"] if "-crtcs" in XVFB_HELP else []
+    x = subprocess.Popen(["Xvfb", f":{disp}", "-screen", "0", f"{width}x200x24", *crtc, "-nolisten", "tcp"],
                          stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         # Waits, not fixed sleeps: under load (micro at load 8, 2026-12-08 fpush NO-GO) 1 s + 3 s missed the clock, and
