@@ -12,6 +12,9 @@ state=${XDG_STATE_HOME:-$HOME/.local/state}/castiron-pull api=https://api.github
 [[ -s $tok ]] || { echo "no $tok (castiron: Actions read, Deployments read/write)"; exit 75; }
 export GH_TOKEN; GH_TOKEN=$(<"$tok")
 mkdir -p "$state"
+# Never beside an fpush or a bootstrap run: a restart mid-apply fails its verify stage (castiron health, fpush
+# 2026-12-23 17:08: e53f8f1 deployed 17:09, media-center FAILED). The next look, 2 min on, deploys.
+ps -eo args | grep -q '[f]leet-apply\|[b]ootstrap\.sh' && { echo "fleet-apply or bootstrap.sh running here: next look"; exit 0; }
 # A GitHub outage is quiet for an hour (chore-run notifies on the TV); past that it is a failure.
 fail() { echo "$*"; [[ -e $state/failing ]] || touch "$state/failing"
   [[ -n $(find "$state/failing" -mmin +60) ]] && exit 1; exit 0; }
