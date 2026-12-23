@@ -150,6 +150,11 @@ if [ "$role" != submit ]; then
         said "fleetjob: rustup + stable (cloud)" || said "fleetjob: rustup-init FAILED (checksum or download): no Rust here"
       rm -rf "$t"
     fi
+    # --profile minimal has no clippy/rustfmt: bench-desk lint jobs failed "not installed" on az1 (2026-12-23)
+    if [ -x "$fjh/.cargo/bin/rustup" ] && ! runuser -u fleetjob -- env HOME="$fjh" "$fjh/.cargo/bin/rustup" component list --installed 2>/dev/null | grep -q '^rustfmt'; then
+      runuser -u fleetjob -- env HOME="$fjh" "$fjh/.cargo/bin/rustup" -q component add clippy rustfmt >/dev/null 2>&1 &&
+        said "fleetjob: clippy + rustfmt (cloud)" || said "fleetjob: clippy/rustfmt FAILED"
+    fi
   fi
 fi
 
