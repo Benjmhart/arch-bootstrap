@@ -30,6 +30,7 @@
 #            there unrecorded for six days (12-07..12-13)
 #   NOTE     (fleet 39, Ben 2026-12-13) what startx printed yesterday/today (dotfiles' zsh wrapper keeps it); PROBLEM an
 #            xauth lock (~/.Xauthority-c/-l) older than 10 min
+#   PROBLEM  (fleet 39, Ben 2026-12-23) new lines in a Nomad job's logs matching its `# log-fail:` (tools/nomad-logscan)
 #   NEWS     Arch news newer than the fleet's pinned repo-date: manual interventions are announced there, so read
 #            them before the next fpush moves the date (Ben 2026-11-10: "put it in the fleet health report")
 set -uo pipefail
@@ -246,6 +247,9 @@ if [[ $self == micro && -d $sm/.git ]] && git -C "$sm" fetch -q origin 2>/dev/nu
     END { print n+0, m+0 }')
   (( n > 0 && $(date +%s) - m > 86400 )) && echo "PROBLEM fleet: station-maintenance for-micro.md: $n line(s) waiting, the oldest from $(date -d "@$m" '+%F %H:%M'): read them into fleet-control, then ask station-maintenance to clear them"
 fi
+
+# Hosted services' known failure lines (fleet 39, Ben 2026-12-23): each job file's `# log-fail:` in its logs.
+if [[ $self == micro ]]; then echo "== nomad job logs"; "$repo/tools/nomad-logscan"; fi
 
 # Arch news newer than the pinned date of the last approved snapshot (what the fleet runs).
 snaps=${FLEET_SNAPSHOTS:-$HOME/.local/state/fleet/snapshots}

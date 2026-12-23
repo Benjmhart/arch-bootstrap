@@ -58,4 +58,14 @@ r FAKE_ALLOCS='[]' FAKE_EVALS='[{"Status":"blocked","FailedTGAllocs":{"g":{"Node
 check "unplaceable: FAIL"                     '[[ $rc == 1 && $out == "FAIL x: not placed on the smoke node: g"* ]]'
 r FAKE_DOCKER_OK=false FAKE_ALLOCS='[]'
 check "no docker driver: names no job, rc 2"  '[[ $rc == 2 && $out == "FAIL nomad-smoke: no healthy docker driver"* ]]'
+# smoke-http: the page from inside the task's namespace (docker ps/inspect + nsenter stubs)
+printf '# smoke-http: app 3000 /auth/login\njob "x" {}\n' > "$S/h.nomad.hcl"
+printf '#!/bin/sh\ncase "$1" in ps) echo c1 ;; inspect) echo 42 ;; esac\n' > "$S/bin/docker"
+printf '#!/bin/sh\necho "$*" >> %s/ns; echo "${FAKE_HTTP:-200}"\n' "$S" > "$S/bin/nsenter"; chmod +x "$S/bin/"*
+rh() { out=$(env PATH="$S/bin:$PATH" NOMAD_SMOKE_WAIT=2 NOMAD_SMOKE_HTTP_WAIT=2 "$@" bash "$src" "$S/h.nomad.hcl" 2>&1); rc=$?; }
+up="[{\"ID\":\"a1\",\"ClientStatus\":\"running\",\"TaskStates\":{\"app\":$started}}]"
+rh FAKE_ALLOCS="$up"
+check "smoke-http 200: ok, asked in the task's netns" '[[ $rc == 0 && $out == *"app /auth/login answered 200"* ]] && grep -q -- "-t 42 -n curl .*http://127.0.0.1:3000/auth/login" "$S/ns"'
+rh FAKE_ALLOCS="$up" FAKE_HTTP=500
+check "smoke-http 500: FAIL"                  '[[ $rc == 1 && $out == "FAIL h: app http://127.0.0.1:3000/auth/login answered 500"* ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

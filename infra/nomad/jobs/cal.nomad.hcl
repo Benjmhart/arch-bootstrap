@@ -10,6 +10,10 @@
 # the OAuth web client JSON, turns on Google Calendar via seed-app-store; optional smtp_host, smtp_port, smtp_user,
 # smtp_password, email_from turn on booking mail: none set, cal sends no mail at all, 2026-12-23). Data: docker volume cal-postgres; an
 # hourly pg_dump into volume cal-dumps, which service-backup carries (the raw cluster files are not backed up).
+# Known failure lines, scanned daily by tools/nomad-logscan (fleet-health; fleet 39, Ben 2026-12-23):
+# log-fail: SEND_BOOKING_CONFIRMATION_ERROR
+# log-fail: spawn /usr/sbin/sendmail ENOENT
+# smoke-http: cal 3000 /auth/login
 job "cal" {
   datacenters = ["home"]
   constraint {

@@ -7,7 +7,7 @@
 # host path (bind mount) an empty temp dir (/srv/media is media-center's; service-backup must not write the real
 # ~/service-backups), ports dynamic on the default network, periodic dropped (runs once now), each nomadVar path stubbed
 # with "smoke" for every key the templates read, services dropped. So it proves the containers
-# start (image, mounts, driver config), not that the app works: an app exiting on stub secrets is ok. Ports 5646-5648 on 127.0.0.1, nice 19. Prints "ok JOB" / "FAIL JOB: task: why".
+# start (image, mounts, driver config), and a job's `# smoke-http:` page answers; beyond that, not that the app works: an app exiting on stub secrets is ok. Ports 5646-5648 on 127.0.0.1, nice 19. Prints "ok JOB" / "FAIL JOB: task: why".
 # Exit 1 if any FAIL, 2 if the dev agent did not start. Test: tests/nomad-smoke.
 set -uo pipefail
 (( $# )) || { echo "usage: nomad-smoke JOBFILE..." >&2; exit 2; }
@@ -87,6 +87,22 @@ for f in "$@"; do
     sleep 1
   done
   [[ -n $verdict ]] || verdict="FAIL $name: not started after ${WAIT}s ($(curl -sf "$NOMAD_ADDR/v1/job/$id/allocations" | jq -r '[.[] | .TaskStates // {} | to_entries[] | "\(.key)=\(.value.State)"] | join(" ")'))"
+  # `# smoke-http: TASK PORT PATH` in a job file (Ben 2026-12-23 decide, fleet 39: "the canary smoke test checks cal's
+  # health page, not just that its containers started"): that page must answer 200 from inside TASK's network
+  # namespace (nsenter: cal listens on 127.0.0.1 only) within NOMAD_SMOKE_HTTP_WAIT s (first start migrates the db).
+  if [[ $verdict == ok* ]] && read -r ht hp hpath < <(sed -n 's/^# smoke-http: //p' "$f" 2>/dev/null); then
+    code=000 hw=${NOMAD_SMOKE_HTTP_WAIT:-300}
+    for _ in $(seq "$hw"); do
+      for i in $(curl -sf "$NOMAD_ADDR/v1/job/$id/allocations" | jq -r '.[] | select(.ClientStatus == "running") | .ID'); do
+        c=$(docker ps -q --filter "label=com.hashicorp.nomad.alloc_id=$i" --filter "label=com.hashicorp.nomad.task_name=$ht" | sed -n 1p)
+        [[ -n $c ]] && pid=$(docker inspect -f '{{.State.Pid}}' "$c") &&
+          code=$(nsenter -t "$pid" -n curl -s -o /dev/null -m5 -w '%{http_code}' "http://127.0.0.1:$hp$hpath")
+      done
+      [[ $code == 200 ]] && break; sleep 1
+    done
+    [[ $code == 200 ]] && verdict="ok $name (every container started; $ht $hpath answered 200)" ||
+      verdict="FAIL $name: $ht http://127.0.0.1:$hp$hpath answered ${code:-000}, not 200, within ${hw}s"
+  fi
   echo "$verdict"; [[ $verdict == ok* ]] || bad=1
   # job stop does not wait for the client: the containers (and so their volumes) would outlive the agent
   ids=$(curl -sf "$NOMAD_ADDR/v1/job/$id/allocations" | jq -r '.[].ID')

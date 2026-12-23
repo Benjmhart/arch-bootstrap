@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# nomad-logscan [JOBDIR] -- on micro, from fleet-health: each Nomad job's known failure lines in its running allocs'
+# logs (Ben 2026-12-23 decide, fleet 39: "yes, log scan + health page"; cal sent no booking mail for days and no check
+# noticed). A job file names its own: `# log-fail: REGEX` (grep -E, any task, stdout + stderr, the last 256 KiB each).
+# Prints "PROBLEM JOB: N new line(s) matching its log-fail: <the last one>" when an alloc's count grew since the last
+# run (state: ~/.local/state/fleet/nomad-logscan), else nothing. Read-only on the cluster (micro.token, read-logs).
+# Env: NOMAD_LOGSCAN_NQ (a command taking the API path: tests), FLEET_SECRETS, FLEET_STATE. Test: tests/nomad-logscan.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd); dir=${1:-$here/../infra/nomad/jobs}
+SECRETS=${FLEET_SECRETS:-$HOME/secrets}; st=${FLEET_STATE:-$HOME/.local/state/fleet}/nomad-logscan
+if [[ -n ${NOMAD_LOGSCAN_NQ:-} ]]; then nq() { $NOMAD_LOGSCAN_NQ "$1"; }
+else
+  api=
+  for s in $(sed -n 's/^NOMAD_SERVERS="\(.*\)".*/\1/p' "$SECRETS/arch-bootstrap/bootstrap.conf" 2>/dev/null); do
+    curl -sf -m5 --cacert "$SECRETS/nomad/ca.pem" "https://$s:4646/v1/agent/health" >/dev/null && { api=https://$s:4646/v1; break; }
+  done
+  [[ -n $api ]] || { echo "NOTE    fleet: nomad-logscan: no Nomad server answered"; exit 0; }
+  nq() { curl -sf -m30 --cacert "$SECRETS/nomad/ca.pem" -H @<(printf 'X-Nomad-Token: %s\n' "$(< "$SECRETS/nomad/micro.token")") "$api/$1"; }
+fi
+mkdir -p "${st%/*}"; touch "$st"; new=$(mktemp); trap 'rm -f "$new"' EXIT
+for f in "$dir"/*.nomad.hcl; do
+  re=$(sed -n 's/^# log-fail: //p' "$f" | paste -sd'|'); [[ -n $re ]] || continue
+  job=$(basename "$f" .nomad.hcl)
+  for a in $(nq "job/$job/allocations" | jq -r '.[] | select(.ClientStatus == "running") | .ID' 2>/dev/null); do
+    m=$(for t in $(nq "allocation/$a" | jq -r '.TaskStates // {} | keys[]' 2>/dev/null); do
+          for ty in stdout stderr; do nq "client/fs/logs/$a?task=$t&type=$ty&origin=end&offset=262144&plain=true"; done
+        done | grep -aE -- "$re")
+    n=$(grep -c . <<<"$m"); echo "$job $a $n" >> "$new"
+    p=$(awk -v a="$a" '$2 == a { print $3 }' "$st"); p=${p:-0}
+    (( n > p )) && echo "PROBLEM $job: $(( n - p )) new log line(s) matching its log-fail: $(tail -1 <<<"$m" | cut -c1-160)"
+  done
+done
+mv "$new" "$st"; trap - EXIT
