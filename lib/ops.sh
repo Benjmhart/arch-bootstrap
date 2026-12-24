@@ -135,6 +135,7 @@ declare -A SECRET_NAMES=(
   [groq]="Groq API key 'bench free-llm' (beast-arch free-llm workbench, opencode; free tier)"
   [nvidia]="NVIDIA build.nvidia.com API key (beast-arch free-llm workbench, opencode; sign-up credits)"
   [gemini]="Google AI Studio Gemini API key (beast-arch free-llm workbench, opencode; free tier)"
+  [tskey_ci]="Tailscale auth key for a cloud CI node (admin console > Settings > Keys: one-off, pre-approved, tag:ci; tskey-auth-...)"
   [pve]="Proxmox VE bench root password (web UI https://127.0.0.1:8006, user root, realm Linux PAM; beast-arch hermes bench)"
 )
 declare -A _SECRET=()
