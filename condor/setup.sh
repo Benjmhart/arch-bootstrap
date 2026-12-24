@@ -272,6 +272,12 @@ U
 [ "$role" = submit ] || [ -e /etc/systemd/system/ci.slice ] || { put /etc/systemd/system/ci.slice 644 < "$here/../ci/ci.slice" && units=1 || true; }
 [ -n "$deskgb" ] && printf '%s\n' "# Written by arch-bootstrap (condor/setup.sh): the desk's memory, reclaimed last (fleet 79)" \
   "[Slice]" "MemoryLow=${deskgb}G" | put /etc/systemd/system/user.slice.d/50-desk-memory.conf 644 && units=1 || true
+# The desk reserve is shared out by usage (memory_recursiveprot), so the agents' slice took most of it: on 2026-12-24
+# beast-arch's login session (session-N.scope: Xorg, xmonad, browsers) had 4.7G in swap (station-maintenance
+# beast-arch 82). 4G of it goes to each login session first; the prefix drop-in reaches every session-N.scope, and it
+# works only below a user.slice MemoryLow, so it lives here. ssh sessions get it too, up to what they use.
+[ -n "$deskgb" ] && printf '%s\n' "# Written by arch-bootstrap (condor/setup.sh): 4G of the desk reserve for each login session (beast-arch 82)" \
+  "[Scope]" "MemoryLow=$(( deskgb < 4 ? deskgb : 4 ))G" | put /etc/systemd/system/session-.scope.d/50-desk-memory.conf 644 && units=1 || true
 [ -n "$svcgb" ] && printf '%s\n' "# Written by arch-bootstrap (condor/setup.sh): served services' memory, reclaimed last (fleet 79)" \
   "[Slice]" "MemoryLow=${svcgb}G" | put /etc/systemd/system/system.slice.d/50-services-memory.conf 644 && units=1 || true
 # Wants=, not Requires=: systemd passes a restart of a Required unit on, so restarting the desk loop (when desk-busy
