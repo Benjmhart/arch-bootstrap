@@ -1,0 +1,33 @@
+{
+  "created": "2026-12-24T00:00:00-05:00",
+  "updated": "2026-12-24T00:00:00-05:00",
+  "name": "048-dev-misc",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-24 (beast-arch 162): stack, flyctl, ollama, opencode, deno: their own hosts",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "list",
+    "operand": "list",
+    "sensitive": false,
+    "data": "[{\"type\": \"regexp\", \"operand\": \"process.path\", \"sensitive\": false, \"data\": \"^(/home/ben/\\\\.ghcup/stack/[^/]+/stack|/home/ben/\\\\.fly/bin/flyctl|/usr/bin/(ollama|opencode)|/home/ben/\\\\.local/share/mise/installs/deno/[^/]+/bin/deno)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.host\", \"sensitive\": false, \"data\": \"^(casa\\\\.stackage\\\\.org|hackage\\\\.haskell\\\\.org|api\\\\.fly\\\\.io|api\\\\.machines\\\\.dev|ollama\\\\.com|models\\\\.opencode\\\\.ai|dl\\\\.deno\\\\.land)$\", \"list\": []}]",
+    "list": [
+      {
+        "type": "regexp",
+        "operand": "process.path",
+        "sensitive": false,
+        "data": "^(/home/ben/\\.ghcup/stack/[^/]+/stack|/home/ben/\\.fly/bin/flyctl|/usr/bin/(ollama|opencode)|/home/ben/\\.local/share/mise/installs/deno/[^/]+/bin/deno)$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "dest.host",
+        "sensitive": false,
+        "data": "^(casa\\.stackage\\.org|hackage\\.haskell\\.org|api\\.fly\\.io|api\\.machines\\.dev|ollama\\.com|models\\.opencode\\.ai|dl\\.deno\\.land)$",
+        "list": []
+      }
+    ]
+  }
+}

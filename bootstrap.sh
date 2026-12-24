@@ -6913,21 +6913,21 @@ setup_opensnitch() {
   fi
   # Learning mode answers everything itself: without a rule, the UI still flashed a prompt and a notification for each new
   # program ("annoying and disruptive", Ben 2026-12-19; disable_popups works only with a 0 s timeout, and even then it
-  # opens the dialog). One permanent allow-all rule, so the daemon never asks; every connection is still logged against
-  # it, and chores/opensnitch-review mails the week's new programs and destinations to station-maintenance. Delete this
-  # rule when real rules replace learning mode (beast-arch 162).
-  put_etc_file /etc/opensnitchd/rules/000-learning-allow-all.json '{
-  "created": "2026-12-19T00:00:00-05:00",
-  "updated": "2026-12-19T00:00:00-05:00",
-  "name": "000-learning-allow-all",
-  "description": "arch-bootstrap setup_opensnitch: learning mode, allow and log everything (beast-arch 162)",
-  "enabled": true,
-  "precedence": false,
-  "nolog": false,
-  "action": "allow",
-  "duration": "always",
-  "operator": {"type": "simple", "operand": "true", "sensitive": false, "data": "", "list": []}
-}' "opensnitch: learning-mode allow-all rule (no prompts)" || true
+  # opens the dialog). So a permanent allow-all rule answers whatever no other rule does, and the daemon never asks.
+  # Staging (Ben 2026-12-24, beast-arch 162: "stage rules then switch to prompting me"): opensnitch/rules/ holds the
+  # per-program and per-network allow rules, each with precedence: in 1.7 the daemon walks rules by name and returns the
+  # first match that is a deny or has precedence, otherwise the LAST match, so without precedence the allow-all would be
+  # logged for everything. The allow-all is 999-learning-allow-all, no precedence: a connection is logged under it only
+  # when no rule above matched, and chores/opensnitch-review mails those as "would prompt you". At the switch (~12-31)
+  # 999 moves to `retired` and unmatched connections prompt Ben. A rule file no longer wanted goes in `retired` (deleted).
+  # The allow-all goes in before the old 000 one comes out: no instant without a catch-all rule, or the UI prompts.
+  local r retired="000-learning-allow-all.json"
+  for r in "$SCRIPT_DIR"/opensnitch/rules/*.json; do
+    put_etc_file "/etc/opensnitchd/rules/${r##*/}" "$(<"$r")" "opensnitch rule ${r##*/}" || true
+  done
+  for r in $retired; do
+    if [[ -e /etc/opensnitchd/rules/$r ]]; then run sudo rm -f "/etc/opensnitchd/rules/$r" && did "opensnitch: retired rule $r removed"; fi
+  done
   if ! systemctl is-enabled --quiet opensnitchd 2>/dev/null; then
     run sudo systemctl enable --now opensnitchd && did "opensnitchd enabled and started (allow-all, logging)"
   else ok "opensnitchd already enabled"; fi

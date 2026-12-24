@@ -1,0 +1,40 @@
+{
+  "created": "2026-12-24T00:00:00-05:00",
+  "updated": "2026-12-24T00:00:00-05:00",
+  "name": "051-claude-ssh",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-24 (beast-arch 162): Claude Code, git over ssh",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "list",
+    "operand": "list",
+    "sensitive": false,
+    "data": "[{\"type\": \"regexp\", \"operand\": \"process.path\", \"sensitive\": false, \"data\": \"^(/home/ben/\\\\.local/share/claude/versions/[0-9.]+)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.port\", \"sensitive\": false, \"data\": \"^(22)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.host\", \"sensitive\": false, \"data\": \"^((.+\\\\.)?github\\\\.com|.+\\\\.githubusercontent\\\\.com|.+\\\\.blob\\\\.core\\\\.windows\\\\.net|ghcr\\\\.io)$\", \"list\": []}]",
+    "list": [
+      {
+        "type": "regexp",
+        "operand": "process.path",
+        "sensitive": false,
+        "data": "^(/home/ben/\\.local/share/claude/versions/[0-9.]+)$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "dest.port",
+        "sensitive": false,
+        "data": "^(22)$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "dest.host",
+        "sensitive": false,
+        "data": "^((.+\\.)?github\\.com|.+\\.githubusercontent\\.com|.+\\.blob\\.core\\.windows\\.net|ghcr\\.io)$",
+        "list": []
+      }
+    ]
+  }
+}

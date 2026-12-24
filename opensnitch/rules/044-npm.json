@@ -1,0 +1,33 @@
+{
+  "created": "2026-12-24T00:00:00-05:00",
+  "updated": "2026-12-24T00:00:00-05:00",
+  "name": "044-npm",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-24 (beast-arch 162): npm registry",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "list",
+    "operand": "list",
+    "sensitive": false,
+    "data": "[{\"type\": \"regexp\", \"operand\": \"process.path\", \"sensitive\": false, \"data\": \"^(/usr/bin/pnpm|/home/(ben|fleetjob)/\\\\.local/share/mise/installs/pnpm/[^/]+/pnpm)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.host\", \"sensitive\": false, \"data\": \"^(registry\\\\.npmjs\\\\.org)$\", \"list\": []}]",
+    "list": [
+      {
+        "type": "regexp",
+        "operand": "process.path",
+        "sensitive": false,
+        "data": "^(/usr/bin/pnpm|/home/(ben|fleetjob)/\\.local/share/mise/installs/pnpm/[^/]+/pnpm)$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "dest.host",
+        "sensitive": false,
+        "data": "^(registry\\.npmjs\\.org)$",
+        "list": []
+      }
+    ]
+  }
+}

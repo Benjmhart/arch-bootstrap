@@ -1,0 +1,33 @@
+{
+  "created": "2026-12-24T00:00:00-05:00",
+  "updated": "2026-12-24T00:00:00-05:00",
+  "name": "052-scripting-443",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-24 (beast-arch 162): curl and python: :443 only",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "list",
+    "operand": "list",
+    "sensitive": false,
+    "data": "[{\"type\": \"regexp\", \"operand\": \"process.path\", \"sensitive\": false, \"data\": \"^(/usr/bin/(curl|python3\\\\.[0-9]+)|/home/ben/\\\\.local/share/uv/python/cpython-[^/]+/bin/python3\\\\.[0-9]+)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.port\", \"sensitive\": false, \"data\": \"^(443)$\", \"list\": []}]",
+    "list": [
+      {
+        "type": "regexp",
+        "operand": "process.path",
+        "sensitive": false,
+        "data": "^(/usr/bin/(curl|python3\\.[0-9]+)|/home/ben/\\.local/share/uv/python/cpython-[^/]+/bin/python3\\.[0-9]+)$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "dest.port",
+        "sensitive": false,
+        "data": "^(443)$",
+        "list": []
+      }
+    ]
+  }
+}

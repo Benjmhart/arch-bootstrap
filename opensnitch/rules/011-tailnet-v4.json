@@ -1,0 +1,18 @@
+{
+  "created": "2026-12-24T00:00:00-05:00",
+  "updated": "2026-12-24T00:00:00-05:00",
+  "name": "011-tailnet-v4",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-24 (beast-arch 162): tailnet: condor, nomad, ssh, beszel, the pacman cache (beast-arch's own tailnet address too)",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "network",
+    "operand": "dest.network",
+    "sensitive": false,
+    "data": "100.64.0.0/10",
+    "list": []
+  }
+}

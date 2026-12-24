@@ -1,0 +1,18 @@
+{
+  "created": "2026-12-24T00:00:00-05:00",
+  "updated": "2026-12-24T00:00:00-05:00",
+  "name": "009-loopback",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-24 (beast-arch 162): loopback never leaves the machine",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "regexp",
+    "operand": "dest.ip",
+    "sensitive": false,
+    "data": "^(127\\.[0-9.]+|::1)$",
+    "list": []
+  }
+}

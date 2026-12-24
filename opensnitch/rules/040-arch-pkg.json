@@ -1,0 +1,40 @@
+{
+  "created": "2026-12-24T00:00:00-05:00",
+  "updated": "2026-12-24T00:00:00-05:00",
+  "name": "040-arch-pkg",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-24 (beast-arch 162): updates, AUR, keys, debuginfod",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "list",
+    "operand": "list",
+    "sensitive": false,
+    "data": "[{\"type\": \"regexp\", \"operand\": \"process.path\", \"sensitive\": false, \"data\": \"^(/usr/bin/(pacman|yay|dirmngr|arch-audit|llvm-symbolizer)|/usr/lib/git-core/git-remote-http)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.port\", \"sensitive\": false, \"data\": \"^(443)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.host\", \"sensitive\": false, \"data\": \"^((.+\\\\.)?archlinux\\\\.org|.+\\\\.pkgbuild\\\\.com)$\", \"list\": []}]",
+    "list": [
+      {
+        "type": "regexp",
+        "operand": "process.path",
+        "sensitive": false,
+        "data": "^(/usr/bin/(pacman|yay|dirmngr|arch-audit|llvm-symbolizer)|/usr/lib/git-core/git-remote-http)$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "dest.port",
+        "sensitive": false,
+        "data": "^(443)$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "dest.host",
+        "sensitive": false,
+        "data": "^((.+\\.)?archlinux\\.org|.+\\.pkgbuild\\.com)$",
+        "list": []
+      }
+    ]
+  }
+}

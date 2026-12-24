@@ -1,0 +1,18 @@
+{
+  "created": "2026-12-24T00:00:00-05:00",
+  "updated": "2026-12-24T00:00:00-05:00",
+  "name": "013-docker",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-24 (beast-arch 162): docker/podman bridges (beast-arch's own 172.17.0.1, 172.19.0.1)",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "network",
+    "operand": "dest.network",
+    "sensitive": false,
+    "data": "172.16.0.0/12",
+    "list": []
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "created": "2026-12-19T00:00:00-05:00",
+  "updated": "2026-12-24T00:00:00-05:00",
+  "name": "999-learning-allow-all",
+  "description": "arch-bootstrap setup_opensnitch: last resort while the rules above are staged; what matches only this would prompt (beast-arch 162)",
+  "enabled": true,
+  "precedence": false,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "simple",
+    "operand": "true",
+    "sensitive": false,
+    "data": "",
+    "list": []
+  }
+}

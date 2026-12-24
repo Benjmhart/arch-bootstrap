@@ -1,0 +1,18 @@
+{
+  "created": "2026-12-24T00:00:00-05:00",
+  "updated": "2026-12-24T00:00:00-05:00",
+  "name": "022-tailscale",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-24 (beast-arch 162): WireGuard/DERP/STUN to public peers: program-wide",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "regexp",
+    "operand": "process.path",
+    "sensitive": false,
+    "data": "^(/usr/bin/tailscaled?)$",
+    "list": []
+  }
+}
