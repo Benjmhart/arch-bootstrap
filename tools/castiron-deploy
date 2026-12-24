@@ -86,11 +86,14 @@ chown -R castiron: "$DATA/sdk-deno" "$DATA/plugins"
 echo "== restart"
 systemctl restart castiron
 healthy() {
-  # 600 s: the server binds only after its startup check of every media root; 30 s (2026-11-12, 569cfeb) and then
+  # The server binds only after its startup check of every media root; 30 s (2026-11-12, 569cfeb) and then
   # 120 s rolled back healthy deploys: seagate2 took 360 s under disk load (load ~19, deluged + slskd) on 2026-12-23,
   # castiron 221f5424. Not an env knob: it runs through a one-script sudoers line, which drops the environment.
-  for _ in $(seq 600); do
+  # 1800 s since 2026-12-24: seagate2 took >600 s at 14:57 (castiron 8bcb34c rolled back healthy). The sweep logs
+  # nothing while it walks one root, so waiting cannot key on progress: a failed unit ends the wait at once instead.
+  for _ in $(seq 1800); do
     sleep 1
+    systemctl is-failed -q castiron && return 1
     systemctl is-active -q castiron || continue
     code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "$HEALTH" || true)
     [[ $code != 000 ]] && return 0
