@@ -5452,7 +5452,9 @@ install_browser_search_policy() {
   # Memory Saver on lean hosts (micro: 3.6 GB, Chromium held 1.75 GB of it; Ben 2026-11-28: "yes to switching on
   # chromium's memory saver"). Background tabs sleep until clicked; 2 = aggressive. Covers every Chromium profile there,
   # the agents' CDP browsers included: a tab an agent left in the background reloads when it is next used.
-  if profile_on lean; then
+  # beast-arch too (Ben 2026-12-24 "should we add this to other machines?"): 7 of 31 GB free, memory PSI some 5-7 %,
+  # the agents' Chromiums 3.4 GB. Not surfboard (no Chromium, 24 GB free) or media-center (0.8 GB, PSI < 0.5 %).
+  if profile_on lean || [[ $(uname -n) == beast-arch ]]; then
     put_etc_file /etc/chromium/policies/managed/memory-saver.json '{ "HighEfficiencyModeEnabled": true, "MemorySaverModeSavings": 2 }' \
       "Chromium Memory Saver (aggressive)" || true
   fi
