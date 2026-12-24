@@ -5648,6 +5648,7 @@ WantedBy=multi-user.target" "ci-desk-yield unit"; then
 #     dropping page cache, which a spinning disk then has to seek to re-read. NOT
 #     applied where disk swap sits behind zram (beast-arch): at 180 the kernel would
 #     swap to that disk as eagerly.
+ZRAM_FULL_HOSTS="${ZRAM_FULL_HOSTS:-beast-arch}"
 tune_storage_and_swap() {
   if put_etc_file /etc/udev/rules.d/60-ioscheduler.rules \
 '# Written by arch-bootstrap. bfq on rotational disks only.
@@ -5672,11 +5673,16 @@ ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="0", ATTR{queue
   # zram up to half of RAM. zram-generator's default caps it at 4 GiB: beast-arch's sat at 3.8 of 4 GiB with 7.1 GiB
   # gone to the SSD swap behind it and 21 GiB of RAM free (2026-11-16, station-maintenance fleet 39). Lean hosts get
   # zram as big as RAM instead (apply_lean_profile). The file must exist before zram_only_swap is asked. Next boot.
+  # ZRAM_FULL_HOSTS: zram as big as RAM. beast-arch's half (15.6G) filled on 2026-12-24 and the overflow went to the
+  # SATA swap behind it (io pressure 92-95 %, the desk stalled; station-maintenance beast-arch 82). At its ~3.7:1 that
+  # is ~8G of RAM holding ~2x as much before the disk. Its swappiness stays at the default: the disk swap is still there.
+  local zsize="ram / 2" zwhat="Half of RAM, not zram-generator's 4 GiB cap"
+  [[ " $ZRAM_FULL_HOSTS " == *" $(uname -n) "* ]] && zsize=ram zwhat="As big as RAM (ZRAM_FULL_HOSTS, beast-arch 82)"
   if ! profile_on lean && put_etc_file /etc/systemd/zram-generator.conf \
-"# Written by arch-bootstrap. Half of RAM, not zram-generator's 4 GiB cap (see tune_storage_and_swap).
+"# Written by arch-bootstrap. $zwhat (see tune_storage_and_swap).
 [zram0]
-zram-size = ram / 2
-compression-algorithm = zstd" "zram up to half of RAM"; then
+zram-size = $zsize
+compression-algorithm = zstd" "zram size $zsize"; then
     info "zram size changes at the next boot"
   fi
 
