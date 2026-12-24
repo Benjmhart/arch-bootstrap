@@ -67,6 +67,8 @@ rh() { out=$(env PATH="$S/bin:$PATH" NOMAD_SMOKE_WAIT=2 NOMAD_SMOKE_HTTP_WAIT=2 
 up="[{\"ID\":\"a1\",\"ClientStatus\":\"running\",\"TaskStates\":{\"app\":$started}}]"
 rh FAKE_ALLOCS="$up"
 check "smoke-http 200: ok, asked in the task's netns" '[[ $rc == 0 && $out == *"app /auth/login answered 200"* ]] && grep -q -- "-t 42 -n curl .*http://127.0.0.1:3000/auth/login" "$S/ns"'
+rh FAKE_ALLOCS="$up" FAKE_HTTP="307 http://127.0.0.1:3000/auth/setup"
+check "smoke-http 307: ok, says where"        '[[ $rc == 0 && $out == *"app /auth/login answered 307 -> http://127.0.0.1:3000/auth/setup"* ]]'
 rh FAKE_ALLOCS="$up" FAKE_HTTP=500
 check "smoke-http 500: FAIL"                  '[[ $rc == 1 && $out == "FAIL h: app http://127.0.0.1:3000/auth/login answered 500"* ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

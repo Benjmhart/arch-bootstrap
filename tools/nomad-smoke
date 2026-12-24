@@ -91,22 +91,24 @@ for f in "$@"; do
   done
   [[ -n $verdict ]] || verdict="FAIL $name: not started after ${WAIT}s ($(curl -sf "$NOMAD_ADDR/v1/job/$id/allocations" | jq -r '[.[] | .TaskStates // {} | to_entries[] | "\(.key)=\(.value.State)"] | join(" ")'))"
   # `# smoke-http: TASK PORT PATH` in a job file (Ben 2026-12-23 decide, fleet 39: "the canary smoke test checks cal's
-  # health page, not just that its containers started"): that page must answer 200 from inside TASK's network
+  # health page, not just that its containers started"): that page must answer (2xx or 3xx) from inside TASK's network
   # namespace (nsenter: cal listens on 127.0.0.1 only) within NOMAD_SMOKE_HTTP_WAIT s (first start migrates the db).
   if [[ $verdict == ok* ]] && read -r ht hp hpath < <(sed -n 's/^# smoke-http: //p' "$f" 2>/dev/null); then
-    code=000 hw=${NOMAD_SMOKE_HTTP_WAIT:-300}
+    code=000 loc= hw=${NOMAD_SMOKE_HTTP_WAIT:-300}
     for _ in $(seq "$hw"); do
       for i in $(curl -sf "$NOMAD_ADDR/v1/job/$id/allocations" | jq -r '.[] | select(.ClientStatus == "running") | .ID'); do
         # by name (Nomad's docker driver names it TASK-ALLOCID): the task_name label exists only with the plugin's
         # extra_labels, which no agent here sets, so that filter matched nothing (every cal smoke 000, 12-23 14:30-16:15)
         c=$(docker ps -q --filter "name=^/?$ht-$i\$" | sed -n 1p)
         [[ -n $c ]] && pid=$(docker inspect -f '{{.State.Pid}}' "$c") &&
-          code=$(nsenter -t "$pid" -n curl -s -o /dev/null -m5 -w '%{http_code}' "http://127.0.0.1:$hp$hpath")
+          read -r code loc < <(nsenter -t "$pid" -n curl -s -o /dev/null -m5 -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$hp$hpath")
       done
-      [[ $code == 200 ]] && break; sleep 1
+      # 2xx or 3xx = the app answered: a fresh empty db redirects /auth/login to cal's first-admin setup (canary 12-23
+      # 19:45: 307); 5xx or no answer = broken (the stubbed GOOGLE_API_CREDENTIALS gave 500)
+      [[ $code == [23]?? ]] && break; sleep 1
     done
-    [[ $code == 200 ]] && verdict="ok $name (every container started; $ht $hpath answered 200)" ||
-      verdict="FAIL $name: $ht http://127.0.0.1:$hp$hpath answered ${code:-000}, not 200, within ${hw}s"
+    [[ $code == [23]?? ]] && verdict="ok $name (every container started; $ht $hpath answered $code${loc:+ -> $loc})" ||
+      verdict="FAIL $name: $ht http://127.0.0.1:$hp$hpath answered ${code:-000}, not 2xx or 3xx, within ${hw}s"
   fi
   echo "$verdict"; [[ $verdict == ok* ]] || bad=1
   # job stop does not wait for the client: the containers (and so their volumes) would outlive the agent
