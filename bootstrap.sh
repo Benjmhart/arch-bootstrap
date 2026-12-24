@@ -1435,6 +1435,11 @@ stage_packages() {
     run sudo informant --no-cache read --all && did "informant: the news before today marked read" \
       || { warn "informant: could not mark the old news read (its hook will stop pacman)"; return 1; }
   fi
+  # Its read list wheel-writable, so micro's agent marks news read without sudo (Ben 2026-12-24: "take informant off
+  # sudo, and have you read it regularly"; chief-sweep lists the unread items). informant rewrites the file in place.
+  if [[ -e /var/lib/informant.dat && $(stat -c %G:%a /var/lib/informant.dat) != wheel:664 ]]; then
+    run sudo chgrp wheel /var/lib/informant.dat && run sudo chmod 664 /var/lib/informant.dat && did "informant: read list writable by wheel"
+  fi
 
   # Dropping a package from the lists leaves it installed; naming it in pkglist-remove.txt
   # takes it off every machine at the next run (gemini-cli, 2026-10-14). Only installed
