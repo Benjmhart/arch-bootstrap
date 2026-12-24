@@ -2547,8 +2547,7 @@ install_keybind_find() {
 #    clap, serde, rand; the save is in the home folder.
 #  - incrust (github Antiz96, an Arch package maintainer; 2026-11-29, v1.1.2): idle game about compiling. No build.rs,
 #    no network; runs `genact` (pkglist-userspace) for its compile animation, if installed; state in XDG state/runtime.
-#  - skylode (github Enoal-Fauchille-Bolle, 2026-11-29, v0.2.0): idle mining, three worlds, prestige. Workspace; the
-#    binary is the skylode-tui crate. No build.rs, no network, runs nothing; saves in XDG data. Needs Rust 1.88.
+#  - skylode (idle mining) was here 2026-11-29 .. 2026-12-24: Ben's try verdict "its bad remove it"; uninstalled below.
 #  - cli-dungeon (github SofusA, 2026-11-29, v0.1.0): idle dice-RPG dungeon crawl; `cli-dungeon play` advances it.
 #    Workspace; no build.rs, no network, runs nothing; sqlite (sqlx) in XDG data. 113 s to build on beast-arch.
 #  - hoshi (github Sannrox, Apache-2.0; Ben 2026-12-06, fleet 59): idle space empire "while your coding agents work".
@@ -2563,7 +2562,6 @@ IDLE_GAMES=(
   "terminactory terminactory https://gitlab.com/snipedbywifi/terminactory.git 6d76220bddef2ab8d8885a5df85dfe47235f7bb6"
   "termfarm termfarm https://github.com/indium114/termfarm.git ac63b3b78256af2309b30739e3e5a709a0f6c86e"
   "incrust incrust https://github.com/Antiz96/incrust.git 7d8f0f3f43e37df49e78821b220a278c8d8db4eb"
-  "skylode skylode-tui https://github.com/Enoal-Fauchille-Bolle/Skylode.git fd94a01d254f7f54df4609f3fda02b2a3d2a6fe3"
   "cli-dungeon cli-dungeon https://github.com/SofusA/cli-dungeon.git f34c07d5a0866a6ea090c7f22a7f09d1222251e2"
   "hoshi hoshi https://github.com/Sannrox/hoshi.git 79c29045e3c679c47f5a91fa65536044d121489c"
 )
@@ -2575,6 +2573,9 @@ install_idle_games() {
   fi
   have cargo || { warn "idle games: no cargo -- not installed"; return 0; }
   local g name crate url rev list; list=$(cargo install --list 2>/dev/null || true)
+  if grep -q '^skylode-tui ' <<< "$list"; then  # dropped 2026-12-24 (Ben: "its bad remove it")
+    run cargo uninstall skylode-tui >/dev/null && did "skylode removed (dropped)" || warn "skylode: uninstall failed -- next run"
+  fi
   for g in "${IDLE_GAMES[@]}"; do
     read -r name crate url rev <<< "$g"
     if grep -q "^$crate .*?rev=$rev#" <<< "$list"; then
