@@ -18,8 +18,11 @@ google-cloud-cli                     bc1fadc9de32d2f5f21dd94df021e85970542170   
 handy-bin                            a11251dc42f602a0f665e35c91606ed59ad8f7c0
 # surfboard's Quadro M600M (Maxwell): the 580xx legacy driver, utils before the DKMS module and lib32 (both depend
 # on it). Pinned at 580.178.04 (2026-10-05/08-08); 580.196.07 landed 2026-10-23, inside the 3-day cooldown.
-nvidia-580xx-utils                   0b45a07013d6cc1d19dbf61c110f9b97d6fc429b   # only: surfboard
-nvidia-580xx-dkms                    0b45a07013d6cc1d19dbf61c110f9b97d6fc429b nvidia-580xx-utils   # only: surfboard
+# 580.196.11-2 (7b6fe3f, 2026-12-19; Ben 2026-12-24 "i don't see steam on the den tv"): xorg-server 26.1 (ABI 28,
+# fpush 2026-12-23) made the .07 X driver refuse to load, so no TV; this ships IgnoreABI (xorg.conf.d), the Maxwell
+# suspend fix, and matches lib32 (.11 since 12-10; .07 kernel module refused its 32-bit clients).
+nvidia-580xx-utils                   7b6fe3fa1f0fc6af531f553c5be15d51c824f237   # only: surfboard
+nvidia-580xx-dkms                    7b6fe3fa1f0fc6af531f553c5be15d51c824f237 nvidia-580xx-utils   # only: surfboard
 lib32-nvidia-580xx-utils             ba5d41b7a2b123ba2ad516b8c82f75028c640d8c   # only: surfboard
 # Sunshine, the game-stream host (station-maintenance fleet 57, Ben 2026-11-27: play surfboard's games from carbon/micro).
 # The upstream-maintained AUR package (LizardByte-bot), built from source: sunshine-bin's Sept binary predates the
