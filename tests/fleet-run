@@ -3,7 +3,7 @@
 # a user, game-dev, 2026-12-09: d59d745 stdout/stderr order, 8b23dd7 exit code). Two tiny jobs on one host: the first
 # prints to both streams, plants a 3-day-idle sibling in ~/.cache/fleet-run and exits 3; the second checks the sibling
 # is gone and kills its shell (SIGKILL -> 137); a third ships a gitignored file with --include. Run: tests/fleet-run [FLEET_RUN] (default: the one on PATH).
-# Exit 75 when no slot takes a job within FLEET_RUN_WAIT seconds (default 900): not a fleet-run failure.
+# Exit 75 when no slot takes a job (the first, or a pinned one) within FLEET_RUN_WAIT seconds (default 900): not a fleet-run failure.
 set -uo pipefail
 fr=$(realpath "${1:-$(command -v fleet-run)}")
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
@@ -13,17 +13,20 @@ check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fai
 run() { timeout "${FLEET_RUN_WAIT:-900}" python3 "$fr" -c 1 -m 1 "$@" 2>/dev/null; }
 s=canary-stale-$$
 out=$(run -- sh -c "echo one; echo two >&2; echo three; mkdir -p ~/.cache/fleet-run/$s; touch -d '3 days ago' ~/.cache/fleet-run/$s; exit 3"); rc=$?
-(( rc == 124 )) && { echo "no slot took the job in ${FLEET_RUN_WAIT:-900}s: not tested"; exit 75; }
+noslot() { (( rc == 124 )) && { echo "no slot${1:+ on $1} took the job in ${FLEET_RUN_WAIT:-900}s: not tested"; exit 75; }; }
+noslot
 host=$(sed -n 's/^\[fleet-run\] \([^:]*\): .*/\1/p' <<<"$out")
 check "exit 3 comes back"                    '(( rc == 3 ))'
 check "stdout and stderr in order"           '[[ $(grep -v "^\[fleet-run\]" <<<"$out" | tr "\n" " ") == "one two three " ]]'
 check "names the host"                       '[[ -n $host ]]'
 out=$(run --host "$host" -- sh -c "test -e ~/.cache/fleet-run/$s && echo STALE-KEPT; echo ok; kill -9 \$\$"); rc=$?
+noslot "$host"   # pinned: a full host times out here (canary 12-24 13:45, 15:00)
 check "idle sibling cache pruned at start"   'grep -qx ok <<<"$out" && ! grep -qx STALE-KEPT <<<"$out"'
 (( fail )) && sed 's/^/    | /' <<<"$out"
 check "SIGKILL -> 137"                       '(( rc == 137 ))'
 printf 'built\n' > .gitignore && echo inc-ok > built
 out=$(run --host "$host" --include built -- cat built); rc=$?
+noslot "$host"   # pinned: a full host times out here (canary 12-24 13:45, 15:00)
 check "--include ships an ignored file"      '(( rc == 0 )) && grep -qx inc-ok <<<"$out"'
 check "--include outside the repo refused"   '! run --include / -- true'
 echo "$pass passed, $fail failed ($host)"; (( fail == 0 ))
