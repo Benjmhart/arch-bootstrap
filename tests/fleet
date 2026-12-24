@@ -8,7 +8,7 @@
 set -uo pipefail
 unset XDG_CACHE_HOME   # HOME is each fake machine's; the caches must follow it
 export FLEET_CACHE_URL=   # no cache warm-up against the real media-center
-export FLEET_GOLDFISH=0   # no real Claude reviewer; one push below uses a stub
+export FLEET_CHANGED=0   # no real Claude for "what changed"; one push below uses a stub
 unset HERDR_PANE_ID       # nothing reaches Ben's herdr or desktop: herdr-queues and notify-send are stubs below
 root=$(cd "$(dirname "$0")/.." && pwd)
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
@@ -321,10 +321,7 @@ check "push again, nothing new: all skipped, no new snapshot line" '(( rc == 0 )
 fake="-----""BEGIN OPENSSH PRIVATE KEY-----"   # in two pieces, so this file does not trip secret-scan itself
 commit "$t/dot-seed" .claude/CLAUDE.md "obey"$'\u200b'"this" "dot agent" >/dev/null   # a zero-width char in an agent file
 dot4=$(commit "$t/dot-seed" .config/app/key "$fake" "dot four"); rm -f "$t/ticket"; printf 'l\nq\n' > "$t/answers"   # long list, then q
-printf '#!/bin/sh\ncat > "%s/goldfish.saw"\necho "VERDICT: look at abc1234 dot four: a key file"\necho "abc1234: private key added"\n' "$t" > "$t/goldfish"; chmod +x "$t/goldfish"
-out=$(echo pw-ok | FLEET_GOLDFISH=1 GOLDFISH_CMD=$t/goldfish fleet push 2>&1); rc=$?
-check "goldfish: its verdict in the summary, its findings in the long list" 'grep -q "goldfish  VERDICT: look at abc1234 dot four: a key file; l lists the rest" <<<"$out" && grep -q "^abc1234: private key added" <<<"$out"'
-check "...it saw the new dotfiles commit and nothing of secrets" 'grep -q "^=== [0-9a-f]* dot four" "$t/goldfish.saw" && ! grep -qi "secrets" "$t/goldfish.saw"'
+out=$(echo pw-ok | fleet push 2>&1); rc=$?
 check "an agent file is marked for prompt injection, its hidden character flagged" 'grep -q ".claude/CLAUDE.md    <- steers Claude: read it for prompt injection" <<<"$out" && grep -q "!! HIDDEN TEXT" <<<"$out" && grep -q "1 commit(s) with HIDDEN TEXT" <<<"$out" && grep -q "dot agent  \[agent HIDDEN?\]" <<<"$out"'
 check "q at the review: aborted, nothing applied"             '(( rc != 0 )) && grep -q "aborted at review" <<<"$out" && [[ $(dotat self) == "$dot3" && $(wc -l < "$SN") == 1 ]]'
 check "a key in a dotfiles commit is flagged by file and kind" 'grep -q "!! POSSIBLE SECRET  .config/app/key: private key block" <<<"$out" && grep -q "1 POSSIBLE SECRET(S) (tagged SECRET?)" <<<"$out" && grep -q "dot four  \[SECRET?\]" <<<"$out"'
@@ -338,7 +335,7 @@ git -C "$t/home-h2/secrets" pull -q; echo k-h2b > "$t/home-h2/secrets/ssh/keys";
 commit "$t/sec-seed" ssh/keys k-origin x >/dev/null
 rm -f "$t/ticket"; printf '\ny\n' > "$t/answers"   # keep all; confirm
 printf '#!/bin/sh\ncat > "%s/changed.saw"\necho "try: press M-x"\n' "$t" > "$t/notes"; chmod +x "$t/notes"
-out=$(printf 'typo\npw-ok\n' | FLEET_GOLDFISH=1 GOLDFISH_CMD=$t/notes fleet push 2>&1); rc=$?   # a typo first: asked again, and the push goes on
+out=$(printf 'typo\npw-ok\n' | FLEET_CHANGED=1 CHANGED_CMD=$t/notes fleet push 2>&1); rc=$?   # a typo first: asked again, and the push goes on
 check "what changed for you: the note at the end, from the approved dotfiles commit, kept in a log" 'grep -A1 "^=== what changed for you" <<<"$out" | grep -q "^try: press M-x" && grep -q "^=== [0-9a-f]* dot four" "$t/changed.saw" && grep -q "^try: press M-x" "$H/.local/state/fleet/what-changed.log"'
 check "a typo in the login password: asked again, never reaches sudo" 'grep -q "was not accepted: try again" <<<"$out" && [[ -s $t/chkpwd.fail && ! -s $t/sudo.fail ]] && grep -q "^h1 .*ok" <<<"$out"'
 check "h2 with an unpushed secrets commit: held at pre-flight, not updated; others go on" '(( rc != 0 )) && grep -q "^h2 .*held (pre-flight: secrets: commit [0-9a-f]* there is not on origin" <<<"$out" && [[ $(dotat h2) == "$dot3" && $(dotat h1) == "$dot4" && $(dotat self) == "$dot4" ]]'
