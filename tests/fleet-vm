@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/fleet-vm IMAGE_DIR -- the fleet 97 guest end to end through tools/fleet-vm/run (no HTCondor): a tiny Godot
-# project passes godot-smoke (keys reach it, a screenshot comes back), the same with a script error fails, --godot 4.7.1
+# project passes godot-smoke (keys reach it, a screenshot comes back, an exit-time leak line is not a failure), the same with a script error fails, --godot 4.7.1
 # runs the pinned official build, --ready waits for a log line, and a job gets no network, cannot read its result disk, and is killed at --minutes. ~3.5 min; needs /dev/kvm.
 set -uo pipefail
 img=$(realpath "${1:?usage: tests/fleet-vm IMAGE_DIR (tools/fleet-vm/image)}")
@@ -13,7 +13,7 @@ for v in good bad; do
   printf 'config_version=5\n\n[application]\n\nconfig/name="smoke"\nrun/main_scene="res://main.tscn"\n' > "$t/$v/project.godot"
   printf '[gd_scene load_steps=2 format=3]\n\n[ext_resource type="Script" path="res://main.gd" id="1"]\n\n[node name="Main" type="Node2D"]\nscript = ExtResource("1")\n' > "$t/$v/main.tscn"
   printf 'extends Node2D\nfunc _ready():\n\tprint("SMOKE READY")%s\nfunc _unhandled_input(e):\n\tif e is InputEventKey and e.pressed:\n\t\tprint("KEY ", OS.get_keycode_string(e.keycode))\n\t\tif e.keycode == KEY_ESCAPE: get_tree().quit()\n' \
-    "$([[ $v == bad ]] && echo '; var n = null; n.explode()')" > "$t/$v/main.gd"
+    "$([[ $v == bad ]] && echo '; var n = null; n.explode()' || echo '; printerr("ERROR: 2 resources still in use at exit")')" > "$t/$v/main.gd"
   echo 'godot-smoke --keys "Right space"' > "$t/$v/cmd.sh"
 done
 out=$("$run" --image "$img" --minutes 3 --out "$t/good.tar" "$t/good" "$t/good/cmd.sh" 2>&1); rc=$?

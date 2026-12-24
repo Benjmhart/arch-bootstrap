@@ -50,7 +50,9 @@ elif (( quit )); then
   if kill -0 $g 2>/dev/null; then echo "godot-smoke: still running 5 s after the quit key ($last)"; kill $g; wait $g 2>/dev/null; fail=1
   else wait $g; q=$?; (( q == 0 )) || { echo "godot-smoke: quit exited $q, not 0"; fail=1; }; fi
 else kill $g; wait $g 2>/dev/null; fi
-if grep -nE 'SCRIPT ERROR|Parse Error|Failed to load|ERROR: ' "$log" | head -20 | grep .; then fail=1; fi
+# Exit-time leak reports are not failures: they flake after a clean quit (dungeon-smash 14.2, 2026-12-23, rc 0).
+if grep -nE 'SCRIPT ERROR|Parse Error|Failed to load|ERROR: ' "$log" \
+  | grep -vE 'resources still in use at exit|ObjectDB instances leaked at exit' | head -20 | grep .; then fail=1; fi
 cat "$log" | tail -40
 (( fail )) && echo "godot-smoke: FAIL" || echo "godot-smoke: ok ($sec s${keys:+, keys: $keys}$( (( quit )) && echo ', quit clean'), shot $shot)"
 exit $fail
