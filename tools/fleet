@@ -1116,6 +1116,14 @@ ab_tests() {
   # 2026-11-12, mpv-thumbfast-git and mpv-sponsorblock-minimal-git 2026-12-03 (fleet 54). Pin a release or vendor it.
   local g; g=$(gitr ab show "$1:pkglist-aur.txt" 2>/dev/null | sed 's/#.*//' | awk '$1 ~ /-git$/ {print $1}')
   [[ -z $g ]] || { echo "pkglist-aur.txt pins -git package(s), which never match a pin: $g"; rc=1; }
+  # A Nomad job's YAML templates must parse: an unquoted "PDF tools: merge" broke Homepage's services.yaml (Ben 2026-12-24).
+  # ponytail: a template with {{ }} lines would need rendering first; none has them yet.
+  local j; for j in $(gitr ab ls-tree --name-only "$1" infra/nomad/jobs/ | grep '\.hcl$'); do
+    gitr ab show "$1:$j" | python3 -c '
+import re, sys, textwrap, yaml
+for b in re.findall(r"<<-YAML\n(.*?)\n *YAML\n", sys.stdin.read(), re.S): yaml.safe_load(textwrap.dedent(b))' 2>/dev/null \
+      || { echo "$j: a YAML template does not parse"; rc=1; }
+  done
   # Each host's bar drawn at its width with that dotfiles commit: the clock must show whole (fleet 72; 2026-12-06 micro's
   # clock ran off the screen after an fpush).
   if [[ -n ${2:-} ]] && gitr ab show "$1:tests/bar-fit" > "$d/tests/bar-fit" 2>/dev/null; then
