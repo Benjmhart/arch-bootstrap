@@ -6708,14 +6708,15 @@ WantedBy=local-fs.target" "castiron data: bind mount from $home"; then
 # castiron first on the disks (Ben 2026-12-24: "give castiron priority access to the drives"; fleet-control fleet 39).
 # The media disks run bfq, which splits a busy disk by cgroup weight, parent first: system.slice vs user.slice (deluged,
 # slskd, media-pipeline: on 12-24 their seeks held seagate2 at 100 % and castiron's startup sweep there took 40-600 s).
-# So user.slice drops to 25 (system.slice gets 80 % of a contended disk) and castiron to 1000 inside system.slice.
+# So user.slice drops to 25 (system.slice gets 80 % of a contended disk) and castiron to bfq 1000 inside system.slice:
+# systemd maps IOWeight 1-100-10000 onto bfq's 1-100-1000 (IOWeight=1000 was bfq 181, seen 12-24), so 10000.
 # Weights only matter under contention: an idle disk is still all Deluge's. A weight needs a daemon-reload, no restart.
 castiron_io_first() {
   local c=0
   put_etc_file /etc/systemd/system/castiron.service.d/40-io-first.conf \
 "# Written by arch-bootstrap (castiron_io_first). Edit bootstrap.sh, not this file.
 [Service]
-IOWeight=1000" "castiron: I/O weight 1000" && c=1
+IOWeight=10000" "castiron: I/O weight 10000 (bfq 1000)" && c=1
   put_etc_file /etc/systemd/system/user.slice.d/40-castiron-first.conf \
 "# Written by arch-bootstrap (castiron_io_first): user sessions (torrents, media-pipeline) yield the disks to castiron.
 [Slice]
