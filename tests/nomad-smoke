@@ -15,7 +15,7 @@ cat > "$S/job.json" <<'EOF'
  "Tasks":[{"Name":"app","Config":{"volumes":["data:/data","/home/ben/service-backups:/out"],
    "mount":[{"type":"bind","source":"/srv/media/seagate2/music","target":"/music"},{"type":"volume","source":"cfg"}]},
   "Templates":[{"EmbeddedTmpl":"{{ with nomadVar \"nomad/jobs/x\" }}P={{ .db_password }}{{ end }}"}]},
-  {"Name":"side","Config":{},"Templates":[{"EmbeddedTmpl":"{{ with nomadVar \"nomad/jobs/x\" }}T={{ .token }}{{ end }}"}]},
+  {"Name":"side","Config":{},"Templates":[{"EmbeddedTmpl":"{{ with nomadVar \"nomad/jobs/x\" }}T={{ .token }}{{ with .creds }}C={{ . }}{{ end }}{{ if .smtp_password }}H={{ .smtp_host }}{{ end }}{{ end }}"}]},
   {"Name":"tailscale","Config":{}}]}]}}
 EOF
 cat > "$S/bin/nomad" <<EOF
@@ -47,7 +47,7 @@ check "bind mount source -> temp dir"         'jq -r ".Job.TaskGroups[0].Tasks[0
 check "named volumes renamed smoke-PID-"      '[[ $(jq -r "[.Job.TaskGroups[0].Tasks[0].Config | .volumes[0], .mount[1].source] | map(test(\"^smoke-[0-9]+-(data:/data|cfg)$\")) | all" "$P") == true ]]'
 check "ports dynamic, default network"        '[[ $(jq -c ".Job.TaskGroups[0].Networks[0] | [.ReservedPorts, (.DynamicPorts[0] | .Value, .HostNetwork)]" "$P") == "[null,0,\"default\"]" ]]'
 check "periodic and constraints dropped"      '[[ $(jq -c "[.Job.Periodic, .Job.Constraints, .Job.TaskGroups[0].Constraints]" "$P") == "[null,null,null]" ]]'
-check "one var put per path, every key"     '[[ $(cat "$S/vars") == "var put -force nomad/jobs/x db_password=smoke token=smoke" ]]'
+check "one var put per path; optional keys unset" '[[ $(cat "$S/vars") == "var put -force nomad/jobs/x db_password=smoke smtp_host=smoke token=smoke" ]]'
 r FAKE_ALLOCS='[{"ClientStatus":"pending","TaskStates":{"app":{"State":"pending","Events":[{"Type":"Template","DisplayMessage":"missing key"}]}}}]'
 check "template error: FAIL"                  '[[ $rc == 1 && $out == "FAIL x: app: missing key"* ]]'
 r FAKE_ALLOCS='[{"ClientStatus":"running","TaskStates":{"app":{"State":"pending","Events":[{"Type":"Driver Failure","DisplayMessage":"No such container"}]}}}]'

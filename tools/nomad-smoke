@@ -42,7 +42,10 @@ for f in "$@"; do
   # stub every nomadVar path a template reads, with every key any template reads: one put per path (a put replaces
   # the whole variable: per template, cal's cloudflared template erased db_password and postgres would not start)
   jq -r '.Job.TaskGroups[].Tasks[].Templates[]?.EmbeddedTmpl // empty | @json' "$d/j.json" | while read -r t; do
-    t=$(jq -r . <<<"$t"); keys=$(grep -o '{{[^}]*}}' <<<"$t" | grep -o '\.[A-Za-z_][A-Za-z0-9_]*' | tr -d . | sort -u)
+    # an optional key (one a `with`/`if` guards) stays unset, as live: cal's GOOGLE_API_CREDENTIALS='smoke' failed
+    # JSON.parse and every page answered 500 (canary 12-23 18:27; live cal 200)
+    t=$(jq -r . <<<"$t"); opt=$(grep -oE '\{\{-? *(with|if) +\.[A-Za-z_][A-Za-z0-9_]*' <<<"$t" | grep -o '[A-Za-z0-9_]*$')
+    keys=$(grep -o '{{[^}]*}}' <<<"$t" | grep -o '\.[A-Za-z_][A-Za-z0-9_]*' | tr -d . | sort -u | grep -vxF -f <(echo "${opt:-.}"))
     for p in $(grep -o 'nomadVar "[^"]*"' <<<"$t" | cut -d'"' -f2 | sort -u); do for k in ${keys:-x}; do echo "$p $k=smoke"; done; done
   done | sort -u | awk '{ k[$1] = k[$1] " " $2 } END { for (p in k) print p k[p] }' | while read -r p kv; do
     nomad var put -force "$p" $kv >/dev/null 2>&1; done
