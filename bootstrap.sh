@@ -6705,6 +6705,25 @@ WantedBy=local-fs.target" "castiron data: bind mount from $home"; then
   return 0
 }
 
+# castiron first on the disks (Ben 2026-12-24: "give castiron priority access to the drives"; fleet-control fleet 39).
+# The media disks run bfq, which splits a busy disk by cgroup weight, parent first: system.slice vs user.slice (deluged,
+# slskd, media-pipeline: on 12-24 their seeks held seagate2 at 100 % and castiron's startup sweep there took 40-600 s).
+# So user.slice drops to 25 (system.slice gets 80 % of a contended disk) and castiron to 1000 inside system.slice.
+# Weights only matter under contention: an idle disk is still all Deluge's. A weight needs a daemon-reload, no restart.
+castiron_io_first() {
+  local c=0
+  put_etc_file /etc/systemd/system/castiron.service.d/40-io-first.conf \
+"# Written by arch-bootstrap (castiron_io_first). Edit bootstrap.sh, not this file.
+[Service]
+IOWeight=1000" "castiron: I/O weight 1000" && c=1
+  put_etc_file /etc/systemd/system/user.slice.d/40-castiron-first.conf \
+"# Written by arch-bootstrap (castiron_io_first): user sessions (torrents, media-pipeline) yield the disks to castiron.
+[Slice]
+IOWeight=25" "user.slice: I/O weight 25, castiron first" && c=1
+  (( c )) && { run sudo systemctl daemon-reload || warn "daemon-reload failed -- castiron's I/O weight applies at the next boot"; }
+  return 0
+}
+
 # castiron writes into VIDEO folders only (Ben 2026-12-17, castiron decide "16.6": subtitle fetch, story 16.6, puts .srt
 # next to the video). The sandbox opens every media root (the /srv/media mounts in fstab) and keeps the folders that
 # hold no video read-only: on seagate2/3 music is 770 ben:jellyfin and castiron is in jellyfin, so the sandbox is
@@ -6808,6 +6827,7 @@ StateDirectoryMode=0750
 ExecStartPre=/usr/bin/timeout 60 /bin/sh -c 'for a in $listen; do until ip -o addr show | grep -qF \" \$\$a/\"; do sleep 1; done; done'" \
     "castiron: boot ordering after the tailnet" && changed=1
   castiron_media_write && changed=1
+  castiron_io_first
 
   local cfg="# Written by arch-bootstrap (setup_castiron; station-maintenance media-center 7). Edit bootstrap.sh, not this file.
 # Roots, collections, devices and profiles are not configured here: castiron keeps them in its database (its API).
