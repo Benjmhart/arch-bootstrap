@@ -68,7 +68,7 @@ job "homepage" {
                   description: site analytics
               - Stirling PDF:
                   href: https://pdf.devproductive.dev
-                  description: PDF tools: merge, split, OCR, convert
+                  description: "PDF tools: merge, split, OCR, convert"
               - Audiobookshelf:
                   href: https://audiobooks.devproductive.dev
                   description: audiobooks
@@ -83,7 +83,7 @@ job "homepage" {
                   description: net worth and holdings
               - Monica:
                   href: https://monica.devproductive.dev
-                  description: people: contacts, notes, reminders
+                  description: "people: contacts, notes, reminders"
               - Navidrome:
                   href: https://music.devproductive.dev
                   description: music (trial)
