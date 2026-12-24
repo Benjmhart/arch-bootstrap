@@ -42,8 +42,8 @@ agents() {  # herdr agents on one machine: pane, repo, status (muse = queue head
   echo; echo "== errands open for Ben (every machine; improvement 3, Ben 2026-12-12)"
   errands list 2>/dev/null || echo "(errands failed)"
   # Arch news (Ben 2026-12-24: "take informant off sudo, and have you read it regularly"): the agent reads each item,
-  # tells Ben only what needs him, and marks it read (`informant read`; the read list is wheel-writable, bootstrap.sh).
-  echo; echo "== unread Arch news on $self (read each: informant read; its pacman hook and fpush wait on them)"
+  # tells Ben only what needs him, and marks it read (`informant --no-cache read`: the cache is group informant; the read list is wheel-writable, bootstrap.sh).
+  echo; echo "== unread Arch news on $self (read each: informant --no-cache read; its pacman hook and fpush wait on them)"
   command -v informant >/dev/null && { informant --no-cache list --unread 2>/dev/null || echo "(informant failed)"; } || echo "(no informant)"
   echo; echo "== newest fleet-health report"
   f=$(ls -t "$OPS/$self"-fleet-health-*.log 2>/dev/null | head -1)

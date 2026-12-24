@@ -1264,7 +1264,7 @@ preflight() {
   # Unread Arch news (informant on micro; Ben 2026-12-20, fleet 39 OSS round 9): its pacman hook would abort micro's
   # apply, so the push waits here until Ben reads it. list changes no read list (root's; ben only reads it).
   local news; command -v informant >/dev/null && news=$(informant --no-cache list --unread 2>/dev/null) && [[ -n $news ]] &&
-    { nogo "unread Arch news (micro's agent reads it at chief-sweep, or: informant read): $(head -3 <<<"$news" | tr -s '\n ' ' ')"; n=$((n+1)); }
+    { nogo "unread Arch news (micro's agent reads it at chief-sweep, or: informant --no-cache read): $(head -3 <<<"$news" | tr -s '\n ' ' ')"; n=$((n+1)); }
   [[ -n ${last[3]:-} ]] && gitr sec diff --name-only "${last[3]}" origin/master | grep -qxF Passwords.kdbx && vault=1
   ab_tests "${T[ab]}" "${T[dot]}" && AB_TESTED="${T[ab]} ${T[dot]}" || { nogo "arch-bootstrap ${T[ab]:0:7}: its own tests fail (above)"; n=$((n+1)); }
   # The incoming Nomad job files parse (fleet 77): a warning, not a hold (the machines do not depend on them). A job
