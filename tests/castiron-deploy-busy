@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# tests/castiron-deploy-busy: tools/castiron-deploy's busy() fails closed (castiron review 2026-12-24) and sees browser /
+# TV-app viewers by bytes castiron sends (stub ss in its real two-line -ti format, sampled before and after 5 s).
+set -u
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; mkdir "$t/bin"; echo 0 > "$t/n"
+checks=$(sed -n '/^TOKEN=/,/^why= /p' tools/castiron-deploy | sed '$d')
+# ss: 1st call bytes $t/a, 2nd $t/b (one connection; plus a new one if $t/new)
+cat > "$t/bin/ss" <<S
+#!/bin/bash
+n=\$(<$t/n); echo \$((n+1)) > $t/n; f=$t/a; ((n % 2)) && f=$t/b
+printf '0      0      192.168.1.90:8420 192.168.1.20:5555\n\t cubic wscale:7,7 bytes_sent:9 bytes_acked:%s bytes_received:1\n' \$(<\$f)
+((n % 2)) && [[ -e $t/new ]] && printf '0      0      192.168.1.90:8420 192.168.1.21:6666\n\t cubic bytes_acked:2000000\n'
+true
+S
+printf '#!/bin/bash\necho ${HEALTH_CODE:-200}\n' > "$t/bin/curl"; printf '#!/bin/bash\ntrue\n' > "$t/bin/sleep"; chmod +x "$t/bin/"*
+run() {   # run EXPECT LABEL: busy() with the stubs; LIST_RC / LIST_OUT shape `castiron playback list`
+  local got; PATH=$t/bin:$PATH TOKEN_FILE=$t/token bash -c "set -o pipefail   # as tools/castiron-deploy
+    as_ben() { printf '%s' \"\${LIST_OUT:-[]}\"; return \${LIST_RC:-0}; }
+    HEALTH=http://x/api/v1/health BIN=castiron
+    $checks
+    TOKEN=\$TOKEN_FILE; why=; last_stream=\${LAST:-\$((SECONDS - 999))}
+    busy && echo \"busy: \$why\" || echo idle"
+}
+check() { local want=$1 label=$2 got; got=$(run); [[ $got == "$want"* ]] && echo "ok: $label" || { echo "FAIL $label: $got"; exit 1; }; }
+echo 100 > "$t/a"; echo 100 > "$t/b"
+check "busy: no readable" "no token file = busy"
+touch "$t/token"
+check idle "token, no Cast session, no traffic = idle"
+LIST_RC=1 check "busy: playback list failed" "list fails, castiron answering = busy"
+LIST_RC=1 HEALTH_CODE=000 check idle "list fails, castiron down = idle (the deploy is the fix)"
+LIST_OUT='[{"state":"paused"}]' check "busy: a Cast session" "paused Cast session = busy"
+echo 2000000 > "$t/b"; check busy "2 MB on a connection in 5 s = busy"
+echo 100 > "$t/b"; touch "$t/new"; check busy "a new connection's bytes count in full"
+rm "$t/new"; LAST=$SECONDS check "busy: no video" "quiet now but video < 180 s ago = busy"
+printf '#!/bin/bash\nexit 1\n' > "$t/bin/ss"; check busy "ss fails = busy"

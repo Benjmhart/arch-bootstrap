@@ -54,15 +54,38 @@ as_ben "$new" --version
 # Never restart under a viewer (owner bug report 2026-11-08: deploys cut off casts mid-episode).
 # The build above runs during playback; the install waits until no session is live, then goes at once.
 # ponytail: 10 s poll, 12 h cap (a session left paused overnight must not block deploys forever).
+# Fails closed (castiron review 2026-12-24): a check that cannot run counts as busy, except a castiron that does not
+# answer at all (no one can be watching it; the deploy is then the fix). `playback list` knows only Cast sessions, so
+# browser and TV-app viewers count by bytes castiron sends: any socket on :8420 sending >= 1 MB in a 5 s sample, and
+# 180 s of quiet before the restart (players buffer ahead and go quiet for a while).
+# ponytail: a viewer paused > 180 s in a browser or the TV app looks idle; a castiron "active streams" API fixes that.
+# tests/castiron-deploy-busy runs the lines from here to "why= ".
 TOKEN=/home/ben/.castiron-token
-busy() {
-  [[ -r $TOKEN ]] || return 1
-  as_ben "$BIN" --server "${HEALTH%/api/v1/health}" --token-file "$TOKEN" --json playback list 2>/dev/null \
-    | grep -Eq '"state":"(starting|playing|paused)"'
+PORT=8420 QUIET=180
+sent() {   # "local-peer bytes_acked" per connection; ss prints the counters on each connection's second line
+  ss -tinH state established "( sport = :$PORT )" \
+    | awk '/^[0-9]/{k=$3"-"$4; next} {for(i=1;i<=NF;i++) if($i ~ /^bytes_acked:/){split($i,a,":"); print k, a[2]}}'
 }
-waited=0
+streaming() {   # 0 if castiron sent >= 1 MB on any connection over 5 s (a new connection counts in full)
+  local before after
+  before=$(sent) || return 0; sleep 5; after=$(sent) || return 0
+  awk 'NR==FNR{b[$1]=$2; next} {d+=$2-($1 in b ? b[$1] : 0)} END{exit !(d >= 1048576)}' <(echo "$before") <(echo "$after")
+}
+busy() {
+  if [[ ! -r $TOKEN ]]; then why="no readable $TOKEN"; return 0; fi
+  local out
+  if ! out=$(as_ben "$BIN" --server "${HEALTH%/api/v1/health}" --token-file "$TOKEN" --json playback list 2>/dev/null); then
+    [[ $(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "$HEALTH" || true) == 000 ]] && return 1
+    why="playback list failed"; return 0
+  fi
+  if grep -Eq '"state":"(starting|playing|paused)"' <<<"$out"; then why="a Cast session"; return 0; fi
+  if streaming; then last_stream=$SECONDS; fi
+  if (( SECONDS - last_stream < QUIET )); then why="no video sent for ${QUIET}s yet"; return 0; fi
+  return 1
+}
+why= last_stream=$SECONDS waited=0
 while busy && (( waited < 43200 )); do
-  (( waited % 300 == 0 )) && echo "== waiting: something is playing (${waited}s so far)"
+  (( waited % 300 == 0 )) && echo "== waiting: $why (${waited}s so far)"
   sleep 10; waited=$((waited + 10))
 done
 
