@@ -5470,6 +5470,12 @@ install_browser_search_policy() {
     put_etc_file /etc/chromium/policies/managed/memory-saver.json '{ "HighEfficiencyModeEnabled": true, "MemorySaverModeSavings": 2 }' \
       "Chromium Memory Saver (aggressive)" || true
   fi
+  # Vivaldi on beast-arch too (Ben 2026-12-25, errand 3391: "set it up on beast arch ... set it up for vivaldi?");
+  # balanced (1) as on micro, written there by the lean block.
+  if [[ $(uname -n) == beast-arch ]]; then
+    put_etc_file /etc/vivaldi/policies/managed/memory-saver.json '{ "HighEfficiencyModeEnabled": true, "MemorySaverModeSavings": 1 }' \
+      "Vivaldi Memory Saver (balanced)" || true
+  fi
   # Vimium in Vivaldi, fetched from Google's update service by the browser itself on
   # its next start -- no Web Store visit (task 22). normal_installed: installed and
   # kept installed, but it can be disabled. Settings come from tools/vimium-restore.
@@ -5519,10 +5525,12 @@ install_browser_search_policy() {
     '"$kpxc"'
   }
 }' "Harper installed, KeePassXC-Browser removed in Chromium (policy)" || true
-  # Firefox reads one policies.json, not a directory; nothing else writes it yet.
+  # Firefox reads one policies.json, not a directory; nothing else writes it yet. unloadOnLowMemory: Firefox has no
+  # Memory Saver timer, only "unload the oldest tabs when memory is low", off on Linux by default (Ben 2026-12-25,
+  # errand 3391: "is there a similar tool for firefox?"). Status default: about:config can still turn it off.
   put_etc_file /etc/firefox/policies/policies.json \
-    '{ "policies": { "SearchEngines": { "Default": "DuckDuckGo" }, "OfferToSaveLogins": false, "ExtensionSettings": { "{b743f56d-1cc1-4048-8ba6-f9c2ab7aa54d}": { "installation_mode": "normal_installed", "install_url": "https://addons.mozilla.org/firefox/downloads/latest/dracula-dark-colorscheme/latest.xpi" }, "harper@writewithharper.com": { "installation_mode": "normal_installed", "install_url": "https://addons.mozilla.org/firefox/downloads/latest/private-grammar-checker-harper/latest.xpi" } } } }' \
-    "Firefox DuckDuckGo default search, no save-password prompts, Dracula theme (AMO dracula-dark-colorscheme, a static theme), Harper" || true
+    '{ "policies": { "SearchEngines": { "Default": "DuckDuckGo" }, "OfferToSaveLogins": false, "Preferences": { "browser.tabs.unloadOnLowMemory": { "Value": true, "Status": "default" } }, "ExtensionSettings": { "{b743f56d-1cc1-4048-8ba6-f9c2ab7aa54d}": { "installation_mode": "normal_installed", "install_url": "https://addons.mozilla.org/firefox/downloads/latest/dracula-dark-colorscheme/latest.xpi" }, "harper@writewithharper.com": { "installation_mode": "normal_installed", "install_url": "https://addons.mozilla.org/firefox/downloads/latest/private-grammar-checker-harper/latest.xpi" } } } }' \
+    "Firefox DuckDuckGo default search, no save-password prompts, tabs unloaded on low memory, Dracula theme (AMO dracula-dark-colorscheme, a static theme), Harper" || true
 }
 
 # zram is this machine's ONLY swap: zram configured, no SWAP_PARTUUID, and nothing
