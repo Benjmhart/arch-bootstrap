@@ -74,7 +74,7 @@ stable-diffusion.cpp-vulkan-bin      427f0aaaff0c6b934a9d074624cd97563bb89e8d   
 brogue-ce                            175edf8ee2e348763f0fa9620837a1d362ed3af8   # not: media-center
 # Mindustry 160.8 (Ben 2026-12-05, station-maintenance fleet 59): factory building + tower defense, graphical. Upstream's
 # own release jar + sha256, a two-line launcher (java -jar), icons extracted at build; no install hooks. Pulls a Java runtime.
-mindustry-bin                        c4b4af8a4f4cc95b65be0627553842a1ce5d3b57   # not: media-center
+mindustry-bin                        15c104c672a655918f32819974d8aea6b08c501f   # not: media-center
 # Veloren 0.18.0 (Ben 2026-12-05, station-maintenance fleet 59: "on surfboard"): open-world voxel RPG, from source: git
 # tag v0.18.0 (1d12f35), Rust nightly-2025-09-08 via rustup (its rust-toolchain file), git-lfs assets; no install hooks.
 # Not veloren-bin: its GitLab "latest artifacts" URL failed its sha512 (fpush 2026-12-05 11:54). Test-built 2026-12-05 in
