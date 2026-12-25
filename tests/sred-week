@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# chores/sred-week: prompts only a free tax-prep pane; anything else goes to the inbox
+set -euo pipefail
+run=$(realpath "$(dirname "$0")/../chores/sred-week/run.sh"); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/bin" "$t/projects/station-maintenance/bin"
+printf '#!/bin/sh\ncat "%s/agents"\n' "$t" > "$t/bin/herdr"
+printf '#!/bin/sh\necho "prompt $1 $2" >> "%s/log"\n' "$t" > "$t/bin/agent-prompt"
+printf '#!/bin/sh\necho "inbox $(cat)" >> "%s/log"\n' "$t" > "$t/projects/station-maintenance/bin/inbox"
+chmod +x "$t"/bin/* "$t/projects/station-maintenance/bin/inbox"
+check() { # NAME WANT STATUS FOCUSED DRAFT DIR
+  : > "$t/log"
+  echo "{\"result\":{\"agents\":[{\"agent\":\"claude\",\"cwd\":\"$t/projects/$6\",\"agent_status\":\"$3\",\"focused\":$4,\"pane_id\":\"w9:p1\",\"tokens\":{\"queues_draft\":\"$5\"}}]}}" > "$t/agents"
+  HOME=$t PATH=$t/bin:$PATH TRIES=1 "$run" >/dev/null
+  [[ $(cat "$t/log") == "$2 SR&ED weekly check: run sred/confirm-week ask" ]] || { echo "FAIL $1: $(cat "$t/log")"; exit 1; }
+  echo "ok $1"
+}
+check idle "prompt w9:p1" idle false "" tax-prep
+check done "prompt w9:p1" "done" false 0 tax-prep
+check busy inbox working false "" tax-prep
+check focused inbox idle true "" tax-prep
+check draft inbox idle false 1 tax-prep
+check other-repo inbox idle false "" castiron

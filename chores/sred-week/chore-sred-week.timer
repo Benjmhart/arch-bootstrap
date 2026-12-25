@@ -1,0 +1,10 @@
+[Unit]
+Description=Mondays on beast-arch: the tax-prep agent files Ben's weekly SR&ED check (arch-bootstrap chores/sred-week)
+
+[Timer]
+OnCalendar=Mon 09:00
+Persistent=true
+Unit=chore@sred-week.service
+
+[Install]
+WantedBy=timers.target

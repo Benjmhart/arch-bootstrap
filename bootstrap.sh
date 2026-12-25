@@ -4981,6 +4981,7 @@ install_chores() {
   timeout 30 nvidia-smi -L >/dev/null 2>&1 && extra+=" gpu-watch"   # an Nvidia GPU off the bus pages Ben (surfboard 13, 2026-12-17)
   [[ $(uname -n) == "${COMMS_CHECK_HOST:-beast-arch}" ]] && extra+=" comms-check"   # the morning /comms-check in the personal-comms pane (fleet 53)
   [[ $(uname -n) == "${IMAGE_BUMP_HOST:-beast-arch}" ]] && extra+=" image-bump"   # Mondays: the station-maintenance agent bumps Nomad images (fleet 78)
+  [[ $(uname -n) == beast-arch && -d $HOME/projects/tax-prep/sred ]] && extra+=" sred-week"   # Mondays: the tax-prep agent files the weekly SR&ED check
   if [[ $(uname -n) == "${PROJECT_BOARD_HOST:-beast-arch}" ]]; then extra+=" project-board compute-board"   # BMAD plan/CI/deploy page (fleet 39); HTCondor page (fleet 66)
     systemctl --user is-enabled --quiet project-board-web.service 2>/dev/null && ok "project board on the tailnet (:8780)" \
       || { run systemctl --user enable --now "$d/project-board/project-board-web.service"; did "project board served on the tailnet, port 8780"; }
