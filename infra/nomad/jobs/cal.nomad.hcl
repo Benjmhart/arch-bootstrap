@@ -64,7 +64,7 @@ job "cal" {
     task "cal" {
       driver = "docker"
       config {
-        image        = "ghcr.io/benjmhart/cal.diy@sha256:f650e1bdd99747db4cb738547c1ea38ccc93880a3df19968d891bf4cb2a3da25"
+        image        = "ghcr.io/benjmhart/cal.diy@sha256:705bd2104ecff2019923d0465e2f684e7a6e70fee6ed6551b9900a2036047b74"
         network_mode = "container:postgres-${NOMAD_ALLOC_ID}"
         security_opt = ["no-new-privileges"]
         pids_limit   = 512
