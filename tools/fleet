@@ -843,27 +843,33 @@ sign_pending() {
 # new node; a restart keeps its signed node), and any job's node locked out now. One y/N; sets SIGN_PRE and SIGN_OK
 # (the approved names), which `fleet jobs` (fjobs) asks first; its sign_pending then signs only those.
 ts_names() { sed -n 's/^[[:space:]]*TS_HOSTNAME[[:space:]]*=[[:space:]]*"\([a-z0-9-]*\)".*/\1/p' | sort -u; }
+# locked_jobs AB: nodes locked out of the tailnet now that a job file of AB names. Not every locked-out node: gc1, a cloud
+# VM waiting to be signed, held cal's patched image back (2026-12-25).
+locked_jobs() {
+  local all; all=$(gitr ab grep -h TS_HOSTNAME "$1" -- 'infra/nomad/jobs/*.nomad.hcl' 2>/dev/null | ts_names)
+  [[ -n $all ]] || return 0
+  tailscale lock status --json 2>/dev/null | jq -r '.FilteredPeers[]?.DNSName // empty' |
+    cut -d. -f1 | sed 's/-[0-9]*$//' | grep -xF -f <(printf '%s\n' $all) | sort -u
+}
 # new_nodes BASE HEAD: the service nodes a job deploy from BASE to HEAD may add to the tailnet, so need Ben's Tailnet Lock
-# signature: a changed job's TS_HOSTNAME that is no peer now (cal, or cal-N), plus any locked out now. Empty = the
+# signature: a changed job's TS_HOSTNAME that is no peer now (cal, or cal-N), plus any job's node locked out now. Empty = the
 # deploy adds none: `fleet jobs --auto` may run it (Ben 2026-12-23, fleet 39 decide: "option 1").
 new_nodes() {
   local peers changed locked n out=()
   peers=$(tailscale status --json 2>/dev/null | jq -r '.Peer // {} | .[] | .DNSName // empty' | cut -d. -f1 | sed 's/-[0-9]*$//' | sort -u)
   changed=$(gitr ab diff --name-only "$1" "$2" -- infra/nomad/jobs 2>/dev/null | grep '\.nomad\.hcl$' |
     while read -r n; do gitr ab show "$2:$n" 2>/dev/null; done | ts_names)
-  locked=$(tailscale lock status --json 2>/dev/null | jq -r '.FilteredPeers[]?.DNSName // empty' | cut -d. -f1 | sed 's/-[0-9]*$//')
+  locked=$(locked_jobs "$2")
   for n in $changed; do grep -qxF "$n" <<<"$peers" || out+=("$n"); done
   printf '%s\n' "${out[@]}" $locked | grep . | sort -u | xargs
 }
 
 sign_ask() {
-  local f all changed locked names a
+  local f changed locked names a
   SIGN_PRE=1 SIGN_OK=
-  all=$(gitr ab grep -h TS_HOSTNAME "$2" -- 'infra/nomad/jobs/*.nomad.hcl' 2>/dev/null | ts_names)
   changed=$(gitr ab diff --name-only "$1" "$2" -- infra/nomad/jobs 2>/dev/null | grep '\.nomad\.hcl$' |
     while read -r f; do gitr ab show "$2:$f" 2>/dev/null; done | ts_names)
-  [[ -n $all ]] && locked=$(tailscale lock status --json 2>/dev/null | jq -r '.FilteredPeers[]?.DNSName // empty' |
-    cut -d. -f1 | sed 's/-[0-9]*$//' | grep -xF -f <(printf '%s\n' $all) | sort -u)
+  locked=$(locked_jobs "$2")
   names=$(printf '%s\n' $changed $locked | grep . | sort -u | tr '\n' ' '); names=${names% }
   [[ -n $names ]] || return 0
   line_mode "$IN"
@@ -1784,7 +1790,7 @@ jobs)   # fjobs: micro's checkout's job files (fpush brought them, the canary sm
   fi
   rm -f "$STATE/nomad-held"
   if [[ -n $auto && ${result[nomad]} == ok ]]; then echo "$ab" > "$NOMAD_DONE"
-    lk=$(tailscale lock status --json 2>/dev/null | jq -r '.FilteredPeers[]?.DNSName // empty' | cut -d. -f1 | xargs)
+    lk=$(locked_jobs "$ab" | xargs)
     [[ -z $lk ]] || { echo "jobs of ${ab:0:7} deployed, but locked out of the tailnet now: $lk (fleet sign NAME)"; exit 75; }
     echo "FJOBS OK (auto) -- the cluster runs arch-bootstrap ${ab:0:7}'s jobs"; exit 0
   fi

@@ -734,6 +734,8 @@ fa() { PATH="$N/bin:$PATH" FLEET_SECRETS=$N/sec fleet jobs --auto 2>&1; }
 gc add -A infra/nomad/jobs && gc commit -qm "dflt job"; git -C "$A" rev-parse HEAD > "$H/.local/state/fleet/nomad-deployed"
 rm -f "$N/submitted"; out=$(fa); rc=$?
 check "jobs --auto: no job change since the last fjobs: nothing submitted"  '(( rc == 0 )) && grep -q "no job changes since" <<<"$out" && [[ ! -e $N/submitted ]]'
+# gc1, a cloud VM no job file names, locked out all the while: it must not hold the jobs back (2026-12-25, cal's patched image)
+printf '#!/bin/bash\n[[ $1 == lock ]] && echo %s || echo "{}"\n' "'{\"FilteredPeers\":[{\"NodeKey\":\"nodekey:g\",\"DNSName\":\"gc1.x.ts.net.\"}]}'" > "$N/bin/tailscale"; chmod +x "$N/bin/tailscale"
 printf 'job "dflt" {\n  # edited\n}\n' > "$A/infra/nomad/jobs/dflt.nomad.hcl"; gc commit -qam "dflt edited"
 out=$(fa); rc=$?
 check "...a change adding no tailnet node: deployed alone, its head kept"  '(( rc == 0 )) && grep -qx dflt "$N/submitted" && grep -q "FJOBS OK (auto)" <<<"$out" && [[ $(cat "$H/.local/state/fleet/nomad-deployed") == $(git -C "$A" rev-parse HEAD) ]]'
@@ -744,6 +746,7 @@ out=$(fa); rc=$?
 check "...said once per head"  '(( rc == 0 )) && grep -q "said already" <<<"$out"'
 rm -f "$H/.local/state/fleet/nomad-deployed" "$H/.local/state/fleet/fjobs-auto-said"; out=$(fa); rc=$?
 check "...no fjobs recorded yet: 75, nothing submitted"  '(( rc == 75 )) && grep -q "no fjobs recorded yet" <<<"$out" && [[ ! -e $N/submitted ]]'
+rm -f "$N/bin/tailscale"
 gc rm -q infra/nomad/jobs/newsvc.nomad.hcl; gc commit -qm "newsvc gone"
 # a job its canary smoke held back (2026-12-23, cal): nomad-deployed keeps the old head, retried at the next head only
 fs=$H/.local/state/fleet; git -C "$A" rev-parse HEAD > "$fs/nomad-deployed"; b0=$(cat "$fs/nomad-deployed")
