@@ -228,7 +228,9 @@ ops_app_errands() {
     else attn "could not file the errand, do it yourself: at $h, $u: $w"; fi
   done
 }
-trap 'rc=$?; _ops_helpers_stop; forget_secrets; touch_wait_off; ops_report $rc; ops_errand_close $rc; ops_app_errands $rc' EXIT
+# set +e and exit $rc: under a script's set -e, a reporting step that fails here (agent-prompt to a pane that is gone,
+# an errand drop) ended a run that had printed 🎉 with exit 1 (media-center 2026-12-24, fleet 39).
+trap 'rc=$?; set +e; _ops_helpers_stop; forget_secrets; touch_wait_off; ops_report $rc; ops_errand_close $rc; ops_app_errands $rc; exit $rc' EXIT
 
 # --- 3. retry -------------------------------------------------------------------------------------------------------
 # with_secret NAME TRIES CMD...: runs CMD with the secret on stdin. CMD exits 3 for "wrong password" (asked again, up to
