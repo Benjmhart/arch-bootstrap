@@ -183,7 +183,7 @@ sed 's#^RELEASE_DIR *=.*#RELEASE_DIR = /opt/condor/usr#; s#^LOCAL_CONFIG_DIR *=.
   [ "$role" = submit ] || { echo 'STARTER_ALLOW_RUNAS_OWNER = (TARGET.Owner =?= "ci")'; echo "NOBODY_SLOT_USER = fleetjob"; }   # SLOT1_USER missed dynamic slots: jobs ran as nobody (az1, 2026-12-14)
   echo "FleetHost = \"$h\""; echo "HasKVM = $([ -e /dev/kvm ] && echo True || echo False)"
   echo "HasTestVMs = $([ "$h" = surfboard ] && echo True || echo False)"; echo "HasCI = $([ $ci = yes ] && echo True || echo False)"
-  echo "FleetVM = $([ -x /usr/local/lib/fleet-vm/run ] && [ -d /var/lib/fleet-vm ] && echo True || echo False)"   # fleet-run --vm
+  echo "FleetVM = $([ -x /usr/local/lib/fleet-vm/run ] && [ -s /var/lib/fleet-vm/image.raw ] && echo True || echo False)"   # fleet-run --vm; the image, not just its dir: carbon advertised an empty one (2026-12-24); a host sees its first image at the next setup
   # CI jobs at once (each asks 4 CPUs, 8 GB): beast-arch (16 CPUs) ran three repo runners side by side before HTCondor;
   # one slot made every repo's jobs queue behind each other (2026-12-04, fleet 64). The laptops: one.
   echo "MACHINE_RESOURCE_CiSlots = $ncis"
