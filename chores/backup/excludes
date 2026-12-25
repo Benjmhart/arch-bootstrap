@@ -26,6 +26,10 @@
 # caches and trash
 /home/*/.cache
 /home/*/.local/share/Trash
+# Rootless podman storage: files under its subuids (100000+) are unreadable to ben, so restic ends with exit 3
+# (beast-arch 2026-12-25: an empty anonymous volume of 12-24). Images rebuild; data a container must keep goes in a
+# bind mount under ~ instead of a named volume.
+/home/*/.local/share/containers/storage
 **/Cache
 **/Code Cache
 **/GPUCache
