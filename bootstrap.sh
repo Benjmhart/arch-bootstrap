@@ -7521,6 +7521,26 @@ fallback_options="-S autodetect"' "mkinitcpio: fallback image only" && rebuild=1
 # mkinitcpio builds nothing for this kernel.
 ALL_kver="/boot/vmlinuz-linux-lts"
 PRESETS=()' "mkinitcpio: no images for linux-lts" || true
+  # DKMS (Ben's surfboard, 2026-12-24, fleet-control fleet 39): dracut's own hook fires on usr/src/*/dkms.conf, but its
+  # script rebuilds only for a kernel's pkgbase, so an nvidia-580xx-dkms update left /boot/initramfs-linux.img with the
+  # old module: after the reboot the kernel ran 580.196.07 under 580.196.11 userspace (nvidia-smi: version mismatch).
+  # This rebuilds every kernel's dracut image after the DKMS hook (70) has built the new modules.
+  # ponytail: a kernel update with a DKMS change in one transaction builds that image twice (~1 min); fine.
+  put_etc_file /etc/pacman.d/hooks/91-dracut-dkms.hook \
+'# Written by arch-bootstrap (setup_boot): dracut images after a DKMS module change (dracut-install skips those).
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Target = usr/src/*/dkms.conf
+
+[Action]
+Description = Rebuilding the dracut images for the new DKMS modules (arch-bootstrap)
+When = PostTransaction
+Depends = dracut
+Exec = /bin/sh -c '"'"'for f in /usr/lib/modules/*/pkgbase; do [ -f "$f" ] || continue; k=${f%/pkgbase}; k=${k##*/}; read -r p < "$f"; dracut --force -L 3 "/boot/initramfs-$p.img" --kver "$k" || exit 1; done'"'"'' \
+    "pacman: dracut images rebuilt after a DKMS module change" || true
   # Plymouth was tried on 2026-11-07 and retired the same day (Ben: "call this a loss"; station-maintenance carbon 12):
   # on carbon it hung with no prompt, or showed a prompt with no text (label-freetype), then hung again with
   # label-pango. pkglist-remove.txt takes the package off; this takes off what setup_boot wrote for it.
@@ -7539,8 +7559,10 @@ PRESETS=()' "mkinitcpio: no images for linux-lts" || true
     grep -q libcryptsetup-token-systemd-fido2 <<<"$l" && grep -q 'systemd-cryptsetup$' <<<"$l" \
       && grep -q 'systemd-cryptsetup@.service.d/50-console-notices.conf$' <<<"$l" \
       && { (( ! REMOTE_UNLOCK_ON )) || grep -q 'usr/bin/unlock-prompt$' <<<"$l"; }; }
-  if (( rebuild )) || ! dracut_ok || ! sudo test -f /boot/initramfs-linux-fallback.img; then
-    local kver; kver=$(pacman -Qlq linux | grep -m1 '/vmlinuz$'); kver=${kver%/vmlinuz}; kver=${kver##*/}
+  # dkms_newer IMG KVER: a DKMS module built after IMG (surfboard 2026-12-24: the image kept nvidia 580.196.07).
+  dkms_newer() { [[ -n $(sudo find "/usr/lib/modules/$2/updates" -name '*.ko*' -newer "$1" -print -quit 2>/dev/null) ]]; }
+  local kver; kver=$(grep -m1 '/vmlinuz$' <<<"$(pacman -Qlq linux)"); kver=${kver%/vmlinuz}; kver=${kver##*/}
+  if (( rebuild )) || ! dracut_ok || dkms_newer "$img" "$kver" || ! sudo test -f /boot/initramfs-linux-fallback.img; then
     run sudo dracut --force "$img" "$kver" && run sudo mkinitcpio -p linux \
       || { warn "building the boot images failed -- the old menu stays"; return 1; }
     dracut_ok || { warn "$img has no FIDO2 token module or systemd-cryptsetup -- the old menu stays"; return 1; }
@@ -7557,8 +7579,8 @@ PRESETS=()' "mkinitcpio: no images for linux-lts" || true
   fi
   local lts=/boot/initramfs-linux-lts.img
   if pacman -Qq linux-lts >/dev/null 2>&1; then
-    if (( rebuild )) || ! dracut_ok "$lts"; then
-      local lkver; lkver=$(pacman -Qlq linux-lts | grep -m1 '/vmlinuz$'); lkver=${lkver%/vmlinuz}; lkver=${lkver##*/}
+    local lkver; lkver=$(grep -m1 '/vmlinuz$' <<<"$(pacman -Qlq linux-lts)"); lkver=${lkver%/vmlinuz}; lkver=${lkver##*/}
+    if (( rebuild )) || ! dracut_ok "$lts" || dkms_newer "$lts" "$lkver"; then
       if run sudo dracut --force "$lts" "$lkver" && dracut_ok "$lts"; then did "boot image: dracut $lts ($lkver)"
       else warn "$lts failed its checks -- the LTS entry stays out of the menu"; run sudo rm -f "$lts"; fi
     else ok "LTS image in place (dracut with FIDO2)"; fi
