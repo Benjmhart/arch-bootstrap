@@ -4,12 +4,12 @@ herdr-queues https://github.com/Benjmhart/herdr-queues v0.57.3 f954c431bcdbfe84d
 herdr-inandout https://github.com/Benjmhart/herdr-inandout v0.4.2 830bc56ca1de323a5dd2f24330032da75736f267
 herdr-auto-title https://github.com/kryptamine/herdr-auto-title v0.26.1 32bd1b8c571b97e73287eb3c341823cfc6a826df
 herdr-machine-icons https://github.com/Benjmhart/herdr-machine-icons v0.2.0 df336c54ff6831c27c10b948c9f33060bc9ba5f6
-agent-decide https://github.com/Benjmhart/agent-decide v0.38.6 0686f036e5b6aa67a39109448a6dd09e16615fdb
+agent-decide https://github.com/Benjmhart/agent-decide v0.38.7 282e03918647ced4cece067649af97d5ece19505
 agent-next https://github.com/Benjmhart/agent-next v0.2.2 82dbb9ff021c33465a8a2b0dd26c416bd4a4dab2
 agent-upgrade https://github.com/Benjmhart/agent-upgrade v0.7.1 e5c9327808b651f0893c22987172d5936464380a
 agent-refresh https://github.com/Benjmhart/agent-refresh v0.2.0 be255f9a79d69cda8df360b3dd63e37a0bf6eafa
 keybind-find https://github.com/Benjmhart/keybind-find v1.5.2 bb5a4e0d8f71e02f99d8dc892dc218abd97eb7a8
-mkt:agent-decide https://github.com/Benjmhart/agent-decide v0.38.6 0686f036e5b6aa67a39109448a6dd09e16615fdb
+mkt:agent-decide https://github.com/Benjmhart/agent-decide v0.38.7 282e03918647ced4cece067649af97d5ece19505
 mkt:browser-steering https://github.com/Benjmhart/browser-steering v0.2.2 f202821857f904988a92a286efdfdf42c3acfd1b
 mkt:ponytail https://github.com/DietrichGebert/ponytail - c982cd411abb53323c4baa1baa3c2f020b8d0b08
 mkt:bmad-method-harness https://github.com/aj-geddes/claude-code-bmad-skills - 27dca0e28960f4bb2db474837a14122ae83ab160
