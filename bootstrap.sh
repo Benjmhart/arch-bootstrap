@@ -2307,7 +2307,7 @@ check_micro_pins() {
     n=${l#MOVED }; n=${n%% *}
     read -r _ u t s < <(awk -v m="mkt:$n" '$1 == m' "$SCRIPT_DIR/pins-micro.txt")
     ref=$t; [[ $t == - ]] && ref=$s
-    ps=$(jq -r --arg m "@$n" '.plugins | keys[] | select(endswith($m))' "$c/installed_plugins.json" 2>/dev/null)   # before remove drops them
+    ps=$(jq -r --arg m "@$n" '.plugins | keys[] | select(endswith($m))' "$c/installed_plugins.json" 2>/dev/null) || true   # before remove drops them
     run claude plugin marketplace remove "$n" >/dev/null 2>&1 || true
     if run claude plugin marketplace add "${u#https://github.com/}#$ref" >/dev/null \
        && [[ $(git -C "$c/marketplaces/$n" rev-parse HEAD 2>/dev/null) == "$s" ]]; then
