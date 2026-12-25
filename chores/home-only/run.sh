@@ -9,7 +9,17 @@ set -uo pipefail
 target=${HOME_ONLY_TARGET:-home-only.target}
 ssid=${HOME_SSID:-Garfield}
 why=""
-nmcli -t -f active,ssid dev wifi 2>/dev/null | grep -qxF "yes:$ssid" || why="not on $ssid"
+# The SSID of each wifi device's active connection, after NetworkManager is up (nm-online, at most 20 s). Not the scan
+# list's "active" column: just after a resume it still said no, so carbon woke on Garfield (2026-12-24 19:24:53, two s
+# after NetworkManager was CONNECTED_GLOBAL) and travel mode came on for 2 min, notification and all (fleet-control 39).
+on_ssid() { local d t c
+  while IFS=: read -r d t; do
+    [[ $t == wifi ]] && c=$(nmcli -g GENERAL.CONNECTION dev show "$d" 2>/dev/null) && [[ -n $c ]] \
+      && [[ $(nmcli -g 802-11-wireless.ssid connection show id "$c" 2>/dev/null) == "$1" ]] && return 0
+  done < <(nmcli -t -f DEVICE,TYPE dev 2>/dev/null)
+  return 1; }
+nm-online -q -t 20 >/dev/null 2>&1 || true
+on_ssid "$ssid" || why="not on $ssid"
 # Travel mode (station-maintenance fleet 58; Ben 2026-11-27: "it should go on whenever carbon leaves the garfield wifi
 # network"): away.target (dotfiles) on the wifi alone, whatever the power.
 away=${AWAY_TARGET:-away.target}
