@@ -105,7 +105,7 @@ def dora(repo, days=30):
     ev = []
     for d in sorted(ds, key=lambda d: d["created_at"]):
         st = json.loads(sh("gh", "api", f"repos/{repo}/deployments/{d['id']}/statuses?per_page=1") or "[]")
-        ev.append((ts(d["created_at"]), (st[0]["state"] if st else "pending"), d["sha"]))
+        ev.append((ts(d["created_at"]), (st[0]["state"] if isinstance(st, list) and st else "pending"), d["sha"]))
     ok = [e for e in ev if e[1] in ("success", "inactive")]
     bad = [e for e in ev if e[1] in ("failure", "error")]
     leads, prev = [], None
