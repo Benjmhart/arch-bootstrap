@@ -2555,8 +2555,7 @@ install_keybind_find() {
 #  - terminactory (`tfac`, gitlab.com/snipedbywifi/terminactory, 2026-11-15): idle factory. build.rs only embeds the
 #    game's .md pages; no network; runs pbcopy/wl-copy/xclip for its Copy button; ratatui, serde, signal-hook, libc.
 #    Not wired to Claude's Stop hook (`tfac hook`).
-#  - termfarm (github indium114, 2026-11-29, v2.2.1): idle farming. No build.rs, no network, runs nothing; ratatui,
-#    clap, serde, rand; the save is in the home folder.
+#  - termfarm (idle farming) was here 2026-11-29 .. 2026-12-25: Ben's try verdict "remove it"; uninstalled below.
 #  - incrust (github Antiz96, an Arch package maintainer; 2026-11-29, v1.1.2): idle game about compiling. No build.rs,
 #    no network; runs `genact` (pkglist-userspace) for its compile animation, if installed; state in XDG state/runtime.
 #  - skylode (idle mining) was here 2026-11-29 .. 2026-12-24: Ben's try verdict "its bad remove it"; uninstalled below.
@@ -2572,7 +2571,6 @@ install_keybind_find() {
 PQCLI_PINS=(pqcli==1.1.0 --with urwid==2.6.16 --with urwid-readline==0.15.1 --with xdg-base-dirs==6.1.0)
 IDLE_GAMES=(
   "terminactory terminactory https://gitlab.com/snipedbywifi/terminactory.git 6d76220bddef2ab8d8885a5df85dfe47235f7bb6"
-  "termfarm termfarm https://github.com/indium114/termfarm.git ac63b3b78256af2309b30739e3e5a709a0f6c86e"
   "incrust incrust https://github.com/Antiz96/incrust.git 7d8f0f3f43e37df49e78821b220a278c8d8db4eb"
   "cli-dungeon cli-dungeon https://github.com/SofusA/cli-dungeon.git f34c07d5a0866a6ea090c7f22a7f09d1222251e2"
   "hoshi hoshi https://github.com/Sannrox/hoshi.git 79c29045e3c679c47f5a91fa65536044d121489c"
@@ -2585,9 +2583,10 @@ install_idle_games() {
   fi
   have cargo || { warn "idle games: no cargo -- not installed"; return 0; }
   local g name crate url rev list; list=$(cargo install --list 2>/dev/null || true)
-  if grep -q '^skylode-tui ' <<< "$list"; then  # dropped 2026-12-24 (Ben: "its bad remove it")
-    run cargo uninstall skylode-tui >/dev/null && did "skylode removed (dropped)" || warn "skylode: uninstall failed -- next run"
-  fi
+  for crate in skylode-tui termfarm; do  # dropped by Ben's try verdicts, 2026-12-24 and 2026-12-25
+    grep -q "^$crate " <<< "$list" || continue
+    run cargo uninstall "$crate" >/dev/null && did "$crate removed (dropped)" || warn "$crate: uninstall failed -- next run"
+  done
   for g in "${IDLE_GAMES[@]}"; do
     read -r name crate url rev <<< "$g"
     if grep -q "^$crate .*?rev=$rev#" <<< "$list"; then

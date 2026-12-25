@@ -61,3 +61,5 @@ xmonad-contrib
 xmonad
 # pacmixer (Ben 2026-12-20: "Let's drop pacmixer"): its AUR build no longer compiles against gnustep-base 1.32 + GCC 16; wiremix stays.
 pacmixer
+# Veloren (Ben 2026-12-25, try errand beb4: "remove it"); was on surfboard since 2026-12-05.
+veloren
