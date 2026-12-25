@@ -18,7 +18,7 @@ CONF: /etc/ci-condor/repos ("owner/repo label,label,... [mem=MB] [cpus=N] [cloud
       request instead of learning it. Jobs and history from before CiLabels count as the repo's line without mem=. Token: /etc/ci-condor/github-token (0600, ci);
       github-token.<owner> if present, for an owner the main token cannot reach (an org: one owner per fine-grained token).
 """
-import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
 
 CONF = os.environ.get("CI_CONDOR_REPOS", "/etc/ci-condor/repos")
 TOKEN = os.environ.get("CI_CONDOR_TOKEN", "/etc/ci-condor/github-token")
@@ -44,19 +44,36 @@ def token(path):
     return open(owned if os.path.exists(owned) else TOKEN).read().strip()
 
 
+ETAGS = {}   # GET path -> (ETag, answer): an unchanged list comes back 304, free of GitHub's hourly quota
+
+
 def gh(path, body=None, method=None):
+    get, seen = body is None and method is None, ETAGS.get(path)
     req = urllib.request.Request("https://api.github.com" + path, method=method or ("POST" if body is not None else "GET"),
                                  data=None if body is None else json.dumps(body).encode(),
                                  headers={"Authorization": "Bearer " + token(path),
-                                          "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.loads(r.read() or b"null")
+                                          "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+                                          **({"If-None-Match": seen[0]} if get and seen else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            out = json.loads(r.read() or b"null")
+            if get and "/actions/runs?" in path and r.headers.get("ETag"):   # the run lists only: one entry per repo
+                ETAGS[path] = r.headers["ETag"], out
+            return out
+    except urllib.error.HTTPError as e:
+        if e.code == 304 and seen:
+            return seen[1]
+        raise
 
 
 def queued_jobs(repo, labels):
-    """Queued jobs whose runs-on labels a runner with LABELS satisfies (GitHub matches case-insensitively)."""
+    """Queued jobs whose runs-on labels a runner with LABELS satisfies (GitHub matches case-insensitively).
+    From the plain list of the last 100 runs, not ?status=queued: that one leaves out a run already in_progress whose
+    next job waits, and castiron's staging run, released by its concurrency group, had no runner for 36 min (2026-12-25)."""
     have, n = {l.lower() for l in labels}, 0
-    for run in gh(f"/repos/{repo}/actions/runs?status=queued&per_page=50")["workflow_runs"]:
+    for run in gh(f"/repos/{repo}/actions/runs?per_page=100")["workflow_runs"]:
+        if run["status"] == "completed":
+            continue
         for job in gh(f"/repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100")["jobs"]:
             want = {l.lower() for l in job["labels"]}
             if job["status"] == "queued" and "self-hosted" in want and want <= have:

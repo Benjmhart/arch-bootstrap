@@ -14,8 +14,28 @@ check("lines key on their labels", '"self-hosted,Linux,X64,castiron-light"' in m
 check("prune: runner labels distinguish lines", m.same_labels(["self-hosted", "linux", "x64", "castiron"], plain)
       and not m.same_labels(["self-hosted", "Linux", "X64", "castiron-light"], plain) and m.same_labels(["castiron-light"], light))
 jobs = {"plain": ["self-hosted", "linux", "x64", "castiron"], "light": ["self-hosted", "linux", "x64", "castiron-light"]}
-m.gh = lambda p: {"workflow_runs": [{"id": 1}]} if "runs?" in p else {"jobs": [{"status": "queued", "labels": l} for l in jobs.values()]}
+real_gh = m.gh
+m.gh = lambda p: {"workflow_runs": [{"id": 1, "status": "queued"}]} if "runs?" in p else {"jobs": [{"status": "queued", "labels": l} for l in jobs.values()]}
 check("each line sees only its own queued job", m.queued_jobs("r", plain) == 1 and m.queued_jobs("r", light) == 1)
+asked = []
+def gh2(p):
+    asked.append(p)
+    if "runs?" in p: return {"workflow_runs": [{"id": 1, "status": "in_progress"}, {"id": 2, "status": "completed"}]}
+    return {"jobs": [{"status": "in_progress", "labels": plain}, {"status": "queued", "labels": plain}]}
+m.gh = gh2
+check("a queued job of an in_progress run counts; completed runs are not read (2026-12-25)",
+      m.queued_jobs("r", plain) == 1 and not any("status=" in p or "/runs/2/" in p for p in asked))
+# an unchanged run list: 304, the kept answer
+import io, urllib.error
+sent = []
+class Ans(io.BytesIO): headers = {"ETag": "W/1"}
+def urlopen(req, timeout=0):
+    sent.append(req.get_header("If-none-match"))
+    if sent[-1]: raise urllib.error.HTTPError(req.full_url, 304, "Not Modified", {}, None)
+    return Ans(b'{"workflow_runs": []}')
+m.token, m.urllib.request.urlopen = (lambda p: "t"), urlopen
+check("run list: second read sends the ETag, a 304 gives the first answer",
+      real_gh("/repos/r/actions/runs?per_page=100") == real_gh("/repos/r/actions/runs?per_page=100") == {"workflow_runs": []} and sent == [None, "W/1"])
 check("ci_mem: 1.3x the peak", m.mem_from("2000 2931 false\n98 2931 false\n") == 2600)
 check("ci_mem: a memory hold doubles its request", m.mem_from("40 2931 false\n2944 2931 true\n") == 5862)
 check("ci_mem: no history", m.mem_from("") == 12288)
