@@ -230,7 +230,10 @@ ops_app_errands() {
 }
 # set +e and exit $rc: under a script's set -e, a reporting step that fails here (agent-prompt to a pane that is gone,
 # an errand drop) ended a run that had printed 🎉 with exit 1 (media-center 2026-12-24, fleet 39).
-trap 'rc=$?; set +e; _ops_helpers_stop; forget_secrets; touch_wait_off; ops_report $rc; ops_errand_close $rc; ops_app_errands $rc; exit $rc' EXIT
+# A command that stops the script under set -e (no fail()) gets a FAILED line naming it: the log ended mid-run with
+# neither 🎉 nor FAILED, and the agent heard only "exit 1" (micro 2026-12-25, fleet 39: an already-done step's
+# `cmp && rm` returned 1 through ops_root_on).
+trap 'rc=$?; set +e; (( rc )) && [[ -z ${_OPS_FAIL:-} ]] && { _OPS_FAIL="exit $rc at: $BASH_COMMAND"; printf "%s!!!  ❌ FAILED: %s%s\n" "${_R:-}" "$_OPS_FAIL" "${_0:-}"; }; _ops_helpers_stop; forget_secrets; touch_wait_off; ops_report $rc; ops_errand_close $rc; ops_app_errands $rc; exit $rc' EXIT
 
 # --- 3. retry -------------------------------------------------------------------------------------------------------
 # with_secret NAME TRIES CMD...: runs CMD with the secret on stdin. CMD exits 3 for "wrong password" (asked again, up to
