@@ -2295,11 +2295,28 @@ newest_tag() {
   { GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true timeout 30 git -c versionsort.suffix=- ls-remote --tags --refs --sort=-v:refname "$1" 'v*' \
     2>/dev/null </dev/null || true; } | sed -n '1s|.*refs/tags/||p'
 }
-# micro: every Claude plugin marketplace checkout at its pin (tools/micro-pins check); a moved one is an ATTENTION.
+# micro: every Claude plugin marketplace checkout at its pin (tools/micro-pins check). One that is not (a bumped pin,
+# or a checkout that moved) is put at the pin, its installed plugins reinstalled from it: until 12-25 only agent-decide
+# was, so 9a664fd's browser-steering security pin never reached micro (fleet 39). Failing that, an ATTENTION.
 check_micro_pins() {
-  pinned_here || return 0
-  local out l; out=$("$SCRIPT_DIR/tools/micro-pins" check 2>&1) && { ok "Claude plugin marketplaces at their pins"; return 0; }
-  while IFS= read -r l; do [[ $l == MOVED* ]] && attention "Claude plugin marketplace ${l#MOVED }"; done <<<"$out"
+  pinned_here && have claude || return 0
+  local out l n u t s ref p ps c=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins
+  out=$("$SCRIPT_DIR/tools/micro-pins" check 2>&1) && { ok "Claude plugin marketplaces at their pins"; return 0; }
+  while IFS= read -r l; do
+    [[ $l == MOVED* ]] || continue
+    n=${l#MOVED }; n=${n%% *}
+    read -r _ u t s < <(awk -v m="mkt:$n" '$1 == m' "$SCRIPT_DIR/pins-micro.txt")
+    ref=$t; [[ $t == - ]] && ref=$s
+    ps=$(jq -r --arg m "@$n" '.plugins | keys[] | select(endswith($m))' "$c/installed_plugins.json" 2>/dev/null)   # before remove drops them
+    run claude plugin marketplace remove "$n" >/dev/null 2>&1 || true
+    if run claude plugin marketplace add "${u#https://github.com/}#$ref" >/dev/null \
+       && [[ $(git -C "$c/marketplaces/$n" rev-parse HEAD 2>/dev/null) == "$s" ]]; then
+      for p in $ps; do
+        run claude plugin install "$p" >/dev/null || attention "$p: reinstall at its pin failed -- next run"
+      done
+      did "Claude plugin marketplace $n at its pin $t ${s:0:7} (at each session's restart)"
+    else attention "Claude plugin marketplace ${l#MOVED }: putting it at the pin failed"; fi
+  done <<<"$out"
   return 0
 }
 
@@ -2384,17 +2401,7 @@ install_herdr_decide() {
   local want have_v
   want=$(jq -r .version "$d/.claude-plugin/plugin.json" 2>/dev/null)
   have_v=$(jq -r '.plugins["agent-decide@agent-decide"][0].version // empty' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" 2>/dev/null)
-  if have claude && pinned_here; then
-    # micro: the marketplace at its pin (pins-micro.txt mkt:agent-decide), never main (fleet 39, prompt injection)
-    local mt ms md=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/marketplaces/agent-decide
-    read -r mt ms < <(awk '$1 == "mkt:agent-decide" { print $3, $4 }' "$SCRIPT_DIR/pins-micro.txt" 2>/dev/null) || true
-    if [[ -z ${mt:-} ]]; then warn "agent-decide plugin: no pin in pins-micro.txt -- left as is"
-    elif [[ $(git -C "$md" rev-parse HEAD 2>/dev/null) == "$ms" ]]; then ok "agent-decide plugin at $mt (pinned)"
-    else run claude plugin marketplace remove agent-decide >/dev/null 2>&1 || true
-      run claude plugin marketplace add "Benjmhart/agent-decide#$mt" >/dev/null \
-        && run claude plugin install agent-decide@agent-decide >/dev/null \
-        && did "agent-decide plugin at $mt (pinned; at each session's restart)" || warn "agent-decide plugin: install at $mt failed -- next run"
-    fi
+  if pinned_here; then :   # micro: check_micro_pins puts its marketplace at the pin (pins-micro.txt mkt:agent-decide)
   elif have claude && [[ -n $want && -n $have_v ]]; then
     # at or past the release (the marketplace follows main, which can be ahead of the tag): leave it
     if [[ $(printf '%s\n' "$want" "$have_v" | sort -V | head -1) == "$want" ]]; then ok "agent-decide plugin at $have_v"
