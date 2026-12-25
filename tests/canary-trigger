@@ -76,6 +76,11 @@ g commit -q --allow-empty -m l; g push -q origin main
 r;                 check "a push just now waits (before canary now)" '! ran && [[ $out == *"waiting"* ]]'
 touch "$S/st/canary-now"
 r;                 check "fleet canary now: the flag skips the settle once, then is gone" 'ran && [[ $rc == 0 && ! -e $S/st/canary-now ]]'
+cp "$S/st/canary-pass" "$S/pass0"
+printf '#!/bin/sh\necho "FAIL  planted"; exit 1\n' > "$S/ab/tests/stage-steps"; g add tests/stage-steps; g commit -q -m m; g push -q origin main
+r CANARY_SETTLE_MIN=0; check "the commit's own tests fail: FAIL, no guest run, the bookmark stays" '! ran && [[ $rc == 75 ]] && grep -q " FAIL " "$S/st/canary" && cmp -s "$S/pass0" "$S/st/canary-pass" && [[ $out == *"FAIL"* ]]'
+printf '#!/bin/sh\nexit 0\n' > "$S/ab/tests/stage-steps"; g add tests/stage-steps; g commit -q -m n; g push -q origin main
+r CANARY_SETTLE_MIN=0; check "  ... fixed: the guest runs" 'ran && [[ $rc == 0 ]]'
 touch "$S/st/canary-now"
 r;                 check "canary now on heads already passed: no run, flag cleared" '! ran && [[ ! -e $S/st/canary-now ]]'
 t20=$(( $(date +%s) - 1200 )); GIT_COMMITTER_DATE="@$t20 +0000" g commit -q --allow-empty -m m; g push -q origin main

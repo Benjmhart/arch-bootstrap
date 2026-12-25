@@ -44,9 +44,18 @@ log=$OPS/$(uname -n)-canary-$(date +%F-%H%M).log
 # This checkout keeps run.sh and the git objects (AB_REPO); tests/ and tools/ come from $ab.
 src=$(mktemp -d); trap 'rm -rf "$src"' EXIT
 git -C "$repo" archive "$ab" | tar -x -C "$src" || { echo "canary: git archive ${ab:0:7} failed"; exit 1; }
+# The commit's own tests first, those fpush's pre-flight runs (tools/fleet ab_tests): a pass here is the bookmark fpush
+# ships, and 1c90a73 passed the guest but failed tests/stage-steps, so every fpush of it was a NO-GO (2026-12-25).
+rc=0; : > "$log"
+for t in stage-steps aur-built stage-prints grub-menu; do
+  [[ -f $src/tests/$t ]] || continue
+  out=$(nice -n 19 bash "$src/tests/$t" 2>&1) || { printf '%s\n' "$out" "FAIL tests/$t (arch-bootstrap ${ab:0:7}'s own test; no guest run)" >> "$log"; rc=1; }
+done
 # flock: one guest at a time (a rehearsal by hand holds the disk's write lock too)
+if (( rc == 0 )); then
 AB=$ab DOT=$dot AB_REPO=$repo VM_MEM=6144 VM_CPUS=6 flock -n -E 200 "$work/canary.lock" nice -n 19 ionice -c 3 "$src/tests/rehearse-install" canary > "$log" 2>&1
 rc=$?
+fi
 (( rc == 200 )) && { rm -f "$log"; echo "canary: the guest is busy (a rehearsal by hand): next look"; exit 0; }
 # Then the same apply in each host's role, on a throwaway layer over the disk that just passed: micro's always, the
 # others' when stages beyond fpush's defaults changed (Ben 2026-12-19, fleet-control fleet 39 Q1). A role that fails
