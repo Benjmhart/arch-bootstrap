@@ -95,6 +95,8 @@ neovim
 networkmanager
 network-manager-applet
 nftables
+nodejs               # only: beast-arch, surfboard, carbon   # fleet-run JS jobs run as fleetjob, who has no nvm: system node for them (beast-arch 82, nihongo-smash 2026-12-24)
+npm                  # only: beast-arch, surfboard, carbon
 nm-connection-editor
 noto-fonts
 noto-fonts-cjk

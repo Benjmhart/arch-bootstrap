@@ -33,6 +33,8 @@ libisoburn
 luarocks
 magic-wormhole
 nix
+nodejs   # fleet-run JS jobs run as fleetjob, who has no nvm: system node for them (beast-arch 82, nihongo-smash 2026-12-24)
+npm
 ollama
 pastebinit
 patchelf
