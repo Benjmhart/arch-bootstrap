@@ -154,13 +154,18 @@ for a in json.loads(sys.stdin.read())["result"]["agents"]:
         print(a["pane_id"]); break' "$d" <<<"$agents" 2>/dev/null)
     msg="From the repo-hygiene chore on $host ($(date +%F)): this repo (${d/#$HOME/\~}) has work not committed or pushed: ${need[$d]}Please commit what belongs in the repo, .gitignore what does not (never commit secrets, credentials or personal documents), and push by this repo's own convention. Reply in one line: what you committed and pushed, and anything you left and why. Details: $log"
     if [[ -z $pane ]]; then   # busy or no agent: its inbox, read when its turn ends (Stop hook) or at its next start
-      r=$(basename "$(dirname "$(git -C "$d" rev-parse --path-format=absolute --git-common-dir)")"); ib=$HOME/projects/station-maintenance/bin/inbox   # (Ben 2026-11-30: "we can nudge agents who are not idle")
+      cd_=$(git -C "$d" rev-parse --path-format=absolute --git-common-dir)
+      # a submodule's worktree (rodsim-hardening: trstn-meta/.git/modules/rodsim) belongs to the superproject's agent;
+      # dirname alone named it "modules", an inbox nobody reads (2026-12-25)
+      case $cd_ in */.git/modules/*) top=${cd_%%/.git/modules/*} ;; *) top=$(dirname "$cd_") ;; esac
+      sp=$(git -C "$top" rev-parse --show-superproject-working-tree 2>/dev/null)   # trstn-meta/trstn-visualizer/.git
+      r=$(basename "${sp:-$top}"); ib=$HOME/projects/station-maintenance/bin/inbox   # (Ben 2026-11-30: "we can nudge agents who are not idle")
       [[ -x $ib ]] || continue
       # a system repo's own work tree (secrets-dev, ab-algo, arch-bootstrap-dev) has no agent of that name: its system
       # repo's mailbox, which station-maintenance reads at every start (dead "unread" bounce, 2026-12-23)
       case $r in secrets-*) r=secrets ;; arch-bootstrap-*|ab-*) r=arch-bootstrap ;; dotfiles-*) r=dotfiles ;; esac
       "$ib" list "$r" 2>/dev/null | grep -q 'repo-hygiene' && continue   # one pending nudge at a time
-      if [[ -n ${REPO_HYGIENE_DRY:-} ]]; then out "WOULD-INBOX ${d/#$HOME/\~}"; continue; fi
+      if [[ -n ${REPO_HYGIENE_DRY:-} ]]; then out "WOULD-INBOX ${d/#$HOME/\~} -> $r"; continue; fi
       # Sent from station-maintenance, which owns this chore (beast-arch 134): from $HOME the sender was "ben", a mailbox
       # no agent reads, so "unread" notices about a repo with no Claude agent (google-automation is agy) went nowhere
       # and the nudges sat 8 days (Ben 2026-12-09: "messages shouldn't be allowed to go stale like this").
