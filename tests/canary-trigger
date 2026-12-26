@@ -26,6 +26,7 @@ git init -q --bare -b main "$S/origin.git"; g remote add origin "$S/origin.git";
 # the dotfiles repo is the same stand-in: one origin, one head
 sed -e "s#^work=.*#work=$S/work#" -e "s#--git-dir=\"\$HOME/.dot\"#-C $S/ab#g" -e 's#origin/master#origin/main#' "$src" > "$S/ab/chores/canary/run.sh"
 chmod +x "$S/ab/chores/canary/run.sh"
+mkdir -p "$S/bin"; printf '#!/bin/sh\necho "${FAKE_DESK:-elsewhere}"\n' > "$S/bin/at-desk"; chmod +x "$S/bin/at-desk"; export PATH=$S/bin:$PATH
 pass=0 fail=0
 check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
 r() { rm -f "$S/ran"; out=$(env OPS="$S/ops" FLEET_STATE="$S/st" "$@" "$S/ab/chores/canary/run.sh" 2>&1); rc=$?; }
@@ -85,4 +86,13 @@ touch "$S/st/canary-now"
 r;                 check "canary now on heads already passed: no run, flag cleared" '! ran && [[ ! -e $S/st/canary-now ]]'
 t20=$(( $(date +%s) - 1200 )); GIT_COMMITTER_DATE="@$t20 +0000" g commit -q --allow-empty -m m; g push -q origin main
 r;                 check "a push 20 min old runs (settle 15 min since 2026-12-19)" 'ran && [[ $out != *"waiting"* ]]'
+me=$(uname -n); g commit -q --allow-empty -m o; g push -q origin main
+r CANARY_SETTLE_MIN=0 FAKE_DESK=$me; check "Ben at this machine: held" '! ran && [[ $rc == 0 && $out == *"Ben is at"* && -e $S/st/canary-held ]]'
+touch "$S/st/canary-now"
+r FAKE_DESK=$me;   check "  ... canary now runs anyway" 'ran && [[ $rc == 0 && ! -e $S/st/canary-held ]]'
+g commit -q --allow-empty -m p; g push -q origin main
+r CANARY_SETTLE_MIN=0 FAKE_DESK=$me; touch -d '181 minutes ago' "$S/st/canary-held"
+r CANARY_SETTLE_MIN=0 FAKE_DESK=$me; check "  ... held 3 h: runs, the hold starts over" 'ran && [[ $rc == 0 && ! -e $S/st/canary-held ]]'
+g commit -q --allow-empty -m q; g push -q origin main
+r CANARY_SETTLE_MIN=0 FAKE_DESK=$me; r CANARY_SETTLE_MIN=0; check "  ... he leaves: runs" 'ran && [[ $rc == 0 && ! -e $S/st/canary-held ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

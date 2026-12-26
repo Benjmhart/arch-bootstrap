@@ -32,9 +32,17 @@ wait_s=$(( (ta > td ? ta : td) + ${CANARY_SETTLE_MIN:-15} * 60 - $(date +%s) ))
 first=$( { git -C "$repo" log --format=%ct "${lab:+$lab..}$ab" 2>/dev/null | tail -1
            git --git-dir="$HOME/.dot" log --format=%ct "${ldot:+$ldot..}$dot" 2>/dev/null | tail -1; } | sort -n | head -1)
 (( ${first:-0} > 0 && $(date +%s) - first >= ${CANARY_SETTLE_MAX_MIN:-60} * 60 )) && wait_s=0
-# `fleet canary now` (Ben 2026-12-19, fleet 39): a flag file skips the settle once.
-[[ -f $state-now ]] && { rm -f "$state-now"; wait_s=0; }
+# `fleet canary now` (Ben 2026-12-19, fleet 39): a flag file skips the settle and the desk hold once.
+now=0; [[ -f $state-now ]] && { rm -f "$state-now"; wait_s=0; now=1; }
 (( wait_s <= 0 )) || { echo "canary: new heads, waiting $(( wait_s / 60 + 1 )) min more for pushes to settle"; exit 0; }
+# People first (Ben 2026-11-22): no guest while Ben is at this machine, at most CANARY_DESK_MAX_MIN (180) after the first
+# look that held it (its age is $state-held's). 2026-12-26: a run was among the load when his workspace switches stalled.
+if (( ! now )) && [[ $(timeout 20 at-desk 2>/dev/null) == "$(uname -n)" ]]; then
+  [[ -f $state-held ]] || { mkdir -p "$(dirname "$state")"; touch "$state-held"; }
+  held=$(( ($(date +%s) - $(stat -c %Y "$state-held")) / 60 ))
+  (( held >= ${CANARY_DESK_MAX_MIN:-180} )) || { echo "canary: new heads, but Ben is at this machine (held $held min)"; exit 0; }
+fi
+rm -f "$state-held"
 mkdir -p "$OPS" "$(dirname "$state")"
 # The last pass's failed Nomad jobs (below), read before this run's log can overwrite it (same minute, same name).
 prevfail=$(sed -n 's#^ADVISORY FAIL \([A-Za-z0-9_.-]*\):.*#infra/nomad/jobs/\1.nomad.hcl#p' "$(cut -d' ' -f5 "$state-pass" 2>/dev/null)" 2>/dev/null)
