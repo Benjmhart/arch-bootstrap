@@ -11,6 +11,7 @@ cat > "$P/acm/aconfmgr" <<'X'
 #!/bin/bash
 [[ -f ./aconfmgr && -f ./src/common.bash ]] || exit 5   # upstream finds its src/ only from its own dir
 c=$2; grep -q 'IgnorePath "/var"' "$c/10-ignores.sh" || exit 3; grep -q '/etc"' "$c/10-ignores.sh" && exit 4
+grep -qF 'IgnorePath "/opt/actions-runner/*"' "$c/10-ignores.sh" && grep -qF 'IgnorePath "/opt/condor-*"' "$c/10-ignores.sh" || exit 6
 cat "$SYS/list" > "$c/99-unsorted.sh"; mkdir -p "$c/files/etc"; cp -r "$SYS/etc/." "$c/files/etc/"
 X
 chmod +x "$P/acm/aconfmgr" "$P/fd"; export SYS=$P/sys; mkdir -p "$SYS/etc"; echo "AddPackage foo" > "$SYS/list"; echo a > "$SYS/etc/x"

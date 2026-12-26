@@ -102,7 +102,7 @@ job "cal" {
       }
       resources {
         cpu    = 1000
-        memory = 1536
+        memory = 1280 # peak 496 MB in 12.8 h (2026-12-26); was 1536: service-backup (256) had no room on media-center
       }
     }
     task "pg-dump" {

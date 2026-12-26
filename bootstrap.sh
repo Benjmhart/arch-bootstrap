@@ -8070,6 +8070,8 @@ save() {   # an empty aconfmgr config but for the ignores: 99-unsorted.sh is the
   { echo "IgnorePath \"*/__pycache__/*\""
     # only /etc, /usr, /boot, /opt: the aconfmgr find crosses mounts and copies every unowned file (docker, media, snapshots)
     for p in /* /.[!.]*; do case $p in /etc|/usr|/boot|/opt|/bin|/lib|/lib64|/sbin) ;; *) echo "IgnorePath \"$p\"";; esac; done
+    # unpacked downloads, not config: 1 GB copied per snapshot on beast-arch, two copies at once, / down to 3G (2026-12-26)
+    echo "IgnorePath \"/opt/actions-runner/*\""; echo "IgnorePath \"/opt/condor-*\""
     echo "IgnorePath \"/etc/pacman.d/gnupg/*\""; echo "IgnorePath \"/etc/ld.so.cache\""; } > "$1/10-ignores.sh"
   # from its own dir: elsewhere aconfmgr sources /usr/lib/aconfmgr, the package path, and fails (fpush 12-23 12:56)
   (cd /usr/local/lib/aconfmgr && exec nice -n 19 ionice -c 3 ./aconfmgr -c "$1" --yes save) > "$d/save.log" 2>&1; }
