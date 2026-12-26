@@ -16,4 +16,7 @@ printf 'set -euo pipefail\nOPS=%s; . %s/lib/ops.sh\nops_report() { :; }\nr() { s
 check "a set -e stop prints FAILED with the command" "$(bash "$t/s.sh" 2>&1 | grep -c 'FAILED: exit 1 at: sh -c')" 1
 printf 'set -euo pipefail\nOPS=%s; . %s/lib/ops.sh\nops_report() { :; }\nfail boom\n' "$t" "$PWD" > "$t/s.sh"
 check "fail() prints one FAILED line, its own" "$(bash "$t/s.sh" 2>&1 | grep -c FAILED)" 1
+# Ctrl-C is not a good end: it was reported "finished ok" and dropped the errand (2026-12-26)
+printf 'set -uo pipefail\nOPS=%s; . %s/lib/ops.sh\nops_report() { echo "report $1 $_OPS_FAIL"; }\nkill -INT $$; sleep 1\n' "$t" "$PWD" > "$t/s.sh"
+check "Ctrl-C ends 130 and says so" "$(bash "$t/s.sh" 2>&1; echo "rc $?")" $'report 130 stopped with Ctrl-C\nrc 130'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

@@ -233,6 +233,8 @@ ops_app_errands() {
 # A command that stops the script under set -e (no fail()) gets a FAILED line naming it: the log ended mid-run with
 # neither 🎉 nor FAILED, and the agent heard only "exit 1" (micro 2026-12-25, fleet 39: an already-done step's
 # `cmp && rm` returned 1 through ops_root_on).
+# Ctrl-C reached the EXIT trap as 0: "finished ok", its errand dropped (gc1-starter, 2026-12-26). A script's own INT trap wins.
+trap '_OPS_FAIL="stopped with Ctrl-C"; exit 130' INT
 trap 'rc=$?; set +e; (( rc )) && [[ -z ${_OPS_FAIL:-} ]] && { _OPS_FAIL="exit $rc at: $BASH_COMMAND"; printf "%s!!!  ❌ FAILED: %s%s\n" "${_R:-}" "$_OPS_FAIL" "${_0:-}"; }; _ops_helpers_stop; forget_secrets; touch_wait_off; ops_report $rc; ops_errand_close $rc; ops_app_errands $rc; exit $rc' EXIT
 
 # --- 3. retry -------------------------------------------------------------------------------------------------------
