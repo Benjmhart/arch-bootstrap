@@ -22,4 +22,5 @@ echo "AddPackage bar" >> "$SYS/list"; echo b > "$SYS/etc/x"; bash "$P/fd" check
 t "package and file drift named, paths only" 'grep -q "> AddPackage bar" "$P/state/report" && grep -q " /etc/x " "$P/state/report" && ! grep -qF "$P/state" "$P/state/report"'
 t "report 644, copies 700" '[[ $(stat -c %a "$P/state/report") == 644 && $(stat -c %a "$P/state/base") == 700 ]]'
 bash "$P/fd" snapshot; bash "$P/fd" check; t "after a snapshot: clean again" '[[ $(wc -l < "$P/state/report") == 1 ]]'
+t "both units in the idle slice, not system.slice" '[[ $(grep -A12 "system/fleet-drift-.*\.service \"" "$here/bootstrap.sh" | grep -c "^Slice=fleetidle.slice") == 2 ]] && grep -A8 "system/fleetidle.slice" "$here/bootstrap.sh" | grep -q "^CPUWeight=idle"'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

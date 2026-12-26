@@ -8085,6 +8085,16 @@ case ${1:-} in
             rm -rf "$d/new" ;;
   *) echo "usage: fleet-drift snapshot|check" >&2; exit 2 ;;
 esac' "fleet-drift script" && run sudo chmod 755 /usr/local/bin/fleet-drift
+  # Nice only ranks processes within one cgroup, and system.slice weighs the same as user.slice: the save took a whole core
+  # from the desktop for up to 6 h after each apply (micro 2026-12-26). A top-level slice of its own yields to both.
+  put_etc_file /etc/systemd/system/fleetidle.slice "# Written by arch-bootstrap (setup_config_drift, fleet 39).
+[Unit]
+Description=Fleet jobs that run only on CPU nobody else wants
+
+[Slice]
+CPUWeight=idle
+IOWeight=1
+MemoryHigh=1G" "fleetidle.slice (idle CPU weight)" && run sudo systemctl daemon-reload
   put_etc_file /etc/systemd/system/fleet-drift-snapshot.service "# Written by arch-bootstrap (setup_config_drift, fleet 39).
 [Unit]
 Description=Config drift: aconfmgr snapshot of this machine as the apply left it
@@ -8093,6 +8103,7 @@ Description=Config drift: aconfmgr snapshot of this machine as the apply left it
 Type=oneshot
 Nice=19
 IOSchedulingClass=idle
+Slice=fleetidle.slice
 ExecStart=/usr/local/bin/fleet-drift snapshot" "fleet-drift snapshot unit" && run sudo systemctl daemon-reload
   put_etc_file /etc/systemd/system/fleet-drift-check.service "# Written by arch-bootstrap (setup_config_drift, fleet 39).
 [Unit]
@@ -8102,6 +8113,7 @@ Description=Config drift: what changed since the last apply, to /var/lib/fleet-d
 Type=oneshot
 Nice=19
 IOSchedulingClass=idle
+Slice=fleetidle.slice
 ExecStart=/usr/local/bin/fleet-drift check" "fleet-drift check unit" && run sudo systemctl daemon-reload
   put_etc_file /etc/systemd/system/fleet-drift-check.timer "# Written by arch-bootstrap (setup_config_drift, fleet 39).
 [Unit]
