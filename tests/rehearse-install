@@ -204,10 +204,15 @@ vm = subprocess.Popen(qemu, stdout=LOG, stderr=LOG, env={**os.environ, "TMPDIR":
 # A crash here must not leave the guest running: it would hold the disk's write lock
 # and the next phase's QEMU would refuse to start ("Failed to get write lock").
 import atexit; atexit.register(lambda: vm.poll() is None and vm.kill())
-for _ in range(50):
+# Up to 2 min: 10 s was too short at load 28, and reading the unconnected socket then failed the canary with a bare
+# EINVAL (2026-12-26).
+for _ in range(600):
     try:
         s = socket.socket(socket.AF_UNIX); s.connect(SOCK); break
-    except OSError: time.sleep(0.2)
+    except OSError:
+        if vm.poll() is not None: sys.exit(f"QEMU exited ({vm.returncode}) before its console opened")
+        time.sleep(0.2)
+else: sys.exit("QEMU did not open its console in 2 min")
 s.settimeout(1)
 buf = b""
 LAST = ""
