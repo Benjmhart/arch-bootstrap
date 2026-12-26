@@ -7,7 +7,7 @@ herdr-machine-icons https://github.com/Benjmhart/herdr-machine-icons v0.2.0 df33
 agent-decide https://github.com/Benjmhart/agent-decide v0.38.8 6db6d306b27023e57723b040f21dc6874d071fc8
 agent-next https://github.com/Benjmhart/agent-next v0.2.2 82dbb9ff021c33465a8a2b0dd26c416bd4a4dab2
 agent-upgrade https://github.com/Benjmhart/agent-upgrade v0.7.1 e5c9327808b651f0893c22987172d5936464380a
-agent-refresh https://github.com/Benjmhart/agent-refresh v0.2.0 be255f9a79d69cda8df360b3dd63e37a0bf6eafa
+agent-refresh https://github.com/Benjmhart/agent-refresh v0.2.1 99efa2118345f844a16a4120936b387862ab3ac2
 keybind-find https://github.com/Benjmhart/keybind-find v1.5.2 bb5a4e0d8f71e02f99d8dc892dc218abd97eb7a8
 mkt:agent-decide https://github.com/Benjmhart/agent-decide v0.38.8 6db6d306b27023e57723b040f21dc6874d071fc8
 mkt:browser-steering https://github.com/Benjmhart/browser-steering v0.2.2 f202821857f904988a92a286efdfdf42c3acfd1b
