@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# tests/gpu-watch -- a dead GPU pages (exit 1 + a hold); a driver upgraded but not yet rebooted into does not.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+fail=0; mkdir -p "$t/bin"
+printf '#!/bin/sh\n[ -z "$XID" ] || echo "$XID"\n' > "$t/bin/journalctl"
+printf '#!/bin/sh\necho "$SMI"; exit "$SMI_RC"\n' > "$t/bin/nvidia-smi"
+chmod +x "$t/bin/"*
+check() {   # NAME WANT_RC WANT_HOLD(0/1) XID SMI SMI_RC
+  local run; run=$(mktemp -d -p "$t")
+  XID=$4 SMI=$5 SMI_RC=$6 PATH="$t/bin:$PATH" XDG_RUNTIME_DIR=$run OPS=$t/ops "$root/chores/gpu-watch/run.sh" >/dev/null 2>&1
+  local rc=$? hold=0; [[ -s $run/chore-hold/gpu-watch ]] && hold=1
+  if (( rc == $2 && hold == $3 )); then echo "pass  $1"; else echo "FAIL  $1 (rc $rc, hold $hold)"; fail=1; fi
+}
+check "GPU answers"                     0 0 "" "GPU 0: x" 0
+check "driver upgraded, reboot pending" 0 0 "" "Failed to initialize NVML: Driver/library version mismatch" 18
+check "nvidia-smi fails otherwise"      1 1 "" "No devices were found" 6
+check "Xid 79, whatever nvidia-smi says" 1 1 "NVRM: Xid (PCI:0000:01:00): 79, fell off" "Driver/library version mismatch" 18
+exit "$fail"

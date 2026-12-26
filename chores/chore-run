@@ -45,7 +45,7 @@ esac
 # last_ok and fails carry over between runs, so fleet-health sees a chore that keeps failing or hasn't succeeded for
 # too long (chores/NAME/max-age, hours), not only the latest outcome (station-maintenance fleet 53: backups failed
 # 2026-11-28..30 unseen).
-# A crash can leave the file empty (surfboard 2026-12-24): that counts as no history, and the write goes through a rename;
+# A full disk leaves the file empty (surfboard /home, 2026-12-20): that counts as no history, and the write goes through a rename;
 # before, jq refused the empty text and `>` emptied the file again on every run.
 finished=$(date -Is) prev=$(jq -ce objects "$state/$name.json" 2>/dev/null) || prev='{}'
 jq -n --arg n "$name" --arg s "$started" --arg f "$finished" --argjson rc "$rc" \

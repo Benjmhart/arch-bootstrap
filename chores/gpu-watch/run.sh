@@ -9,7 +9,11 @@ set -uo pipefail
 hold=${XDG_RUNTIME_DIR:-/run/user/$UID}/chore-hold/gpu-watch
 [[ -s $hold ]] && { cat "$hold"; exit 1; }   # caught already this boot
 why=$(journalctl -k -b --no-pager -q -g 'Xid .*: 79,|fallen off the bus' 2>/dev/null | tail -1)
-if [[ -z $why ]] && ! timeout 30 nvidia-smi -L >/dev/null 2>&1; then why="nvidia-smi does not answer"; fi
+if [[ -z $why ]] && ! smi=$(timeout 30 nvidia-smi -L 2>&1); then
+  # A driver upgrade does this until the reboot; the GPU is fine (paged Ben twice on 2026-12-24).
+  [[ $smi == *"version mismatch"* ]] && { echo "driver upgraded, not loaded until the reboot"; exit 0; }
+  why="nvidia-smi does not answer"
+fi
 [[ -z $why ]] && { echo "GPU answers"; exit 0; }
 ops=${OPS:-$HOME/.local/state/ops}; mkdir -p "$ops" "${hold%/*}"
 log=$ops/$(uname -n)-gpu-fault-$(date +%Y%m%d-%H%M).log
