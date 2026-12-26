@@ -272,7 +272,9 @@ def once(n=0):
             for job, _, runner, _ in idle[max(want, 0):]:
                 remove(repo, job, runner)
             if not gitlab and (DRY or n % 15 == 0):   # every ~5 min (GitLab: run-single exits by --wait-timeout)
-                prune(repo, labels, jobs, want)
+                # the list as it is now, not `jobs`: that one lacks the runners submitted just above, still offline, and prune
+                # deleted their registrations (96 in the week to 2026-12-26; bareknuckle's first three exited 0 in 4 s)
+                prune(repo, labels, condor_jobs(repo, labels, mem), want)
             if DRY:
                 print(f"{repo}: {want} queued upstream, {len(idle)} waiting / {len(jobs) - len(idle)} running in HTCondor")
         except Exception as e:   # one repo or one bad poll must not stop the others

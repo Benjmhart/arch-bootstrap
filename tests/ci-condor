@@ -86,5 +86,17 @@ m.subprocess.run, m.gh, m.SPOOL = grab, (lambda *a: {"encoded_jit_config": "x"})
 m.CPUS[("r/a", ",".join(plain))] = 8
 m.submit("r/a", plain, 2048); m.submit("r/b", plain, 2048)
 check("cpus=: request_cpus follows the line, default 4", "request_cpus = 8" in subs[0] and "request_cpus = 4" in subs[1])
+# a poll that submits and prunes (the first, then every 15th): the new runner is offline and must survive (2026-12-26)
+state, deleted = [], []
+def cq(repo, labels, mem): return list(state)
+def gh3(p, body=None, method=None):
+    if method == "DELETE": deleted.append(p); return
+    return {"runners": [{"name": n, "id": n, "status": "offline", "busy": False, "labels": [{"name": l} for l in plain]}
+                        for n in ["condor-dead"] + [j[2] for j in state]]}
+m.condor_jobs, m.gh, m.queued_jobs = cq, gh3, lambda *a: 1
+m.submit = lambda *a: state.append(("9.0", 1, "condor-fresh", 0))
+m.CONF = os.path.join(m.SPOOL, "repos"); open(m.CONF, "w").write("r/a " + ",".join(plain) + "\n")
+m.once(0)
+check("once: prune deletes a dead registration, never the runner just submitted", state and deleted == ["/repos/r/a/actions/runners/condor-dead"])
 sys.exit(not ok)
 PY
