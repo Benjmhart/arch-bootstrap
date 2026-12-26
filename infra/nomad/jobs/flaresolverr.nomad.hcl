@@ -36,7 +36,9 @@ job "flaresolverr" {
       }
       resources {
         cpu    = 500
-        memory = 1024
+        # 2 GB (Ben 2026-12-26, fleet 39): a Chromium per search hit the 1 GB limit (13 kills 12-25 15:11 to 12-26 00:29).
+        # media-center then has ~18 MB left to reserve: any other job there that grows needs this one or another cut.
+        memory = 2048
       }
     }
   }
