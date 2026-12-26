@@ -134,10 +134,6 @@ job "cal" {
     task "cloudflared" {
       # Public route (fleet 77, Ben 2026-12-12: subdomains approved): Cloudflare Tunnel cal 1a763426, remotely managed (ingress
       # cal.devproductive.dev -> http://127.0.0.1:3000, set by micro over the API). Connects out only; reaches only this namespace.
-      # Stopgap since 2026-12-25 (Ben, decide fleet 77; cal-diy-security findings 2026-12-24): before that route, ingress
-      # passes ^/api/auth/callback/credentials$ and answers 404 for (?i)^/+api/+auth/+(signin|callback)(/|$) (magic-link
-      # sign-in) and (?i)^/+api/+integrations/+intercom(/|$) (reflected XSS). Drop them once the patched cal-diy-image
-      # digest runs here; the config before is micro ~/.local/state/fleet/cal-tunnel-config-pre-allowlist-20261225.json.
       driver = "docker"
       lifecycle {
         hook    = "poststart"
