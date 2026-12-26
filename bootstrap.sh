@@ -2454,6 +2454,15 @@ sys.exit(0 if all(os.path.exists(p) and open(p).read() == c for p, c in f.items(
     run "${e[@]}" python3 "$d/agent_upgrade.py" setup "$kind" && did "agent-upgrade scheduled ($kind)" \
       || warn "agent-upgrade: setup $kind failed -- next run"
   fi
+  # Its Claude plugin (the session hooks): Claude Code never updates it by itself, beast-arch still ran 0.6.1 beside a
+  # v0.7.1 copy (herdr-queues, 2026-12-26). As agent-decide's above; micro's marketplace is pinned (pins-micro.txt).
+  local have_v
+  have_v=$(jq -r '.plugins["agent-upgrade@agent-upgrade"][0].version // empty' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json" 2>/dev/null)
+  if pinned_here || [[ -z $have_v ]]; then :
+  elif [[ $(printf '%s\n' "${tag#v}" "$have_v" | sort -V | head -1) == "${tag#v}" ]]; then ok "agent-upgrade plugin at $have_v"
+  elif run claude plugin marketplace update agent-upgrade >/dev/null && run claude plugin update agent-upgrade@agent-upgrade >/dev/null; then
+    did "agent-upgrade plugin $have_v -> ${tag#v} (at each session's restart)"
+  else warn "agent-upgrade plugin: update failed -- next run"; fi
 }
 
 # agent-refresh (Ben's own, Benjmhart/agent-refresh; station-maintenance fleet 64, inbox 20261205-140902-herdr-queues):
