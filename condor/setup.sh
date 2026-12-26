@@ -46,9 +46,9 @@ ncis=1; [ "$h" = beast-arch ] && ncis=3
 # Memory order (fleet 79, Ben 2026-12-11): the desktop first, served services second, CI last. Per host, GB: RAM minus
 # a desk reserve (user.slice MemoryLow) minus a services reserve (system.slice MemoryLow; media-center's Nomad jobs,
 # limits ~6.9 GB) minus 1 for the kernel leaves CI's share (cimem). ponytail: fixed numbers; tune here from PSI.
-deskgb=; svcgb=; cimem=
+deskgb=; deskmin=; svcgb=; cimem=
 case $h in
-  beast-arch) deskgb=10 cimem=20480 ;;   # 31 GB: was 24576 until fleet 79
+  beast-arch) deskgb=10 deskmin=4 cimem=20480 ;;   # 31 GB: was 24576 until fleet 79
   surfboard) deskgb=12 cimem=18432 ;;    # 31 GB, games in user.slice
   carbon) deskgb=6 cimem=8192 ;;         # 15 GB laptop: HTCondor offered all of it, in system.slice (6.6 GB seen)
   media-center) svcgb=7 ;;               # 16 GB, submit only: Nomad's containers (docker scopes in system.slice)
@@ -271,13 +271,15 @@ U
 # is installed: beast-arch's and surfboard's own ci.slice predate this (fleet 39, surfboard 10) and their loops tune them.
 [ "$role" = submit ] || [ -e /etc/systemd/system/ci.slice ] || { put /etc/systemd/system/ci.slice 644 < "$here/../ci/ci.slice" && units=1 || true; }
 [ -n "$deskgb" ] && printf '%s\n' "# Written by arch-bootstrap (condor/setup.sh): the desk's memory, reclaimed last (fleet 79)" \
-  "[Slice]" "MemoryLow=${deskgb}G" | put /etc/systemd/system/user.slice.d/50-desk-memory.conf 644 && units=1 || true
+  "[Slice]" "MemoryLow=${deskgb}G" ${deskmin:+"MemoryMin=${deskmin}G"} | put /etc/systemd/system/user.slice.d/50-desk-memory.conf 644 && units=1 || true
 # The desk reserve is shared out by usage (memory_recursiveprot), so the agents' slice took most of it: on 2026-12-24
 # beast-arch's login session (session-N.scope: Xorg, xmonad, browsers) had 4.7G in swap (station-maintenance
 # beast-arch 82). 4G of it goes to each login session first; the prefix drop-in reaches every session-N.scope, and it
 # works only below a user.slice MemoryLow, so it lives here. ssh sessions get it too, up to what they use.
+# deskmin: MemoryLow is only a soft limit (MGLRU puts such a group off once, then reclaims it): on 2026-12-26 beast-arch's
+# session lost 94 MB in 5 s at 2.5G of its 4G. MemoryMin is never reclaimed; it too needs the ancestor's.
 [ -n "$deskgb" ] && printf '%s\n' "# Written by arch-bootstrap (condor/setup.sh): 4G of the desk reserve for each login session (beast-arch 82)" \
-  "[Scope]" "MemoryLow=$(( deskgb < 4 ? deskgb : 4 ))G" | put /etc/systemd/system/session-.scope.d/50-desk-memory.conf 644 && units=1 || true
+  "[Scope]" "MemoryLow=$(( deskgb < 4 ? deskgb : 4 ))G" ${deskmin:+"MemoryMin=${deskmin}G"} | put /etc/systemd/system/session-.scope.d/50-desk-memory.conf 644 && units=1 || true
 [ -n "$svcgb" ] && printf '%s\n' "# Written by arch-bootstrap (condor/setup.sh): served services' memory, reclaimed last (fleet 79)" \
   "[Slice]" "MemoryLow=${svcgb}G" | put /etc/systemd/system/system.slice.d/50-services-memory.conf 644 && units=1 || true
 # Wants=, not Requires=: systemd passes a restart of a Required unit on, so restarting the desk loop (when desk-busy
