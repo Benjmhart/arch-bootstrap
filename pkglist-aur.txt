@@ -48,7 +48,7 @@ zen-browser-bin                      d0b8c538d0c9787bc7cd47ce9ef66acb221910e2   
 ventoy-bin                           81b9ab063ae7a363b548803be2d51a6b7bb0bb6a
 xdg-desktop-portal-termfilechooser   7b759fbd09fd94dad25005891061a2a267d0c4f6
 yay                                  3df9b5e64de9f1bc1a39f7ad5c90e7efb650dc95
-zoom                                 b5fd0c07c9c69c95928445d69d9d616b1039a3f6   # not: micro, media-center
+zoom                                 7eb336bfab799b2c64a1db1dbc0e11a7ba1ce8ca   # not: micro, media-center
 # RTK (Rust Token Killer; Ben 2026-11-11, station-maintenance fleet 21): compresses build/test output before Claude Code
 # sees it, through a PreToolUse hook in the dotfiles' ~/.claude/settings.json. The release binary needs AVX2: on micro
 # (i3-3227U) it dies with SIGILL, so micro has none and the hook passes commands through there.
