@@ -48,6 +48,25 @@ m.subprocess.run = fake({"MemoryUsage": "8000 12288 false\n", "CiMemPeakMB": "30
 check("ci_mem: CiMemPeakMB rows win over MemoryUsage", m.ci_mem("r", plain) == 3900)
 m.subprocess.run = fake({"MemoryUsage": "3000 12288 false\n"})
 check("ci_mem: no CiMemPeakMB yet keeps the old rule", m.ci_mem("r", plain) == 3900)
+def broken(cmd, **kw):   # condor_history times out, condor_q still answers with a small early peak (20416, 2026-12-26)
+    if cmd[0] == "condor_history": raise m.subprocess.TimeoutExpired(cmd, 30)
+    r = R(); r.stdout = "171 8926 false\n"; return r
+m.subprocess.run = broken
+check("ci_mem: a failed history read keeps the last good answer", m.ci_mem("r", plain) == 3900)
+check("ci_mem: a failed history read with no earlier answer asks 12288", m.ci_mem("new", plain) == 12288)
+# a running job whose runner GitHub no longer lists: removed at the second prune, never at the first (20416, 2026-12-26)
+calls = []
+m.subprocess.run = lambda cmd, **kw: calls.append(cmd)
+old = m.time.time() - 900
+def pruned(jobs, runners):
+    calls.clear(); m.gh = lambda p, **kw: {"runners": [{"name": n, "id": 1, "status": "online", "busy": True, "labels": [{"name": l} for l in plain]} for n in runners]}
+    m.prune("r", plain, jobs, 1); return [c[1] for c in calls]
+hung, live, new = ("1.0", 2, "condor-hung", old), ("2.0", 2, "condor-live", old), ("3.0", 2, "condor-new", m.time.time())
+idle = ("4.0", 1, "condor-idle", 0)
+check("prune: a missing runner is left alone the first time", pruned([hung, live, new, idle], ["condor-live"]) == [])
+check("prune: missing twice: only that running job goes", pruned([hung, live, new, idle], ["condor-live"]) == ["1.0"])
+check("prune: a runner listed again starts over", pruned([live], ["condor-live"]) + pruned([live], []) + pruned([live], ["condor-live"]) + pruned([live], []) == [])
+check("prune: a full page (100 runners) proves nothing missing", pruned([hung], [f"x{i}" for i in range(100)]) + pruned([hung], [f"x{i}" for i in range(100)]) == [])
 # ci-runner-job and ci-gitlab-job find ci-sandbox beside their own $0: a copied executable (HTCondor's default) runs from
 # scratch as condor_exec.exe and every CI job exits 127 (2026-12-18, 4b6f9d4).
 check("jobs run in place (transfer_executable = false)", '"transfer_executable = false"' in open(sys.argv[1]).read())

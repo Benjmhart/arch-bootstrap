@@ -25,6 +25,8 @@ TOKEN = os.environ.get("CI_CONDOR_TOKEN", "/etc/ci-condor/github-token")
 SPOOL = os.environ.get("CI_CONDOR_SPOOL", os.path.expanduser("~/ci-condor"))
 POLL, DRY = 20, "--dry-run" in sys.argv
 CPUS = {}    # (repo, labels) -> its CONF line's cpus=N: a bigger share under contention (cgroup cpu.weight follows request_cpus)
+GONE = {}    # (repo, labels) -> running jobs whose runner GitHub did not list at the last prune
+MEM = {}     # (repo, labels) -> ci_mem's last good answer
 CLOUD = {}   # (repo, labels) -> its CONF line says `cloud`: a cloud node (az1) may run it (condor/setup.sh START)
 GL_TOKEN = os.environ.get("CI_CONDOR_GITLAB_TOKEN", "/etc/ci-condor/gitlab-token")
 GL_RUNNER = os.environ.get("CI_CONDOR_GITLAB_RUNNER", "/etc/ci-condor/gitlab-runner-token")
@@ -159,19 +161,24 @@ def ci_mem(repo, labels):
     Only jobs with CiMemRule 2 (2026-12-19, fleet 64): MemoryUsage counts reclaimable page cache, so its 1.5x climbed to
     the slot (dungeon-smash 12288 for 3 GB of real use), and the holds before then were the sandbox's tmpfs home, not
     the build. Until a repo has one such job, the old MemoryUsage rule over all its jobs stands (no jump to 12288);
-    GitLab jobs (ci-gitlab-job runs no sampler) and runners that found no job stay on it (2026-12-19)."""
+    GitLab jobs (ci-gitlab-job runs no sampler) and runners that found no job stay on it (2026-12-19).
+    A read that fails or times out must not size a job from the rows that did come: castiron's build got 2048 for a 3-4.8 GB
+    peak and thrashed at its limit for 45 min without an OOM kill (20416, 2026-12-26). The last good answer, or 12288."""
+    key = (repo, ",".join(labels))
     for use, rule in (("CiMemPeakMB", "CiMemRule =?= 2"), ("MemoryUsage", "true")):
         out = ""
         for cmd in (["condor_history", "-limit", "200"], ["condor_q", "-allusers"]):
             try:
                 out += subprocess.run(cmd + ["-af", use, "RequestMemory", HELD34, "-constraint",
                                              f'{mine(repo, labels, None)} && {rule} && ({use} > 0 || {HELD34})'],
-                                      capture_output=True, text=True, timeout=30).stdout
-            except (OSError, subprocess.TimeoutExpired):
-                pass
+                                      capture_output=True, text=True, timeout=30, check=True).stdout
+            except (OSError, subprocess.SubprocessError) as e:
+                print(f"{repo}: ci_mem: {cmd[0]} failed ({type(e).__name__}): {MEM.get(key, 12288)} MB", file=sys.stderr, flush=True)
+                return MEM.get(key, 12288)
         if out.strip():
-            return mem_from(out)
-    return mem_from("")
+            break
+    MEM[key] = mem_from(out)
+    return MEM[key]
 
 
 # 1.3, not 1.5 (orchestrator 2026-12-19): CiMemPeakMB is memory the job holds, not page cache, so less slack does;
@@ -207,10 +214,21 @@ def prune(repo, labels, jobs, want):
     runner whose job still waits in HTCondor also reads offline: never delete one that condor_q still lists.
     Also remove a runner job running > 5 min whose runner is online and idle while nothing is queued: its GitHub job
     ended before it started, and a one-job runner then waits forever (job 54, 2026-12-04: it held a peaceful restart).
-    Only runners with this line's labels: another line's waiting runner reads offline too."""
+    Only runners with this line's labels: another line's waiting runner reads offline too.
+    And remove a job running > 5 min whose runner GitHub does not list at two prunes in a row (~5 min apart): GitHub drops a
+    one-job runner when its job ends or is cancelled, and a hung one held castiron's only CI slot 45 min (20416, 2026-12-26)."""
     ours = {r for _, _, r, _ in jobs}
     stuck = {r: j for j, st, r, t in jobs if st == 2 and t and time.time() - t > 300} if want <= 0 else {}
-    for r in gh(f"/repos/{repo}/actions/runners?per_page=100")["runners"]:
+    runners = gh(f"/repos/{repo}/actions/runners?per_page=100")["runners"]
+    key, listed = (repo, ",".join(labels)), {r["name"] for r in runners}
+    gone = {j for j, st, r, t in jobs if st == 2 and t and time.time() - t > 300 and r not in listed} if len(runners) < 100 else set()
+    for j in gone & GONE.get(key, set()):
+        if DRY:
+            print(f"would remove {j} ({repo}): GitHub no longer lists its runner"); continue
+        subprocess.run(["condor_rm", j], capture_output=True)
+        print(f"{repo}: removed {j}: GitHub no longer lists its runner", flush=True)
+    GONE[key] = gone
+    for r in runners:
         if not same_labels([l["name"] for l in r["labels"]], labels):
             continue
         if r["name"] in stuck and r["status"] == "online" and not r["busy"]:
