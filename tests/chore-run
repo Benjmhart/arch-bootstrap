@@ -40,4 +40,12 @@ check "hold: an ok run reports down, with the reason"  '[[ $(cat "$t/pings") == 
 check "hold: a failed run reports down too"  '[[ $(cat "$t/pings") == *status=down* ]]'
 rm -r "$t/run/chore-hold"; : > "$t/pings"; XDG_RUNTIME_DIR=$t/run run okc
 check "hold gone: up again"  '[[ $(cat "$t/pings") == *status=up* ]]'
+# A crash leaves the state file empty or cut short (surfboard 2026-12-24): the next run writes it whole again.
+js=$t/home/.local/state/chores/okc.json
+for bad in '' '{"name":"okc","fai' '[]'; do
+  printf '%s' "$bad" > "$js"; run okc
+  check "state file was '$bad': recovers"  'jq -e ".status == \"ok\" and .fails == 0" "$js" >/dev/null'
+done
+js=$t/home/.local/state/chores/badc.json; run badc; n=$(jq .fails "$js"); run badc
+check "fails still count up between runs"  '(( n > 0 && $(jq .fails "$js") == n + 1 ))'
 echo; echo "$pass passed, $fail failed"; (( fail == 0 ))

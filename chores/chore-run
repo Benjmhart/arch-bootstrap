@@ -45,12 +45,14 @@ esac
 # last_ok and fails carry over between runs, so fleet-health sees a chore that keeps failing or hasn't succeeded for
 # too long (chores/NAME/max-age, hours), not only the latest outcome (station-maintenance fleet 53: backups failed
 # 2026-11-28..30 unseen).
-finished=$(date -Is) prev=$(cat "$state/$name.json" 2>/dev/null || echo '{}')
+# A crash can leave the file empty (surfboard 2026-12-24): that counts as no history, and the write goes through a rename;
+# before, jq refused the empty text and `>` emptied the file again on every run.
+finished=$(date -Is) prev=$(jq -ce objects "$state/$name.json" 2>/dev/null) || prev='{}'
 jq -n --arg n "$name" --arg s "$started" --arg f "$finished" --argjson rc "$rc" \
       --arg st "$status" --arg m "$summary" --argjson p "$prev" \
   '{name:$n, started:$s, finished:$f, rc:$rc, status:$st, summary:$m,
     last_ok: (if $rc == 0 or $rc == 75 then $f else ($p.last_ok // null) end),
-    fails: (if $rc == 0 or $rc == 75 then 0 else (($p.fails // 0) + 1) end)}' > "$state/$name.json"
+    fails: (if $rc == 0 or $rc == 75 then 0 else (($p.fails // 0) + 1) end)}' > "$state/.$name.json.new" && mv -f "$state/.$name.json.new" "$state/$name.json"
 # Missed-run alarm (fleet 77, Ben 2026-12-10): a run that ends ok (0 or 75) pings Uptime Kuma's push monitor for this
 # host, and the chore's own monitor if it has one; Kuma alarms when the pings stop. The file (secrets, fleet-wide) has
 # "<host> <push URL>" and "<host>/<chore> <push URL>" lines. Never changes the outcome: 10 s at most, errors dropped.
