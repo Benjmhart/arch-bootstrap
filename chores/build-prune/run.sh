@@ -60,6 +60,8 @@ fi
 # As root through fleet-docker (fleet 85: the desk user is not in the docker group).
 # FLEET_DOCKER: tests point it elsewhere (until 2026-12-19 tests/build-prune ran the host's real prune).
 fd=${FLEET_DOCKER:-/usr/local/bin/fleet-docker}
-if [[ -x $fd ]]; then
-  sudo -n "$fd" prune 2>&1 | sed -n 's/^Total reclaimed space/docker images freed/p; s/^Total:/docker build cache freed:/p'
+if [[ -x $fd ]] && ! systemctl is-active -q docker.service docker.socket; then
+  echo "docker is not running here: no docker prune"   # micro: installed, disabled (failed 2026-12-26, error unseen)
+elif [[ -x $fd ]]; then
+  sudo -n "$fd" prune 2>&1 | sed -n 's/^Total reclaimed space/docker images freed/p; s/^Total:/docker build cache freed:/p; /[Ee]rror\|[Cc]annot\|failed/p'
 fi

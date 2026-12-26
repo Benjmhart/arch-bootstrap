@@ -35,5 +35,13 @@ mkdir -p "$t/c/idle2"; touch -d '5 days ago' "$t/c/idle2"
 out=$(BUILD_PRUNE_ROOT=$t/none "$d/build-prune/run.sh"); rc=$?
 check "no projects dir: rc 0"             '(( rc == 0 )) && [[ $out == *"no $t/none"* ]]'
 check "no projects dir: caches still swept" '[[ ! -e $t/c/idle2 ]]'
+# Docker: skipped where it is not running (micro), a real prune failure still fails and shows its error. Stubs only.
+mkdir "$t/bin"; printf '#!/bin/sh\nexit ${DOCKER_DOWN:-0}\n' > "$t/bin/systemctl"
+printf '#!/bin/sh\nshift; exec "$@"\n' > "$t/bin/sudo"; printf '#!/bin/sh\necho "Error: no daemon" >&2; exit 1\n' > "$t/bin/fd"; chmod +x "$t/bin/"*
+dk() { PATH=$t/bin:$PATH FLEET_DOCKER=$t/bin/fd BUILD_PRUNE_ROOT=$t/fresh "$d/build-prune/run.sh"; }
+out=$(DOCKER_DOWN=3 dk); rc=$?
+check "docker not running: skipped, rc 0" '(( rc == 0 )) && [[ $out == *"no docker prune"* ]]'
+out=$(dk); rc=$?
+check "docker prune fails: rc not 0, error shown" '(( rc != 0 )) && [[ $out == *"Error: no daemon"* ]]'
 check "timer parses"                      'systemd-analyze calendar "$(sed -n "s/^OnCalendar=//p" "$d/build-prune/chore-build-prune.timer")" >/dev/null'
 echo "$pass passed, $fail failed"; (( fail == 0 ))
