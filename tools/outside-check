@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""outside-check -- the public surface as a stranger sees it (Ben 2026-12-26: "Yes, build it"). Exit 0 = as intended.
+
+1. Every <name>.devproductive.dev in infra/nomad/jobs must answer with the Cloudflare Access login, asked from the cloud
+   node az1 (from here if az1 has no room: the names go through Cloudflare either way). PUBLIC lists the exceptions.
+2. The cloud nodes (NODES) must accept no TCP connection on their public address, tried from this machine.
+A daily `always` line in station-maintenance's verify.txt runs it, so a failure reaches that agent's inbox.
+ponytail: a name micro adds only in Cloudflare, not in a job file, is not seen; ~3000 ports, not 65535; TCP only.
+"""
+import asyncio, ipaddress, json, pathlib, re, subprocess, sys, tempfile, threading
+
+DOMAIN = "devproductive.dev"
+PUBLIC = {"cal": "booking page, own login", "stats": "umami tracker, own login"}
+NODES = ("az1", "gc1")
+PORTS = sorted({*range(1, 1025), *range(8000, 10001), 1433, 1521, 2049, 2222, 2375, 2376, 2379, 3000, 3001, 3128, 3306,
+                3389, 4000, 4444, 4646, 4647, 4648, 5000, 5432, 5672, 5900, 5901, 5984, 6379, 6443, 7000, 7860, 10250,
+                11211, 11434, 15672, 18731, 25565, 27017, 41641, 50000})
+JOBS = pathlib.Path(__file__).resolve().parent.parent / "infra/nomad/jobs"
+
+
+def names(jobs=JOBS):
+    text = "\n".join(f.read_text() for f in sorted(jobs.glob("*.hcl")))
+    return sorted(set(re.findall(r"\b([a-z0-9-]+)\." + re.escape(DOMAIN), text)) - set(PUBLIC))
+
+
+def judge(line):
+    """'URL STATUS LOCATION' -> None (login), or what is wrong."""
+    url, status, *loc = line.split()
+    if re.match(r"https://[a-z0-9-]+\.cloudflareaccess\.com/", loc[0] if loc else ""):
+        return None
+    if status == "000" or status.startswith("5"):
+        return f"no answer (HTTP {status}): {url}"
+    return f"NO LOGIN (HTTP {status}): {url}"
+
+
+def probe(sites):
+    urls = [f"https://{n}.{DOMAIN}{p}" for n in sites for p in ("/", "/api/x")]
+    sh = "".join(f"curl -s -o /dev/null -m 15 --retry 2 -w '{u} %{{http_code}} %{{redirect_url}}\\n' {u} &\n" for u in urls)
+    with tempfile.TemporaryDirectory() as d:
+        f = pathlib.Path(d, "probe.sh")
+        f.write_text(sh + "wait\n")
+        for cmd in (["fleet-run", "-c", "1", "-m", "1", "--host", "az1", "--in", str(f), "--", "bash", f.name], ["bash", str(f)]):
+            try:
+                out = subprocess.run(cmd, cwd=d, capture_output=True, text=True, timeout=50).stdout
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            got = {l.split()[0]: l for l in out.splitlines() if l.startswith("https://")}
+            if set(urls) <= set(got):
+                return [got[u] for u in urls], "az1" if cmd[0] == "fleet-run" else "here (az1 did not take it)"
+    return None, None
+
+
+async def scan(ip, ports, timeout=2.0, width=250):
+    sem = asyncio.Semaphore(width)
+
+    async def one(port):
+        async with sem:
+            try:
+                _, w = await asyncio.wait_for(asyncio.open_connection(ip, port), timeout)
+            except (OSError, asyncio.TimeoutError):
+                return None
+            w.close()
+            return port
+    return [p for p in await asyncio.gather(*map(one, ports)) if p]
+
+
+def address(node):
+    """The node's public address as tailscale sees it now, or None. Only a live one: a stopped VM's IP may be someone else's."""
+    subprocess.run(["tailscale", "ping", "-c", "3", "--timeout", "3s", node], capture_output=True)
+    peers = json.loads(subprocess.run(["tailscale", "status", "--json"], capture_output=True, text=True, check=True).stdout)["Peer"]
+    for p in peers.values():
+        if p["HostName"] == node and p["Online"] and p.get("CurAddr"):
+            ip = p["CurAddr"].rsplit(":", 1)[0].strip("[]")
+            return ip if ipaddress.ip_address(ip).is_global else None
+    return None
+
+
+def main():
+    bad, note, res = [], [], {}
+    sites = names()
+    if not sites:
+        sys.exit(f"no site names found in {JOBS}")
+    t = threading.Thread(target=lambda: res.update(zip(("lines", "where"), probe(sites))))
+    t.start()
+    if not asyncio.run(scan("1.1.1.1", [443], timeout=8)):
+        bad.append("port check: this machine cannot reach even 1.1.1.1:443, so nothing was checked")
+    else:
+        for node in NODES:
+            ip = address(node)
+            if not ip:
+                note.append(f"{node} off or relayed, not scanned")
+                continue
+            # A second look: only a port open twice counts.
+            open_ = asyncio.run(scan(ip, asyncio.run(scan(ip, PORTS)), timeout=5))
+            if open_:
+                bad.append(f"{node} accepts connections from the internet on port {', '.join(map(str, open_))}")
+            else:
+                note.append(f"{node}: {len(PORTS)} ports closed")
+    t.join()
+    if res.get("lines") is None:
+        bad.append("sites: could not be asked, from az1 or from here")
+    else:
+        bad += filter(None, map(judge, res["lines"]))
+        note.append(f"{len(sites)} sites asked from {res['where']}")
+    print("\n".join(bad + ["; ".join(note)]))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

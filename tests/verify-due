@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# tests/verify-due -- a new failure is mailed once to the agent, again only after a pass; an unsent mail needs Ben (75).
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+fail=0; sm=$t/projects/station-maintenance; mkdir -p "$sm" "$t/st"
+printf '#!/bin/sh\n[ -e "%s/broken" ] && exit 1\necho "$*" >> "%s/mails"; cat >> "%s/mails"\n' "$t" "$t" "$t" > "$t/inbox"; chmod +x "$t/inbox"
+h=$(uname -n)
+printf 'always %s a/one [ -e %s/one ]\nalways %s b/two echo why; false\nalways %s c/ok true\n2999-01-01 %s d/later false\n' "$h" "$t" "$h" "$h" "$h" > "$sm/verify.txt"
+run() { : > "$t/mails"; out=$(HOME=$t XDG_STATE_HOME=$t/st VERIFY_HOST=$h VERIFY_INBOX=$t/inbox bash "$root/chores/verify-due/run.sh" "$@" 2>&1); rc=$?; }
+check() { if eval "$2"; then echo "pass  $1"; else echo "FAIL  $1 (rc $rc): $out"; fail=1; fi; }
+touch "$t/broken"; run
+check "mail cannot be sent: 75"               '(( rc == 75 ))'
+rm "$t/broken"; run
+check "then both are mailed, with the output" '(( rc == 0 )) && grep -q "a/one b/two" "$t/mails" && grep -q "     why" "$t/mails" && ! grep -q d/later "$t/mails"'
+run;  check "same failures: no second mail"   '(( rc == 0 )) && [[ ! -s $t/mails ]]'
+touch "$t/one"; run; check "one passes: no mail" '[[ ! -s $t/mails ]]'
+rm "$t/one"; run
+check "it fails again: mailed again, alone"   'grep -q "a/one" "$t/mails" && ! grep -q "b/two" "$t/mails"'
+run --now b/two; check "--now: 75, no mail"   '(( rc == 75 )) && [[ ! -s $t/mails ]]'
+run --now c/ok;  check "--now passing: 0"     '(( rc == 0 ))'
+run; check "--now did not touch the record"   '[[ ! -s $t/mails ]]'
+exit "$fail"

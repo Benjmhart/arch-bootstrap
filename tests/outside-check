@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""tests/outside-check -- what counts as exposed, which names are asked, and that the scanner sees an open port."""
+import asyncio, importlib.machinery, importlib.util, pathlib, socket, tempfile
+f = pathlib.Path(__file__).resolve().parent.parent / "tools/outside-check"
+l = importlib.machinery.SourceFileLoader("oc", str(f)); oc = importlib.util.module_from_spec(importlib.util.spec_from_loader("oc", l)); l.exec_module(oc)
+u = "https://git.devproductive.dev/"
+assert oc.judge(f"{u} 302 https://team-x1.cloudflareaccess.com/cdn-cgi/access/login/git") is None
+for line in (f"{u} 200", f"{u} 404", f"{u} 302 https://git.devproductive.dev/login", f"{u} 302 https://evil.example/?x=https://a.cloudflareaccess.com/"):
+    assert "NO LOGIN" in oc.judge(line), line
+assert "no answer" in oc.judge(f"{u} 000") and "no answer" in oc.judge(f"{u} 502")
+with tempfile.TemporaryDirectory() as d:
+    pathlib.Path(d, "a.hcl").write_text("https://new.devproductive.dev x cal.devproductive.dev https://new.devproductive.dev")
+    assert oc.names(pathlib.Path(d)) == ["new"]
+assert {"git", "home", "budget"} <= set(oc.names()) and not {"cal", "stats"} & set(oc.names())
+with socket.socket() as s, socket.socket() as closed:
+    s.bind(("127.0.0.1", 0)); s.listen(); closed.bind(("127.0.0.1", 0))
+    a, b = s.getsockname()[1], closed.getsockname()[1]
+    assert asyncio.run(oc.scan("127.0.0.1", [a, b])) == [a]
+print("pass  outside-check")
