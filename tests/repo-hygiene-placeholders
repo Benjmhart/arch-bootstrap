@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# chores/repo-hygiene: the sandbox's empty .claude/ and .mcp.json are not reported; real ones and other files are
+set -euo pipefail
+run=$(realpath "$(dirname "$0")/../chores/repo-hygiene/run.sh"); d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+code=$(sed -n '/^  untracked=\$(/,/printf .*done)$/p' "$run"); [[ -n $code ]]
+git -C "$d" init -q; g=(git -C "$d")
+is() { eval "$code"; [[ $untracked == "$2" ]] || { echo "FAIL $1: '$untracked'"; exit 1; }; echo "ok $1"; }
+mkdir "$d/.claude"; : > "$d/.claude/settings.json"; : > "$d/.mcp.json"; is placeholders ""
+echo x > "$d/notes"; is other-file notes
+echo '{}' > "$d/.claude/settings.json"; echo '{}' > "$d/.mcp.json"; is real-ones $'.claude/\n.mcp.json\nnotes'

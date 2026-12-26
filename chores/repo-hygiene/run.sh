@@ -72,7 +72,11 @@ for d in "$HOME"/projects/*/; do
   done < <("${g[@]}" for-each-ref --format='%(refname:short) %(upstream:short)' refs/heads)
   # git status, not `ls-files -o --directory`: that lists a directory whose only files are ignored (station-maintenance
   # .claude/ holding the ignored scheduled_tasks.lock, flagged 2026-11-11).
-  untracked=$("${g[@]}" status --porcelain -unormal | sed -n 's/^?? //p')
+  untracked=$("${g[@]}" status --porcelain -unormal | sed -n 's/^?? //p' | while IFS= read -r p_; do
+    # Claude Code's Bash sandbox leaves placeholders while a command runs: empty files under .claude/, .mcp.json as a
+    # /dev/null node (herdr-queues, 2026-12-26). Only those two, and only with nothing real in them.
+    case $p_ in .claude/|.mcp.json) [[ -n $(find "$d/$p_" \( -type f -size +0 -o -type l \) -print -quit 2>/dev/null) ]] || continue ;; esac
+    printf '%s\n' "$p_"; done)
   n=$(grep -c . <<<"$untracked")
   (( n )) && { out "SUGGEST $p: $n untracked path(s), not ignored -- track or .gitignore: $(head -5 <<<"$untracked" | tr '\n' ' ')"; (( suggest++ )); need[$d]+="$n untracked path(s); "; }
   n=$("${g[@]}" status --porcelain -uno | wc -l)
