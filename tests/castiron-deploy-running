@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# tests/castiron-deploy-running: tools/castiron-deploy backs up with (and rolls back to) the binary the server runs, also
+# when an unfinished deploy already replaced the installed one (castiron 6.12's "conflict:", 2026-12-26).
+set -eu
+t=$(mktemp -d); server=   # not "pid": the lines under test set that (0 here once = kill 0, the whole group)
+trap '[[ -z $server ]] || kill "$server" 2>/dev/null; rm -rf "$t"' EXIT
+lines=$(sed -n '/^pid=\$(systemctl show/,/^install .*BIN\.prev"$/p' tools/castiron-deploy)
+[[ $(wc -l <<<"$lines") == 3 ]] || { echo "FAIL: the three lines are not where the test looks"; exit 1; }
+BIN=$t/castiron
+systemctl() { echo "$main"; }
+check() { cmp -s "$BIN.prev" "$1" && echo "ok: $2" || { echo "FAIL $2"; exit 1; }; }
+old=$(type -P sleep) new=$(type -P true)
+install -m 755 "$old" "$BIN"; "$BIN" 60 & server=$!
+for _ in {1..50}; do [[ $(readlink "/proc/$server/exe") == "$BIN" ]] && break; sleep 0.1; done
+main=$server; eval "$lines"; check "$old" "normal deploy: the installed binary, which runs"
+install -m 755 "$new" "$BIN"; eval "$lines"; check "$old" "unfinished deploy: the running binary, not the installed one"
+main=0; eval "$lines"; check "$new" "castiron down: the installed binary"

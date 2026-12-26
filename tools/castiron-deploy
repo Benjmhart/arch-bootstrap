@@ -93,11 +93,17 @@ echo "== backup"
 stamp=$(date +%Y%m%d-%H%M%S)
 backup=$DATA/backups/castiron-$stamp-pre-${sha:0:7}.db
 runuser -u castiron -- mkdir -p -m 700 "$DATA/backups"
-runuser -u castiron -- "$BIN" admin --config "$CONF" backup "$backup"
+# With the binary the server runs, not the installed one: a deploy that died between install and restart leaves a newer
+# $BIN, whose admin refuses beside the old server when it brings a migration (castiron 6.12, exit 2 "conflict:"), so
+# every later deploy would fail here. /proc/PID/exe still reads after $BIN was replaced. It is also what a rollback needs.
+# tests/castiron-deploy-running runs the next three lines.
+pid=$(systemctl show -p MainPID --value castiron)
+running=$BIN; [[ ${pid:-0} == 0 ]] || running=/proc/$pid/exe
+install -m 755 "$running" "$BIN.prev"
+runuser -u castiron -- "$BIN.prev" admin --config "$CONF" backup "$backup"
 echo "$backup"
 
 echo "== install"
-cp -p "$BIN" "$BIN.prev"
 install -m 755 "$new" "$BIN"   # install writes a new inode: never "Text file busy" over the running binary
 install -d -o castiron -g castiron "$DATA/plugins"
 cp -rT "$SRC/plugins/sdk-deno" "$DATA/sdk-deno"
