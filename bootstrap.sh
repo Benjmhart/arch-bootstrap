@@ -4995,6 +4995,7 @@ install_chores() {
   [[ $(uname -n) == "${GH_WATCH_HOST:-beast-arch}" ]] && extra+=" gh-watch"   # upstream threads agents follow -> their inbox (herdr-queues, 2026-12-17)
   [[ $(uname -n) == "${SUBS_CANARY_HOST:-beast-arch}" ]] && extra+=" subs-canary"   # castiron's weekly subtitle-site check (not media-center: VPN; 2026-12-17)
   [[ ${CONDOR_ROLE:-} == cm && -n ${CI_CONDOR_REPOS:-} ]] && extra+=" ci-dead"   # every CI job failing, or ci-condor down (beast-arch 161)
+  [[ ${CONDOR_ROLE:-} == cm ]] && extra+=" gc1-start"   # starts the GCE node when a job it may run waits; does nothing until ~/.config/gc1-starter exists (fleet 95)
   pacman -Qq opensnitch >/dev/null 2>&1 && extra+=" opensnitch-review"   # learning mode's log -> weekly review mail (beast-arch 162)
   [[ -f $HOME/.local/share/pve/ssh_config ]] && extra+=" hermes-quiet"   # where the Hermes VM lives: its cron gone quiet (beast-arch 161)
   [[ -f $HOME/.local/share/pve/ssh_config ]] && extra+=" mealie-sync"   # Hermes meal plan -> Mealie, pulled from the VM (beast-arch 161)

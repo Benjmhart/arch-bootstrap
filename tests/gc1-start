@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# chores/gc1-start: starts gc1 only for a job it can help, not twice in 30 min, never past the cap
+set -euo pipefail
+run=$(realpath "$(dirname "$0")/../chores/gc1-start/run.sh"); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/bin" "$t/conf"; echo 'GC1_PROJECT=p GC1_ZONE=z' > "$t/conf/env"
+printf '#!/bin/sh\ncat "%s/pool"\n' "$t" > "$t/bin/condor_status"
+printf '#!/bin/sh\ncase "$*" in *"JobStatus == 2"*) cat "%s/running";; *) cat "%s/idle";; esac\n' "$t" "$t" > "$t/bin/condor_q"
+printf '#!/bin/sh\necho x >> "%s/started"; exit $(cat "%s/rc")\n' "$t" "$t" > "$t/bin/gcloud"
+chmod +x "$t"/bin/*
+check() { # NAME STARTS RC ; the caller sets pool/running/idle/rc and state first
+  : > "$t/started"; rc=0
+  out=$(PATH=$t/bin:$PATH GC1_CONF=$t/conf XDG_STATE_HOME=$t/state "$run") || rc=$?
+  n=$(wc -l < "$t/started")
+  [[ $n == "$2" && $rc == "$3" ]] || { echo "FAIL $1: starts=$n rc=$rc: $out"; exit 1; }; echo "ok $1"
+}
+S=$t/state/gc1-starter; set_() { printf '%s' "$1" > "$t/pool"; printf '%s' "$2" > "$t/running"; printf '%s' "$3" > "$t/idle"; echo "${4:-0}" > "$t/rc"; }
+set_ "" "" "";                                   check nothing-waits 0 0
+set_ "" "" $'7 undefined\n';                     check rust-job 1 0
+                                                 check no-second-start 0 0
+rm "$S/last-start"; set_ "" $'o/castiron\n' $'8 o/castiron\n'; check repo-limit 0 0
+set_ "" $'o/castiron\n' $'8 o/castiron\n9 undefined\n';        check mixed 1 0
+rm "$S/last-start"; set_ "" "" $'7 undefined\n' 1;             check start-fails 1 1
+rm "$S/last-start"; echo 50000 > "$S/minutes"; set_ "" "" $'7 undefined\n'; check cap 0 75
+echo 10 > "$S/minutes"; echo $(( $(date +%s) - 120 )) > "$S/seen"; set_ gc1 "" $'7 undefined\n'; check up 0 0
+[[ $(cat "$S/minutes") == 12 ]] || { echo "FAIL minutes: $(cat "$S/minutes")"; exit 1; }; echo "ok minutes"
+rm "$t/conf/env"; check not-set-up 0 0

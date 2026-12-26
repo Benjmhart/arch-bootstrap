@@ -1,0 +1,10 @@
+[Unit]
+Description=Every 2 min on beast-arch: start the cloud node gc1 when a job it may run waits (arch-bootstrap chores/gc1-start)
+
+[Timer]
+OnBootSec=5min
+OnCalendar=*:0/2
+Unit=chore@gc1-start.service
+
+[Install]
+WantedBy=timers.target
