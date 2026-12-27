@@ -10,7 +10,7 @@ agent-upgrade https://github.com/Benjmhart/agent-upgrade v0.7.1 e5c9327808b651f0
 agent-refresh https://github.com/Benjmhart/agent-refresh v0.2.2 75cbb9bb5be756818844938aee6bfbf5dbc852e6
 keybind-find https://github.com/Benjmhart/keybind-find v1.5.2 bb5a4e0d8f71e02f99d8dc892dc218abd97eb7a8
 mkt:agent-decide https://github.com/Benjmhart/agent-decide v0.38.13 9cceb4d27b1484cc565f6a69044263b60115517a
-mkt:browser-steering https://github.com/Benjmhart/browser-steering v0.2.2 f202821857f904988a92a286efdfdf42c3acfd1b
+mkt:browser-steering https://github.com/Benjmhart/browser-steering v0.2.3 8288af37f3d40ea12a656b502f746fb4bc36297d
 mkt:ponytail https://github.com/DietrichGebert/ponytail - c982cd411abb53323c4baa1baa3c2f020b8d0b08
 mkt:bmad-method-harness https://github.com/aj-geddes/claude-code-bmad-skills - 27dca0e28960f4bb2db474837a14122ae83ab160
 mkt:next-story git@github.com:Benjmhart/next-story.git - 01c04a6905e750cf46673544c9886183bc7855fc
