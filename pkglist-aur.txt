@@ -44,7 +44,7 @@ shellcheck-bin                       093f4987af440a25816424651791e31b44dbe844
 python-elgato-streamdeck             8d104c56189aa8973453605b23a331d31e92a882   # only: beast-arch
 streamdeck-ui                        fd887de11f6eaa3265e2fdc7645712136b3fc640   # only: beast-arch
 # Zen (Firefox-based) replaced Rambox for the chat/social apps (Ben 2026-12-16, fleet 67: Rambox runs its pages unsandboxed).
-zen-browser-bin                      d0b8c538d0c9787bc7cd47ce9ef66acb221910e2   # not: micro, media-center
+zen-browser-bin                      b49275ca2f57cd16cbcae755d059f34607bf3681   # not: micro, media-center
 ventoy-bin                           81b9ab063ae7a363b548803be2d51a6b7bb0bb6a
 xdg-desktop-portal-termfilechooser   7b759fbd09fd94dad25005891061a2a267d0c4f6
 yay                                  3df9b5e64de9f1bc1a39f7ad5c90e7efb650dc95
@@ -106,12 +106,12 @@ powder-toy                           dbfee5bad4268d48293355f34004017f47be5e6f   
 beszel-agent-bin                     89480b6c22f64a99fe1f3378307c59fabdfc86ec   # Beszel agent (Ben 2026-12-10, fleet 39); PKGBUILD read 2026-12-11: GitHub release tarball, sha256-pinned; unit hardened by setup_beszel_agent
 # Zen browser 1.25.1b (Ben 2026-12-12, fleet 67: replaces Rambox; "lets just enable firefox sync in zen browser then"):
 # PKGBUILD read 2026-12-07 (beast-arch $OPS zen-trial): GitHub release tarball, sha256-pinned; DisableAppUpdate policy.
-zen-browser-bin                      d0b8c538d0c9787bc7cd47ce9ef66acb221910e2   # only: beast-arch,carbon
+zen-browser-bin                      b49275ca2f57cd16cbcae755d059f34607bf3681   # only: beast-arch,carbon
 # Workbench tools (orchestrator briefs/workbenches-2026-12-13.md; run sandboxed by dotfiles `bench`, bwrap). PKGBUILDs
 # read 2026-12-13: vendor tarballs from the vendor's own download host (prod.download.cli.kiro.dev, downloads.cursor.com),
 # sha256/b2 pinned. cursor-cli's patch only blocks self-update. Pins are the newest past the 3-day cooldown.
-kiro-cli                             a622120fd05fca4101e9af17e2900c2e648bb765   # only: beast-arch
-cursor-cli                           65af8baf4dabf97ceda906366b29d66325a59125   # only: beast-arch
+kiro-cli                             90eb25f68780e58480f34d8a535109aee9cf9215   # only: beast-arch
+cursor-cli                           d8b20905468380ce1d090b463661e9278645ce82   # only: beast-arch
 # Grok Build (`grok`, the `other` workbench; Ben: free Grok plan only). PKGBUILD read 2026-12-13: binary from x.ai/cli,
 # sha512 pinned; newest commit past the 3-day cooldown.
 grok-build                           69d0ffcde951e0e4ebb9a73594989747b83d2d2c   # only: beast-arch
