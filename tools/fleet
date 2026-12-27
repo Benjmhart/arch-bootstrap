@@ -1278,6 +1278,10 @@ preflight() {
   local nd; nd=$(mktemp -d)
   if gitr ab archive "${T[ab]}" infra/nomad/jobs 2>/dev/null | tar -x -C "$nd" 2>/dev/null; then
     nomad_jobs "$nd/infra/nomad/jobs" check || n=$((n+1)); fi
+  # fpush skips a job whose smoke test failed in the canary: say so before Ben runs it (2026-12-27, fleet 39: "ready" for
+  # 45bc1a8, whose cal could not start; its security fix would have stayed behind).
+  for v in $(smoke_failed "${T[ab]}"); do
+    OPS_WARN+=("nomad: $v failed its smoke test in the canary: fpush will leave its running version"); attn "${OPS_WARN[-1]}"; done
   # Newer image releases from chores/image-updates (fleet 39), counted only while the incoming job files still name the
   # old image: a note for the agents, who bump them through arch-bootstrap-dev and fpush.
   local iu=${IMAGE_UPDATES_REPORT:-$HOME/.local/state/image-updates.md} c=0

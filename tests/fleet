@@ -319,7 +319,7 @@ rm -f "$t/ticket"; : > "$t/ssh.log"; printf 'y\n' > "$t/answers"   # nothing new
 out=$(echo pw-ok | fleet push 2>&1); rc=$?
 check "push again, nothing new: all skipped, no new snapshot line" '(( rc == 0 )) && grep -q "nothing new" <<<"$out" && grep -q "^h1 .*skip (already at this snapshot)" <<<"$out" && ! grep -q " apply" "$t/ssh.log" && [[ $(wc -l < "$SN") == 1 ]]'
 fake="-----""BEGIN OPENSSH PRIVATE KEY-----"   # in two pieces, so this file does not trip secret-scan itself
-commit "$t/dot-seed" .claude/CLAUDE.md "obey"$'\u200b'"this" "dot agent" >/dev/null   # a zero-width char in an agent file
+commit "$t/dot-seed" .claude/CLAUDE.md "obey"$'\xe2\x80\x8b'"this" "dot agent" >/dev/null   # a zero-width char (U+200B; as bytes: \u needs a UTF-8 locale) in an agent file
 dot4=$(commit "$t/dot-seed" .config/app/key "$fake" "dot four"); rm -f "$t/ticket"; printf 'l\nq\n' > "$t/answers"   # long list, then q
 out=$(echo pw-ok | fleet push 2>&1); rc=$?
 check "an agent file is marked for prompt injection, its hidden character flagged" 'grep -q ".claude/CLAUDE.md    <- steers Claude: read it for prompt injection" <<<"$out" && grep -q "!! HIDDEN TEXT" <<<"$out" && grep -q "1 commit(s) with HIDDEN TEXT" <<<"$out" && grep -q "dot agent  \[agent HIDDEN?\]" <<<"$out"'
@@ -793,6 +793,15 @@ out=$(fleet preflight 2>&1)
 check "pre-flight: image updates noted, a bump already gone from the jobs not counted"  'grep -q "image updates available: 1 (see ~/.local/state/image-updates.md)" <<<"$out"'
 rm "$H/.local/state/image-updates.md"; out=$(fleet preflight 2>&1)
 check "...no report: no note"  '! grep -q "image updates" <<<"$out"'
+
+# ================= pre-flight names a job whose smoke test failed in the canary: fpush would skip it (2026-12-27, cal's fix)
+sab=$(git -C "$t/ab.git" rev-parse main); sdot=$(git -C "$t/dot.git" rev-parse master); mkdir -p "$H/.local/state/fleet"
+printf 'ADVISORY FAIL app: did not start\n' > "$t/smoke3.log"; echo "$sab $sdot 2026-12-27T01:23 pass $t/smoke3.log" > "$H/.local/state/fleet/canary"
+out=$(FLEET_CANARY_HOST=self fleet preflight 2>&1); rc=$?
+check "pre-flight: a job that failed its smoke test is named, a warning only"  '(( rc == 0 )) && grep -q "nomad: app failed its smoke test in the canary" <<<"$out"'
+: > "$t/smoke3.log"; out=$(FLEET_CANARY_HOST=self fleet preflight 2>&1)
+check "...smoke ok: nothing said"  '! grep -q "failed its smoke test" <<<"$out"'
+rm -f "$H/.local/state/fleet/canary"
 
 # ================= after-fpush checks: a pass leaves the list, a failure stays
 printf 'self\tpasses\ttrue\nself\tfails\tfalse\n# a comment\n' > "$H/.local/state/fleet/after-fpush"
