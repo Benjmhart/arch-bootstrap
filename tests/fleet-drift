@@ -5,23 +5,30 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd); P=$(mktemp -d); trap 'rm -rf "$P"' EXIT; mkdir -p "$P/bin"
 awk "/put_etc_file \/usr\/local\/bin\/fleet-drift '/{f=1; sub(/.*fleet-drift '/,\"\"); print; next} f && /^esac' /{print \"esac\"; exit} f" "$here/bootstrap.sh" > "$P/fd"
-sed -i "s|d=/var/lib/fleet-drift|d=$P/state|; s|/usr/local/lib/aconfmgr|$P/acm|" "$P/fd"
+sed -i "s|d=/var/lib/fleet-drift|d=$P/state|; s|/usr/local/lib/aconfmgr|$P/acm|; s|/home/.fleet-drift|$P/home|; s|/usr/lib/modules/|$P/mod/|" "$P/fd"
 mkdir -p "$P/acm/src"; touch "$P/acm/src/common.bash"
 cat > "$P/acm/aconfmgr" <<'X'
 #!/bin/bash
 [[ -f ./aconfmgr && -f ./src/common.bash ]] || exit 5   # upstream finds its src/ only from its own dir
 c=$2; grep -q 'IgnorePath "/var"' "$c/10-ignores.sh" || exit 3; grep -q '/etc"' "$c/10-ignores.sh" && exit 4
 grep -qF 'IgnorePath "/opt/actions-runner/*"' "$c/10-ignores.sh" && grep -qF 'IgnorePath "/opt/condor-*"' "$c/10-ignores.sh" || exit 6
-cat "$SYS/list" > "$c/99-unsorted.sh"; mkdir -p "$c/files/etc"; cp -r "$SYS/etc/." "$c/files/etc/"
+grep -qF "IgnorePath \"$PWD\"" "$c/10-ignores.sh" || exit 7   # its own tmp is not config
+grep -qF 'mod/old/*"' "$c/10-ignores.sh" && ! grep -qF 'mod/new/' "$c/10-ignores.sh" || exit 8   # only the unowned kernel
+[[ $(readlink -f ./tmp) == */home/tmp ]] || exit 9; [[ -z ${BREAK:-} ]] || exit 1
+{ echo "# $(date +%N) - Unknown packages"; cat "$SYS/list"; } > "$c/99-unsorted.sh"; mkdir -p "$c/files/etc"; cp -r "$SYS/etc/." "$c/files/etc/"
 X
+mkdir -p "$P/mod/old" "$P/mod/new"; printf '#!/bin/bash\n[[ $2 == */new/ ]]\n' > "$P/bin/pacman"; chmod +x "$P/bin/pacman"; PATH=$P/bin:$PATH
 chmod +x "$P/acm/aconfmgr" "$P/fd"; export SYS=$P/sys; mkdir -p "$SYS/etc"; echo "AddPackage foo" > "$SYS/list"; echo a > "$SYS/etc/x"
 pass=0 fail=0
 t() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
-bash "$P/fd" check; t "first check snapshots" '[[ -d $P/state/base && -s $P/state/snapshot-at ]]'
+bash "$P/fd" check; t "first check snapshots" '[[ -d $P/home/base && ! -e $P/state/base && -s $P/state/snapshot-at ]]'
 bash "$P/fd" check; t "no change: report header only" '[[ $(wc -l < "$P/state/report") == 1 ]]'
 echo "AddPackage bar" >> "$SYS/list"; echo b > "$SYS/etc/x"; bash "$P/fd" check
-t "package and file drift named, paths only" 'grep -q "> AddPackage bar" "$P/state/report" && grep -q " /etc/x " "$P/state/report" && ! grep -qF "$P/state" "$P/state/report"'
-t "report 644, copies 700" '[[ $(stat -c %a "$P/state/report") == 644 && $(stat -c %a "$P/state/base") == 700 ]]'
+t "package and file drift named, paths only" 'grep -q "> AddPackage bar" "$P/state/report" && grep -q " /etc/x " "$P/state/report" && ! grep -qF "$P/" "$P/state/report" && ! grep -q "Unknown packages" "$P/state/report"'
+t "report 644, copies 700" '[[ $(stat -c %a "$P/state/report") == 644 && $(stat -c %a "$P/home") == 700 && $(stat -c %a "$P/home/base") == 700 ]]'
 bash "$P/fd" snapshot; bash "$P/fd" check; t "after a snapshot: clean again" '[[ $(wc -l < "$P/state/report") == 1 ]]'
+mkdir -p "$P/state/base"; bash "$P/fd" snapshot; t "a snapshot clears the old copies on /, and its tmp" '[[ ! -e $P/state/base && ! -e $P/home/tmp ]]'
+BREAK=1 bash "$P/fd" check; t "a failed save says FAIL" 'grep -q "^FAIL" "$P/state/report"'
+t "check timer started, not only enabled" 'grep -q "systemctl enable --now fleet-drift-check.timer" "$here/bootstrap.sh"'
 t "both units in the idle slice, not system.slice" '[[ $(grep -A12 "system/fleet-drift-.*\.service \"" "$here/bootstrap.sh" | grep -c "^Slice=fleetidle.slice") == 2 ]] && grep -A8 "system/fleetidle.slice" "$here/bootstrap.sh" | grep -q "^CPUWeight=idle"'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

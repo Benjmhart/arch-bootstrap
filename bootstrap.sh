@@ -8065,6 +8065,9 @@ setup_config_drift() {
 set -uo pipefail; umask 077
 d=/var/lib/fleet-drift; mkdir -p "$d"; chmod 755 "$d"
 exec 9> "$d/lock"; flock 9
+# The copies live on /home: three at once (base, new, the aconfmgr tmp) took / on beast-arch from 9.0G to 5.0G free (2026-12-27).
+w=/home/.fleet-drift; mkdir -p "$w"; chmod 700 "$w"; a=/usr/local/lib/aconfmgr
+failed() { echo "FAIL aconfmgr save (log $w/save.log)" > "$d/report.tmp"; chmod 644 "$d/report.tmp"; mv "$d/report.tmp" "$d/report"; exit 1; }
 save() {   # an empty aconfmgr config but for the ignores: 99-unsorted.sh is the system as aconfmgr sees it
   rm -rf "$1"; mkdir -p "$1"
   { echo "IgnorePath \"*/__pycache__/*\""
@@ -8072,19 +8075,27 @@ save() {   # an empty aconfmgr config but for the ignores: 99-unsorted.sh is the
     for p in /* /.[!.]*; do case $p in /etc|/usr|/boot|/opt|/bin|/lib|/lib64|/sbin) ;; *) echo "IgnorePath \"$p\"";; esac; done
     # unpacked downloads, not config: 1 GB copied per snapshot on beast-arch, two copies at once, / down to 3G (2026-12-26)
     echo "IgnorePath \"/opt/actions-runner/*\""; echo "IgnorePath \"/opt/condor-*\""
-    echo "IgnorePath \"/etc/pacman.d/gnupg/*\""; echo "IgnorePath \"/etc/ld.so.cache\""; } > "$1/10-ignores.sh"
+    echo "IgnorePath \"/etc/pacman.d/gnupg/*\""; echo "IgnorePath \"/etc/ld.so.cache\""
+    # its own tmp; what every fpush rewrites on its own (ssh KRL, host certificate)
+    echo "IgnorePath \"$a\""; echo "IgnorePath \"/etc/ssh/revoked.krl\""; echo "IgnorePath \"/etc/ssh/ssh_host_ed25519_key-cert.pub\""
+    # a replaced kernel, kept until the reboot: no package owns it, 17700 of the 19200 files on beast-arch, each some forks
+    for p in /usr/lib/modules/*/; do pacman -Qqo "$p" >/dev/null 2>&1 || echo "IgnorePath \"$p*\""; done
+  } > "$1/10-ignores.sh"
+  rm -rf "$a/tmp"; mkdir -p "$w/tmp"; ln -s "$w/tmp" "$a/tmp"
   # from its own dir: elsewhere aconfmgr sources /usr/lib/aconfmgr, the package path, and fails (fpush 12-23 12:56)
-  (cd /usr/local/lib/aconfmgr && exec nice -n 19 ionice -c 3 ./aconfmgr -c "$1" --yes save) > "$d/save.log" 2>&1; }
+  (cd "$a" && exec nice -n 19 ionice -c 3 ./aconfmgr -c "$1" --yes save) > "$w/save.log" 2>&1; local rc=$?
+  rm -rf "$w/tmp"; return $rc; }
 case ${1:-} in
-  snapshot) save "$d/new" || { echo "FAIL aconfmgr save (log $d/save.log)" > "$d/report.tmp"; chmod 644 "$d/report.tmp"; mv "$d/report.tmp" "$d/report"; exit 1; }
-            rm -rf "$d/base"; mv "$d/new" "$d/base"; date -Is > "$d/snapshot-at"; chmod 644 "$d/snapshot-at" ;;
-  check)    [[ -d $d/base ]] || exec "$0" snapshot
-            save "$d/new" || { echo "FAIL aconfmgr save (log $d/save.log)" > "$d/report.tmp"; chmod 644 "$d/report.tmp"; mv "$d/report.tmp" "$d/report"; exit 1; }
+  snapshot) save "$w/new" || failed
+            rm -rf "$w/base"; mv "$w/new" "$w/base"; date -Is > "$d/snapshot-at"; chmod 644 "$d/snapshot-at"
+            rm -rf "$d/base" "$d/new" "$d/save.log" ;;   # the copies it kept on / until 2026-12-27
+  check)    [[ -d $w/base ]] || exec "$0" snapshot
+            save "$w/new" || failed
             { echo "fleet-drift $(uname -n) $(date -Is): changes since the snapshot of $(cat "$d/snapshot-at" 2>/dev/null)"
-              diff "$d/base/99-unsorted.sh" "$d/new/99-unsorted.sh" | grep "^[<>]"
-              diff -rq --no-dereference "$d/base/files" "$d/new/files" 2>/dev/null | sed "s|$d/base/files||g; s|$d/new/files||g"
+              diff "$w/base/99-unsorted.sh" "$w/new/99-unsorted.sh" | grep "^[<>] *[^<># ]"   # not its dated comments
+              diff -rq --no-dereference "$w/base/files" "$w/new/files" 2>/dev/null | sed "s|$w/base/files||g; s|$w/new/files||g"
             } > "$d/report.tmp"; chmod 644 "$d/report.tmp"; mv "$d/report.tmp" "$d/report"
-            rm -rf "$d/new" ;;
+            rm -rf "$w/new" ;;
   *) echo "usage: fleet-drift snapshot|check" >&2; exit 2 ;;
 esac' "fleet-drift script" && run sudo chmod 755 /usr/local/bin/fleet-drift
   # Nice only ranks processes within one cgroup, and system.slice weighs the same as user.slice: the save took a whole core
@@ -8128,8 +8139,9 @@ Persistent=true
 
 [Install]
 WantedBy=timers.target" "fleet-drift check timer (daily)" && run sudo systemctl daemon-reload
-  if systemctl is-enabled --quiet fleet-drift-check.timer 2>/dev/null; then ok "fleet-drift check timer on (daily)"
-  elif run sudo systemctl enable fleet-drift-check.timer; then did "fleet-drift check timer on: /var/lib/fleet-drift/report daily"
+  # --now and is-active: enabled only, it waited for a reboot, and four hosts never checked at all (12-23 to 12-27)
+  if systemctl is-enabled --quiet fleet-drift-check.timer 2>/dev/null && systemctl is-active --quiet fleet-drift-check.timer; then ok "fleet-drift check timer on (daily)"
+  elif run sudo systemctl enable --now fleet-drift-check.timer; then did "fleet-drift check timer on: /var/lib/fleet-drift/report daily"
   else warn "fleet-drift check timer not enabled"; fi
 }
 
@@ -8739,6 +8751,8 @@ stage_verify() {
   if [[ -x /usr/local/bin/fleet-drift ]] && (( ! DRY_RUN )); then
     # No report before the first daily check: tail fails, and under pipefail that ended verify (fpush 2026-12-22 15:02).
     _d=0; [[ -r /var/lib/fleet-drift/report ]] && _d=$(tail -n +2 /var/lib/fleet-drift/report | wc -l)
+    if [[ -n $(find /var/lib/fleet-drift/report -mtime +2 2>/dev/null) ]]; then warn "config drift: no daily check for over 2 days (systemctl status fleet-drift-check.timer)"
+    elif grep -q '^FAIL' /var/lib/fleet-drift/report 2>/dev/null; then warn "config drift: the daily check failed ($(head -c 200 /var/lib/fleet-drift/report))"; fi
     if (( _d )); then info "config drift: $_d change(s) no apply made (/var/lib/fleet-drift/report)"; fi
     sudo systemctl start --no-block fleet-drift-snapshot.service || warn "fleet-drift snapshot did not start"
   fi
