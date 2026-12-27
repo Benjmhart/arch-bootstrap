@@ -410,7 +410,7 @@ elif PHASE in ("provision", "canary", "role", "smoke"):
         # coredumps, build-prune's docker images) never happen, and each passing canary carries the growth into the
         # baseline: 2026-12-14 21:45 / had 4G of 32G free, under ensure_root_space's 5G (fleet-control fleet 39).
         # The du goes to the log first, so a root still too full says what fills it.
-        run("df -h /; sudo du -xh --max-depth=2 / 2>/dev/null | sort -h | tail -12", 600)
+        run("df -h / /home; for d in / /home; do sudo du -xh --max-depth=4 $d 2>/dev/null | sort -h | tail -20; done", 600)
         step("guest root trimmed as a running host's timers keep it", run(
             "sudo journalctl -q --vacuum-size=200M; sudo rm -rf /var/lib/systemd/coredump/*; "
             # snap-pac's root snapshots: ~7G that du -x does not see (df 29G used vs du 22G, / 3.7G free; canary FAIL
@@ -418,8 +418,12 @@ elif PHASE in ("provision", "canary", "role", "smoke"):
             # the old files. A guest never rolls back: all go, and --sync waits until btrfs has freed the space.
             "if command -v snapper >/dev/null; then n=$(sudo snapper --csvout -c root list --columns number | tail -n +2 | grep -vx 0); "
             "[ -z \"$n\" ] || sudo snapper -c root delete --sync $n; echo \"$(echo $n | wc -w) root snapshot(s) deleted\"; fi; "
+            # Each run fetches full bundles, one more ~260M pack each; git merges them only at 50 packs: ~/.dot reached 13G and
+            # filled /home (canary FAIL "fetch failed", 2026-12-27). The package cache goes first: repack needs room.
+            "sudo find /home/pacman-cache /var/cache/pacman/pkg -type f -delete 2>/dev/null; "
+            "for g in ~/.dot ~/projects/arch-bootstrap/.git; do git --git-dir=$g repack -adq || exit 1; done; "
             "if command -v docker >/dev/null; then sudo docker image prune -af >/dev/null; sudo docker builder prune -af >/dev/null; fi; "
-            "df -h / | tail -1", 900))
+            "df -h / /home; [ $(df --output=avail -BG /home | tail -1 | tr -dc 0-9) -ge 5 ]", 900))
         # fleet-apply's rc is no test here: verify always fails in a guest (no YubiKey, origin not SSH): baseline FAILs.
         run(apply, 3 * 3600)
         if ROLE:   # what did not complete, against this role's last run (the guest lacks a tailnet, drives, tokens)
