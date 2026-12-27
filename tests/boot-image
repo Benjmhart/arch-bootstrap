@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# tests/boot-image -- setup_boot's DKMS hook and image check against micro 2026-12-26: 7.3.10 installed, the running
+# 7.3.9 kept by kernel-modules-hook (unowned, sorts last), whose image overwrote /boot/initramfs-linux.img. Stubs only.
+set -u
+b=${1:-$(cd "$(dirname "$0")/.." && pwd)/bootstrap.sh}
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+mkdir -p "$t/bin" "$t"/m/{6.18.71-1-lts,7.3.10-arch1-1,7.3.9-arch1-1}
+echo linux-lts >"$t/m/6.18.71-1-lts/pkgbase"; echo linux | tee "$t/m/7.3.10-arch1-1/pkgbase" >"$t/m/7.3.9-arch1-1/pkgbase"
+printf '#!/bin/sh\ncase "$*" in "-Qqo "*7.3.9*) exit 1;; "-Qqo "*) echo linux;; *) exit 2;; esac\n' >"$t/bin/pacman"
+printf '#!/bin/sh\necho "$@" >>%q\n' "$t/built" >"$t/bin/dracut"; chmod +x "$t"/bin/*
+hook=$(sed -n "/^Exec = .*dracut --force -L 3/{s/^Exec = //;s/'\"'\"'/'/g;s/'' *\\\\\$/'/;p}" "$b")
+check "the hook's command found" '[[ $hook == "/bin/sh -c "* ]]'
+PATH="$t/bin:$PATH" bash -c "${hook//\/usr\/lib\/modules/$t/m}"; rc=$?
+check "hook ends 0" '(( rc == 0 ))'
+check "one image per installed kernel" '[[ $(wc -l <"$t/built") == 2 ]] && grep -q "initramfs-linux.img --kver 7.3.10-arch1-1" "$t/built" && grep -q "initramfs-linux-lts.img --kver 6.18.71-1-lts" "$t/built"'
+check "the kept old kernel builds nothing" '! grep -q 7.3.9 "$t/built"'
+
+eval "$(sed -n '/^  dracut_ok() {/,/; }; }$/p' "$b")"
+REMOTE_UNLOCK_ON=0 img=x
+sudo() { cat "$t/list"; }
+list() { printf '%s\n' "usr/lib/cryptsetup/libcryptsetup-token-systemd-fido2.so" "usr/bin/systemd-cryptsetup" \
+  "etc/systemd/system/systemd-cryptsetup@.service.d/50-console-notices.conf" "${@/#/usr/lib/modules/}" >"$t/list"; }
+list 7.3.10-arch1-1/kernel/drivers/md/dm-{mod,crypt}.ko.zst
+check "a good image passes" 'dracut_ok x 7.3.10-arch1-1'
+list 7.3.9-arch1-1/kernel/drivers/md/dm-{mod,crypt}.ko.zst
+check "an image with another kernel's modules is refused" '! dracut_ok x 7.3.10-arch1-1'
+list 7.3.10-arch1-1/kernel/drivers/md/dm-crypt.ko.zst
+check "an image without dm-mod is refused" '! dracut_ok x 7.3.10-arch1-1'
+echo "$pass passed, $fail failed"; (( fail == 0 ))
