@@ -183,7 +183,10 @@ for i in $(seq 1 90); do busy=""
 done
 
 step "HTCondor: each host takes no new job, running jobs finish (condor_off -peaceful; up to 60 min)"
-cjobs() { r "$CM" "condor_status -startd -af Machine State" 2>/dev/null | awk -v h="$1" '$1 == h && $2 == "Claimed"' | wc -l; }
+# Slot ads, not -startd: those are daemon ads, State is undefined there, so this counted 0 whatever ran (2026-12-27).
+# FleetHost: Machine is a full name on some hosts. No answer from the pool counts as a job.
+cjobs() { local o; o=$(r "$CM" "condor_status -af FleetHost State" 2>/dev/null) || { echo 1; return; }
+  awk -v h="$1" '$1 == h && $2 == "Claimed"' <<<"$o" | wc -l; }
 for h in "${HOSTS[@]}"; do
   r "$h" 'test -x /opt/condor/usr/sbin/condor_off && systemctl is-active -q condor' 2>/dev/null || { ok "$h: no HTCondor"; continue; }
   if (( DRY )); then note "$h: $(cjobs "$h") job(s) running now; the real run turns its startd off peacefully and waits"; continue; fi

@@ -39,7 +39,8 @@ case $c in
   "test -x /opt/condor"*) [ "$h" = h1 ] ;;
   *condor_off*) cat >/dev/null; echo "condor_off $h" >>"$S/calls"; touch "$S/condor-off.$h" ;;
   *condor_on*) cat >/dev/null; echo "condor_on $h" >>"$S/calls"; rm -f "$S/condor-off.$h" ;;
-  "condor_status -startd -af Machine State") ;;
+  "condor_status -af FleetHost State") echo "h1 Unclaimed"   # a job runs on h1 for the first two reads
+    n=$(cat "$S/cjobs" 2>/dev/null || echo 2); (( n > 0 )) && echo "h1 Claimed"; echo $((n-1)) >"$S/cjobs" ;;
   "condor_status -startd -af Machine") [ -e "$S/condor-off.h1" ] || echo h1 ;;
   *ci_jobs*) ;;
   *list-units*) ;;
@@ -63,6 +64,7 @@ check "real run finishes (no hang: rc $rc, 124 = timed out)" '(( rc == 0 )) && g
 check "...rebooted, unlocked and unlocked the keyrings of both" 'calls "reboot h1" && calls "reboot h2" && calls "unlock h2" && calls "keyring h1" && calls "keyring h2"'
 check "...paused, then resumed the loop with /clear and its command" 'calls "prompt h1 p1 Fleet reboot" && calls "prompt h1 p1 /clear" && calls "prompt h2 p1 /loop /work"'
 check "...guest-quiet on again, HTCondor off before, Kuma window on and off" 'calls "gq h2 guest-quiet on 3" && calls "condor_off h1" && calls "kuma on" && calls "kuma off"'
+check "...waited for the HTCondor job on h1" '[[ $(cat "$t/s/cjobs" 2>/dev/null) == -1 ]]'
 check "...flags and state cleared" '[[ ! -e $t/s/flag.h1 && ! -e $t/home/.local/state/fleet-reboot && ! -e $t/ops/fleet-reboot-loops.tsv ]]'
 check "...no unknown remote command" '! calls UNKNOWN'
 
