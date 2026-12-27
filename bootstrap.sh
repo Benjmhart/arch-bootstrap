@@ -7580,8 +7580,10 @@ Exec = /bin/sh -c '"'"'for f in /usr/lib/modules/*/pkgbase; do [ -f "$f" ] || co
   # The images.
   # The listing goes into a variable first: piped into `grep -q`, lsinitrd dies of SIGPIPE at the first match
   # and pipefail makes that a failure (micro, 2026-10-16 20:43: a good image refused).
+  # dm-mod and dm-crypt: micro's 7.3.10 image had no dm-mod, so neither the key nor the passphrase opened / (2026-12-27).
   dracut_ok() { local l; l=$(sudo lsinitrd "${1:-$img}" 2>/dev/null) || return 1
     grep -q libcryptsetup-token-systemd-fido2 <<<"$l" && grep -q 'systemd-cryptsetup$' <<<"$l" \
+      && grep -Eq '/dm-mod\.ko(\.|$)' <<<"$l" && grep -Eq '/dm-crypt\.ko(\.|$)' <<<"$l" \
       && grep -q 'systemd-cryptsetup@.service.d/50-console-notices.conf$' <<<"$l" \
       && { (( ! REMOTE_UNLOCK_ON )) || grep -q 'usr/bin/unlock-prompt$' <<<"$l"; }; }
   # dkms_newer IMG KVER: a DKMS module built after IMG (surfboard 2026-12-24: the image kept nvidia 580.196.07).
@@ -7590,7 +7592,7 @@ Exec = /bin/sh -c '"'"'for f in /usr/lib/modules/*/pkgbase; do [ -f "$f" ] || co
   if (( rebuild )) || ! dracut_ok || dkms_newer "$img" "$kver" || ! sudo test -f /boot/initramfs-linux-fallback.img; then
     run sudo dracut --force "$img" "$kver" && run sudo mkinitcpio -p linux \
       || { warn "building the boot images failed -- the old menu stays"; return 1; }
-    dracut_ok || { warn "$img has no FIDO2 token module or systemd-cryptsetup -- the old menu stays"; return 1; }
+    dracut_ok || { warn "$img lacks the FIDO2 token module, systemd-cryptsetup, dm-mod or dm-crypt -- the old menu stays"; return 1; }
     did "boot images: dracut $img, mkinitcpio fallback ($kver)"
   else
     ok "boot images in place (dracut with FIDO2, mkinitcpio fallback)"
