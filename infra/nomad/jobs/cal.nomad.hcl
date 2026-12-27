@@ -13,6 +13,7 @@
 # Known failure lines, scanned daily by tools/nomad-logscan (fleet-health; fleet 39, Ben 2026-12-23):
 # log-fail: SEND_BOOKING_CONFIRMATION_ERROR
 # log-fail: spawn /usr/sbin/sendmail ENOENT
+# log-fail: Resend API failed, falling back to SMTP
 # smoke-http: cal 3000 /auth/login
 job "cal" {
   datacenters = ["home"]
@@ -64,7 +65,7 @@ job "cal" {
     task "cal" {
       driver = "docker"
       config {
-        image        = "ghcr.io/benjmhart/cal.diy@sha256:705bd2104ecff2019923d0465e2f684e7a6e70fee6ed6551b9900a2036047b74"
+        image        = "ghcr.io/benjmhart/cal.diy@sha256:fea2ce268f22a64b931dd84e88bc008e5054d06852d1a0c0024d0afd60e49117"
         network_mode = "container:postgres-${NOMAD_ALLOC_ID}"
         security_opt = ["no-new-privileges"]
         pids_limit   = 512
