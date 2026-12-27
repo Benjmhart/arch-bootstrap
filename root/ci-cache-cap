@@ -1,0 +1,62 @@
+#!/bin/bash
+# ci-cache-cap -- hourly, as root, on hosts that run CI or fleet-run jobs: when the filesystem holding the job users'
+# homes runs low, drop their least recently used caches until it has room again (station-maintenance fleet 74,
+# 2026-12-27: surfboard's /home fell to 12 G free and surf-test refused every run). fleet-run (120 G) and ci-runner-job
+# (40 G per slot and repo) cap their caches without looking at the disk, only when a job starts, and nothing pruned a
+# retired runner's. Installed root-owned by arch-bootstrap (setup_ci_cache_cap). Build output only: it is rebuilt.
+#
+# Below LOW: removes ~USER/.cache/TOOL/ENTRY dirs, oldest use first, until HIGH is free. LOW/HIGH: 50/80 G, or 12/20 %
+# of the filesystem where that is less. Never an entry a process uses (its path in any environment, command line, cwd
+# or open file) or one written to in the last hour.
+#   ci-cache-cap [-n]      -n: only say what it would remove
+set -uo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin
+dry=0; [[ ${1:-} == -n ]] && dry=1
+proc=${CACHE_CAP_PROC:-/proc}
+if [[ -n ${CACHE_CAP_HOMES:-} ]]; then homes=$CACHE_CAP_HOMES   # tests
+else homes=$(for u in ci fleetjob gh-runner; do getent passwd "$u" | cut -d: -f6; done); fi
+free_mb() { [[ -n ${CACHE_CAP_FREE:-} ]] && { "$CACHE_CAP_FREE"; return; }; df --output=avail -BM "$1" | tail -1 | tr -dc 0-9; }
+
+used() {  # is a process using the entry $1? Jobs carry its path in CARGO_TARGET_DIR, FLEET_CI_CACHE, bwrap's arguments
+  # The path comes on stdin: as an argument, grep would find it in its own command line and nothing would ever be removed
+  grep -qsaF -f - "$proc"/[0-9]*/environ "$proc"/[0-9]*/cmdline <<<"$1" && return 0
+  grep -qF -- "$1/" < <(find "$proc"/[0-9]*/cwd "$proc"/[0-9]*/exe "$proc"/[0-9]*/fd -maxdepth 1 -type l -printf '%l/\n' 2>/dev/null)
+}
+owner() { if (( EUID == 0 )); then runuser -u "$(stat -c %U "$1")" -- "${@:2}"; else "${@:2}"; fi; }  # as HOME's own user, so
+# a link a job swaps in can never make root delete elsewhere
+
+for h in $homes; do
+  [[ -d $h/.cache ]] || continue
+  size=$(df --output=size -BM "$h" | tail -1 | tr -dc 0-9)
+  low=$(( size * 12 / 100 < 51200 ? size * 12 / 100 : 51200 )) high=$(( size * 20 / 100 < 81920 ? size * 20 / 100 : 81920 ))
+  [[ -n ${CACHE_CAP_LOW:-} ]] && low=$CACHE_CAP_LOW high=$CACHE_CAP_HIGH
+  # Every home on this filesystem is weighed together, once: oldest first whoever owns it
+  dev=$(stat -c %d "$h"); [[ " ${seen:-} " == *" $dev "* ]] && continue; seen="${seen:-} $dev"
+  free=$(free_mb "$h"); (( free < low )) || { echo "$h: ${free}M free, at least ${low}M: nothing to do"; continue; }
+  echo "$h: ${free}M free, under ${low}M: dropping the oldest caches until ${high}M"
+  now=$(date +%s) gone=0
+  while IFS=$'\t' read -r last e; do
+    (( free + gone < high )) || break
+    (( now - last > 3600 )) || { echo "kept $e (written to within the hour)"; continue; }
+    used "$e" && { echo "kept $e (in use)"; continue; }
+    mb=$(du -smx "$e" | cut -f1)
+    (( mb >= 100 )) || continue   # too small to matter
+    if (( dry )); then echo "would remove $e (${mb}M, last used $(date -d "@$last" '+%F %R'))"; gone=$((gone + mb)); continue; fi
+    # moved aside first, so a job that starts meanwhile gets a new empty dir and not a half-deleted one
+    g=${e%%/.cache/*}
+    t=$(owner "$g" mktemp -d "$g/.cache/.cache-cap.XXXX") && owner "$g" mv -T -- "$e" "$t/x" \
+      && owner "$g" rm -rf --one-file-system -- "$t" && echo "removed $e (${mb}M, last used $(date -d "@$last" '+%F %R'))"
+    free=$(free_mb "$h")
+  done < <(for g in $homes; do
+      [[ -d $g/.cache && $(stat -c %d "$g") == "$dev" ]] || continue
+      # last use = the newest change down to 3 levels (cargo and both runners write there at each start). -P: a link is
+      # never followed, so a job cannot point this at a dir outside its home
+      find -P "$g/.cache" -mindepth 2 -maxdepth 2 -type d -print0 | while IFS= read -r -d '' e; do
+        [[ $e == *$'\n'* || $e == *$'\t'* ]] && continue
+        printf '%s\t%s\n' "$(find -P "$e" -maxdepth 3 -printf '%T@\n' | sort -n | tail -1 | cut -d. -f1)" "$e"
+      done
+    done | sort -n)
+  (( dry )) && free=$((free + gone))
+  (( free >= low )) && echo "$h: now ${free}M free" || { echo "$h: still only ${free}M free: the rest is not these caches" >&2; bad=1; }
+done
+exit "${bad:-0}"

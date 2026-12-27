@@ -8001,6 +8001,41 @@ WantedBy=timers.target" "docker-prune timer (weekly)" && run sudo systemctl daem
   else run sudo systemctl enable --now docker-prune.timer; did "docker-prune timer on: CI's Docker leftovers removed weekly"; fi
 }
 
+# setup_ci_cache_cap (station-maintenance fleet 74, 2026-12-27): surfboard's /home fell to 12 G free under CI's and
+# fleet-run's caches, whose own caps never look at the disk. Hourly, as root, on hosts with those users: root/ci-cache-cap
+# drops the oldest caches when space runs low. `sudo ci-cache-cap -n` says what it would remove.
+setup_ci_cache_cap() {
+  local src="$SCRIPT_DIR/root/ci-cache-cap" bin=/usr/local/bin/ci-cache-cap
+  id ci >/dev/null 2>&1 || id fleetjob >/dev/null 2>&1 || return 0
+  [[ -f $src ]] || { warn "ci-cache-cap: $src missing"; return 0; }
+  if cmp -s "$src" "$bin"; then ok "ci-cache-cap in place ($bin)"
+  elif (( DRY_RUN )); then info "(dry run) would install $bin"
+  elif run sudo install -m 755 -o root -g root "$src" "$bin"; then did "installed $bin"
+  else warn "could not install $bin"; return 0; fi
+  put_etc_file /etc/systemd/system/ci-cache-cap.service "# Written by arch-bootstrap (setup_ci_cache_cap, fleet 74).
+[Unit]
+Description=Drop the oldest CI and fleet-run caches when their disk runs low
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=$bin" "ci-cache-cap unit" && run sudo systemctl daemon-reload
+  put_etc_file /etc/systemd/system/ci-cache-cap.timer "# Written by arch-bootstrap (setup_ci_cache_cap, fleet 74).
+[Unit]
+Description=Hourly CI cache cap
+
+[Timer]
+OnBootSec=10min
+OnCalendar=hourly
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target" "ci-cache-cap timer (hourly)" && run sudo systemctl daemon-reload
+  if systemctl is-enabled --quiet ci-cache-cap.timer 2>/dev/null; then ok "ci-cache-cap timer on (hourly)"
+  else run sudo systemctl enable --now ci-cache-cap.timer; did "ci-cache-cap timer on: the oldest CI caches go when the disk runs low"; fi
+}
+
 # setup_disk_report (station-maintenance fleet 74, Ben 2026-12-09): agents run as ben and see 4 K for every dir they
 # cannot read (/home/ci, /root, runner homes), so finding what filled surfboard's /home on 2026-12-09 took two root
 # scripts and two YubiKey touches, and one wrong guess. Daily, as root: each local filesystem's usage and its largest
@@ -8264,6 +8299,7 @@ stage_services() {
   setup_log_purge
   setup_docker_prune
   setup_disk_report
+  setup_ci_cache_cap
   setup_config_drift
   setup_ci_subvols
   setup_gh_dash

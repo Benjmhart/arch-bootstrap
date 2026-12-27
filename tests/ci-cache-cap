@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# tests/ci-cache-cap -- root/ci-cache-cap on two fake homes: nothing goes with enough room; short of it, the oldest
+# goes first whoever owns it, and an entry in use or written to in the last hour stays. Run: tests/ci-cache-cap
+set -uo pipefail
+s=$(cd "$(dirname "$0")/.." && pwd)/root/ci-cache-cap
+t=$(mktemp -d); trap 'kill ${pid:-} 2>/dev/null; rm -rf "$t"' EXIT
+pass=0 fail=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else fail=$((fail+1)); echo "FAIL  $1"; fi; }
+mk() { mkdir -p "$t/$1/debug"; head -c 105M /dev/zero > "$t/$1/debug/x"; find "$t/$1" -exec touch -h -d "$2" {} +; }
+A=a/.cache/fleet-run B=b/.cache/ci-slot
+mk $A/old "5 days ago"; mk $B/older "9 days ago"; mk $A/used "20 days ago"; mk $A/usedenv "19 days ago"
+mk $A/fresh "1 minute ago"; mk $A/newer "2 days ago"
+mkdir "$t/outside"; touch "$t/outside/keep"; ln -s "$t/outside" "$t/$A/link"
+# "free space" = 1000 M less what the fake caches hold
+printf '#!/bin/sh\necho $(( 1000 - $(du -smc %s/a %s/b | tail -1 | cut -f1) ))\n' "$t" "$t" > "$t/free"; chmod +x "$t/free"
+export CACHE_CAP_HOMES="$t/a $t/b" CACHE_CAP_FREE=$t/free
+(cd "$t/$A/used/debug" && exec sleep 60) & pid=$!
+CARGO_TARGET_DIR=$t/$A/usedenv/target sleep 60 & pid="$pid $!"
+sleep 0.3
+out=$(CACHE_CAP_LOW=100 CACHE_CAP_HIGH=200 "$s"); rc=$?
+check "enough room: rc 0, nothing removed" '(( rc == 0 )) && [[ $out == *"nothing to do"* && -d $t/$B/older ]]'
+out=$(CACHE_CAP_LOW=500 CACHE_CAP_HIGH=550 "$s" -n); rc=$?
+check "-n names the two oldest free ones, removes nothing" '[[ $out == *"would remove $t/$B/older"*"would remove $t/$A/old"* && $out != *newer* && -d $t/$B/older ]]'
+out=$(CACHE_CAP_LOW=500 CACHE_CAP_HIGH=550 "$s"); rc=$?
+check "the oldest go, across homes, rc 0"  '(( rc == 0 )) && [[ ! -e $t/$B/older && ! -e $t/$A/old ]]'
+check "it stops at the target"             '[[ -d $t/$A/newer ]]'
+check "in use (cwd, environment): kept"    '[[ -d $t/$A/used && -d $t/$A/usedenv ]]'
+out=$(CACHE_CAP_LOW=900 CACHE_CAP_HIGH=950 "$s" 2>&1); rc=$?
+check "never enough: rc 1, says so"        '(( rc == 1 )) && [[ $out == *"still only"* && ! -e $t/$A/newer ]]'
+check "written to within the hour: kept"   '[[ -d $t/$A/fresh && -d $t/$A/used && -d $t/$A/usedenv ]]'
+check "a link is not followed; no leftovers" '[[ -e $t/outside/keep && -z $(ls -d $t/*/.cache/.cache-cap* 2>/dev/null) ]]'
+echo "$pass passed, $fail failed"; (( fail == 0 ))
