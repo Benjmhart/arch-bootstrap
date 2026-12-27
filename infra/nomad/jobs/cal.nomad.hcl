@@ -89,6 +89,7 @@ job "cal" {
           NEXTAUTH_SECRET={{ .nextauth_secret }}
           CALENDSO_ENCRYPTION_KEY={{ .encryption_key }}
           CRON_API_KEY={{ .cron_api_key }}
+          CRON_SECRET={{ .cron_api_key | sha256Hex }}
           {{ with .google_api_credentials }}GOOGLE_API_CREDENTIALS='{{ . }}'{{ end }}
           {{ if .smtp_password }}EMAIL_SERVER_HOST={{ .smtp_host }}
           EMAIL_SERVER_PORT={{ .smtp_port }}
