@@ -1,0 +1,33 @@
+{
+  "created": "2026-12-28T00:00:00-05:00",
+  "updated": "2026-12-28T00:00:00-05:00",
+  "name": "059-outside-check",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-28 (beast-arch 162): tools/outside-check: tries ~3000 ports of our own cloud nodes daily",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "list",
+    "operand": "list",
+    "sensitive": false,
+    "data": "[{\"type\": \"regexp\", \"operand\": \"process.path\", \"sensitive\": false, \"data\": \"^(/usr/bin/python3\\\\.[0-9]+)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"process.command\", \"sensitive\": false, \"data\": \"^((/usr/bin/)?python3 ([^ ]*/)?tools/outside-check)$\", \"list\": []}]",
+    "list": [
+      {
+        "type": "regexp",
+        "operand": "process.path",
+        "sensitive": false,
+        "data": "^(/usr/bin/python3\\.[0-9]+)$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "process.command",
+        "sensitive": false,
+        "data": "^((/usr/bin/)?python3 ([^ ]*/)?tools/outside-check)$",
+        "list": []
+      }
+    ]
+  }
+}

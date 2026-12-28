@@ -1,0 +1,18 @@
+{
+  "created": "2026-12-28T00:00:00-05:00",
+  "updated": "2026-12-28T00:00:00-05:00",
+  "name": "012-lan-v6",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-28 (beast-arch 162): IPv6 link-local: this machine by its own name, and the LAN; never routed further",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "network",
+    "operand": "dest.network",
+    "sensitive": false,
+    "data": "fe80::/10",
+    "list": []
+  }
+}

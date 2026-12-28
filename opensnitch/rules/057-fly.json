@@ -1,0 +1,33 @@
+{
+  "created": "2026-12-28T00:00:00-05:00",
+  "updated": "2026-12-28T00:00:00-05:00",
+  "name": "057-fly",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-28 (beast-arch 162): flyctl: gateway, consoles, its own metrics on fly.dev (not its LaunchDarkly and Sentry telemetry)",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "list",
+    "operand": "list",
+    "sensitive": false,
+    "data": "[{\"type\": \"regexp\", \"operand\": \"process.path\", \"sensitive\": false, \"data\": \"^(/home/ben/\\\\.fly/bin/flyctl)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.host\", \"sensitive\": false, \"data\": \"^(.+\\\\.fly\\\\.dev|gateway\\\\.machines\\\\.dev|incidents\\\\.flyio\\\\.net)$\", \"list\": []}]",
+    "list": [
+      {
+        "type": "regexp",
+        "operand": "process.path",
+        "sensitive": false,
+        "data": "^(/home/ben/\\.fly/bin/flyctl)$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "dest.host",
+        "sensitive": false,
+        "data": "^(.+\\.fly\\.dev|gateway\\.machines\\.dev|incidents\\.flyio\\.net)$",
+        "list": []
+      }
+    ]
+  }
+}

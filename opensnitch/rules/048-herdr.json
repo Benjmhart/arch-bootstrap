@@ -1,0 +1,40 @@
+{
+  "created": "2026-12-28T00:00:00-05:00",
+  "updated": "2026-12-28T00:00:00-05:00",
+  "name": "048-herdr",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-28 (beast-arch 162): herdr's agent-detection updates",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "list",
+    "operand": "list",
+    "sensitive": false,
+    "data": "[{\"type\": \"regexp\", \"operand\": \"process.path\", \"sensitive\": false, \"data\": \"^(/home/ben/\\\\.local/bin/herdr)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.host\", \"sensitive\": false, \"data\": \"^(herdr\\\\.dev)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.port\", \"sensitive\": false, \"data\": \"^(443)$\", \"list\": []}]",
+    "list": [
+      {
+        "type": "regexp",
+        "operand": "process.path",
+        "sensitive": false,
+        "data": "^(/home/ben/\\.local/bin/herdr)$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "dest.host",
+        "sensitive": false,
+        "data": "^(herdr\\.dev)$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "dest.port",
+        "sensitive": false,
+        "data": "^(443)$",
+        "list": []
+      }
+    ]
+  }
+}

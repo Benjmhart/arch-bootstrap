@@ -1,0 +1,33 @@
+{
+  "created": "2026-12-28T00:00:00-05:00",
+  "updated": "2026-12-28T00:00:00-05:00",
+  "name": "058-shell-exec",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-28 (beast-arch 162): a program a script just started, still logged as its shell (git over ssh, python): same reach as 050 and 052",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "list",
+    "operand": "list",
+    "sensitive": false,
+    "data": "[{\"type\": \"regexp\", \"operand\": \"process.path\", \"sensitive\": false, \"data\": \"^(/usr/bin/(bash|env|timeout))$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.port\", \"sensitive\": false, \"data\": \"^(443)$\", \"list\": []}]",
+    "list": [
+      {
+        "type": "regexp",
+        "operand": "process.path",
+        "sensitive": false,
+        "data": "^(/usr/bin/(bash|env|timeout))$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "dest.port",
+        "sensitive": false,
+        "data": "^(443)$",
+        "list": []
+      }
+    ]
+  }
+}
