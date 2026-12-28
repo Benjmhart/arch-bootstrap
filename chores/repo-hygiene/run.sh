@@ -16,6 +16,7 @@ log=$ops/$host-repo-hygiene-$(date +%Y%m%d)${REPO_HYGIENE_DRY:+-dry}.log   # a d
 export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=20" GIT_TERMINAL_PROMPT=0
 pushed=0 attention=0 suggest=0
 declare -A need=()   # project repo dir -> why, for section 5
+declare -A seen=()   # git common dirs whose branches are done: worktrees share them
 out() { echo "$*" >> "$log"; }
 # The push gate: gitleaks for the contents (entropy and keywords: tools/secret-scan's key regex held resume-maker on a
 # "...-task-..." slug, station-maintenance fleet, Ben 2026-12-06 "gitleaks for the secret scan"), secret-scan --paths
@@ -45,7 +46,9 @@ for d in "$HOME"/projects/*/; do
     (( suggest++ )); continue
   fi
   g=(git -C "$d")
-  timeout 120 "${g[@]}" fetch -q --all --prune 2>/dev/null || out "FETCH-FAILED $p: fetch failed (no network, or a key that needs a person)"
+  # Worktrees of one repo share its branches: fetch and report those once (2026-12-28: dungeon-smash's, some 30 times).
+  c=$("${g[@]}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); c=${c:-$d}
+  [[ -n ${seen[$c]:-} ]] || timeout 120 "${g[@]}" fetch -q --all --prune 2>/dev/null || out "FETCH-FAILED $p: fetch failed (no network, or a key that needs a person)"
   # station-maintenance only: fast-forward the clone, because every agent reads decisions.md and the task files from
   # it (station-maintenance fleet 53; carbon's was 8 days stale 2026-11-27). Never the system repos (they move
   # through fpush) and never a project repo (its agent's). A dirty or diverged tree is left alone: git refuses.
@@ -69,7 +72,8 @@ for d in "$HOME"/projects/*/; do
     if err=$(timeout 120 "${g[@]}" push -q "$remote" "refs/heads/$b:refs/heads/${u#*/}" 2>&1); then
       out "PUSHED $p: $b ($ahead commit(s)) -> $u, now $("${g[@]}" rev-parse --short "$b")"; (( pushed++ ))
     else out "FAILED $p: push of $b -> $u: ${err//$'\n'/ }"; (( attention++ )); fi
-  done < <("${g[@]}" for-each-ref --format='%(refname:short) %(upstream:short)' refs/heads)
+  done < <([[ -n ${seen[$c]:-} ]] || "${g[@]}" for-each-ref --format='%(refname:short) %(upstream:short)' refs/heads)
+  seen[$c]=1
   # git status, not `ls-files -o --directory`: that lists a directory whose only files are ignored (station-maintenance
   # .claude/ holding the ignored scheduled_tasks.lock, flagged 2026-11-11).
   untracked=$("${g[@]}" status --porcelain -unormal | sed -n 's/^?? //p' | while IFS= read -r p_; do

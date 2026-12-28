@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# chores/repo-hygiene: a repo with a linked worktree reports its branches once, and each worktree's own files
+set -euo pipefail
+run=$(realpath "$(dirname "$0")/../chores/repo-hygiene/run.sh"); h=$(mktemp -d); trap 'rm -rf "$h"' EXIT
+mkdir -p "$h/projects" "$h/ops"; a=$h/projects/a
+git init -q -b main "$a"; git -C "$a" -c user.name=t -c user.email=t@t commit -q --allow-empty -m x
+git -C "$a" worktree add -q -b lane "$h/projects/a-lane"
+echo x > "$a/one"; echo x > "$h/projects/a-lane/two"
+HOME=$h OPS=$h/ops REPO_HYGIENE_DRY=1 bash "$run" >/dev/null
+is() { n=$(grep -c "$2" "$h"/ops/*.log || true); [[ $n == "$3" ]] || { echo "FAIL $1: $n, not $3"; cat "$h"/ops/*.log; exit 1; }; echo "ok $1"; }
+is branches-once 'has no upstream' 2
+is main-files 'projects/a: 1 untracked.*one' 1
+is worktree-files 'projects/a-lane: 1 untracked.*two' 1
