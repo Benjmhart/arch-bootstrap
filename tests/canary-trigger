@@ -18,7 +18,7 @@ echo ran\${ROLE:+ \$ROLE} >> $S/ran
 [ -n "\$ROLE" ] && [ "\$ROLE" = "\${FAKE_ROLE_FAIL:-}" ] && exit 1
 exit \${FAKE_RC:-0}
 EOF
-printf '#!/bin/sh\nexit 0\n' > "$S/ab/tests/fleet-run"; chmod +x "$S/ab/tests/rehearse-install" "$S/ab/tests/fleet-run"
+for f in fleet-run fleet-run-output fleet-run-target; do printf '#!/bin/sh\nexit 0\n' > "$S/ab/tests/$f"; done; chmod +x "$S"/ab/tests/*
 g() { git -C "$S/ab" -c user.name=t -c user.email=t@t "$@"; }
 g init -q -b main; old=$(( $(date +%s) - 7200 )); g add tests
 GIT_COMMITTER_DATE="@$old +0000" GIT_AUTHOR_DATE="@$old +0000" g commit -q -m a
