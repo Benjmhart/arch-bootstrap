@@ -2470,23 +2470,29 @@ sys.exit(0 if all(os.path.exists(p) and open(p).read() == c for p, c in f.items(
 # handoff". Imports agent_upgrade from ~/.local/share/agent-upgrade, so it runs after install_agent_upgrade. Newest v*
 # tag, like agent-upgrade. Its setup has no dry run: rerun it only when the units don't point at this copy.
 # browser-steering (Ben's Claude plugin, herdr-plugins; station-maintenance fleet 64, Ben 2026-12-06 "Plugin, pinned by
-# tag"): the image-downscale + browser-budget hooks and the browser skill. The dotfiles' settings.json pins its marketplace
-# by `ref`; nothing else installs a plugin from settings, so this installs it at that ref and re-pins on a bump (the
-# marketplace checkout's tag is the check). A host without it has neither hook.
+# tag"): the image-downscale + browser-budget hooks and the browser skill. Its version on every machine is pins-micro.txt's
+# mkt:browser-steering line (Ben 2026-12-28 "Move it": no agent may write settings.json, where it was). The settings entry
+# stays as it is: `marketplace add` refuses a ref other than that entry's, and an entry unlike what was added hides the
+# marketplace (2.1.358). So it is added at the entry's ref once, then the checkout is moved to the pin, commit checked.
 install_browser_steering() {
-  local c=${CLAUDE_CONFIG_DIR:-$HOME/.claude} ref
+  local c=${CLAUDE_CONFIG_DIR:-$HOME/.claude} m p=browser-steering@browser-steering tag sha ref v
   have claude && have jq || return 0
-  ref=$(jq -r '.extraKnownMarketplaces["browser-steering"].source.ref // empty' "$c/settings.json" 2>/dev/null)
-  [[ -n $ref ]] || return 0
-  if [[ $(git -C "$c/plugins/marketplaces/browser-steering" describe --tags --exact-match 2>/dev/null) == "$ref" ]] \
-     && jq -e '.plugins["browser-steering@browser-steering"]' "$c/plugins/installed_plugins.json" >/dev/null 2>&1; then
-    ok "browser-steering plugin at $ref"
-  else
-    claude plugin marketplace remove browser-steering >/dev/null 2>&1 || true   # an older ref, or none: added afresh
-    run claude plugin marketplace add "Benjmhart/browser-steering#$ref" >/dev/null \
-      && run claude plugin install browser-steering@browser-steering >/dev/null \
-      && did "browser-steering plugin at $ref" || warn "browser-steering: install at $ref failed -- next run"
+  read -r _ _ tag sha < <(awk '$1 == "mkt:browser-steering"' "$SCRIPT_DIR/pins-micro.txt" 2>/dev/null) || true
+  [[ -n ${sha:-} ]] || return 0
+  m=$c/plugins/marketplaces/browser-steering
+  if [[ ! -d $m/.git ]]; then
+    ref=$(jq -r '.extraKnownMarketplaces["browser-steering"].source.ref // empty' "$c/settings.json" 2>/dev/null) || true
+    run claude plugin marketplace add "Benjmhart/browser-steering#${ref:-$tag}" >/dev/null || { warn "browser-steering: marketplace not added -- next run"; return 0; }
   fi
+  if [[ $(git -C "$m" rev-parse HEAD 2>/dev/null) != "$sha" ]]; then
+    run git -C "$m" fetch -q --depth 1 origin "+refs/tags/$tag:refs/tags/$tag" || { warn "browser-steering: $tag not fetched (network?) -- left as is"; return 0; }
+    (( DRY_RUN )) || [[ $(git -C "$m" rev-parse "$tag^{commit}" 2>/dev/null) == "$sha" ]] || { attention "browser-steering: tag $tag is not the pinned ${sha:0:7} -- left as is; look before bumping"; return 0; }
+    run git -C "$m" -c advice.detachedHead=false checkout -q "$tag" || { warn "browser-steering: checkout of $tag failed -- next run"; return 0; }
+  fi
+  v=$(jq -r --arg p "$p" '.plugins[$p][0].gitCommitSha // empty' "$c/plugins/installed_plugins.json" 2>/dev/null) || true
+  if [[ $v == "$sha" ]]; then ok "browser-steering plugin at $tag"
+  elif run claude plugin $([[ -n $v ]] && echo update || echo install) "$p" >/dev/null; then did "browser-steering plugin at $tag (at each session's restart)"
+  else warn "browser-steering: install at $tag failed -- next run"; fi
 }
 
 install_agent_refresh() {
