@@ -14,6 +14,7 @@ c=$2; grep -q 'IgnorePath "/var"' "$c/10-ignores.sh" || exit 3; grep -q '/etc"' 
 grep -qF 'IgnorePath "/opt/actions-runner/*"' "$c/10-ignores.sh" && grep -qF 'IgnorePath "/opt/condor-*"' "$c/10-ignores.sh" || exit 6
 grep -qF "IgnorePath \"$PWD\"" "$c/10-ignores.sh" || exit 7   # its own tmp is not config
 grep -qF 'mod/old/*"' "$c/10-ignores.sh" && ! grep -qF 'mod/new/' "$c/10-ignores.sh" || exit 8   # only the unowned kernel
+grep -qF 'mod/.old"' "$c/10-ignores.sh" || exit 10   # the replaced kernel after its reboot
 [[ $(readlink -f ./tmp) == */home/tmp ]] || exit 9; [[ -z ${BREAK:-} ]] || exit 1
 { echo "# $(date +%N) - Unknown packages"; cat "$SYS/list"; } > "$c/99-unsorted.sh"; mkdir -p "$c/files/etc"; cp -r "$SYS/etc/." "$c/files/etc/"
 X

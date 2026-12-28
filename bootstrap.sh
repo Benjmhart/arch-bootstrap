@@ -8120,6 +8120,10 @@ save() {   # an empty aconfmgr config but for the ignores: 99-unsorted.sh is the
     echo "IgnorePath \"$a\""; echo "IgnorePath \"/etc/ssh/revoked.krl\""; echo "IgnorePath \"/etc/ssh/ssh_host_ed25519_key-cert.pub\""
     # a replaced kernel, kept until the reboot: no package owns it, 17700 of the 19200 files on beast-arch, each some forks
     for p in /usr/lib/modules/*/; do pacman -Qqo "$p" >/dev/null 2>&1 || echo "IgnorePath \"$p*\""; done
+    # after the reboot it sits in .old, which the glob above skips: 26500 of the 26531 report lines on surfboard (2026-12-28)
+    echo "IgnorePath \"/usr/lib/modules/.old\""
+    # rebuilt by systemd at the first boot after an update
+    echo "IgnorePath \"/etc/udev/hwdb.bin\""; echo "IgnorePath \"/etc/.updated\""
   } > "$1/10-ignores.sh"
   rm -rf "$a/tmp"; mkdir -p "$w/tmp"; ln -s "$w/tmp" "$a/tmp"
   # from its own dir: elsewhere aconfmgr sources /usr/lib/aconfmgr, the package path, and fails (fpush 12-23 12:56)
