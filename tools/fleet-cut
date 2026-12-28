@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# fleet cut HOST -- cut one hacked machine off from the rest, from micro (station-maintenance fleet 99; plan approved by
+# Ben 2026-12-28). It isolates the machine and prints what only Ben can do; what was already copied stays copied.
+#
+#   fleet cut --dry-run HOST   every check for real (rights, device, Nomad node), nothing changed
+#   fleet cut HOST             asks for the machine's name typed again, then:
+#                                1. hold: fpush and fjobs refuse until --undo (it may have pushed commits)
+#                                2. tailnet: its device deleted. Its record is kept in $STATE/cut/HOST.json
+#                                3. nomad: no new work is placed on it
+#                                4. ssh: fleet revoke HOST on the others (the only step that asks for the fleet key and
+#                                   the login password, so it comes last: 1-3 are done before anything is asked)
+#                              A failed step does not stop the later ones; run it again to retry. Exit 1 if one failed.
+#   fleet cut --undo HOST      after it was rebuilt, or a rehearsal, and has rejoined the tailnet: its old tailnet address and
+#                              name (the policy, NOMAD_SERVERS and the from= of ssh keys hold the address), Nomad, ssh
+#                              key, and last the hold
+#
+# HOST's list of accesses: station-maintenance machines/HOST/cut-list.txt, lines "<who/what> | <what to do> | <link>",
+# most urgent first. Not in this repo: it is public.
+# Never used here: the Nomad management token. Deleting ACL tokens is a line on Ben's list.
+# Env (tests): FLEET_SELF_HOST FLEET_HOSTS FLEET_SECRETS FLEET_STATE FLEET_INPUT FLEET_CUT_LISTS FLEET_TS_OAUTH FLEET_CUT_FLEET
+set -uo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+. "$here/../lib/ops.sh" || { echo "FAIL  no lib/ops.sh"; exit 1; }
+SELF=${FLEET_SELF_HOST:-micro}
+SECRETS=${FLEET_SECRETS:-${SECRETS_DIR:-$HOME/secrets}}
+STATE=${FLEET_STATE:-$HOME/.local/state/fleet}
+IN=${FLEET_INPUT:-/dev/tty}
+LISTS=${FLEET_CUT_LISTS:-$HOME/projects/station-maintenance/machines}
+OAUTH=${FLEET_TS_OAUTH:-$HOME/.config/tailscale/terraform-oauth}
+FLEET=${FLEET_CUT_FLEET:-$here/fleet}
+TS=https://api.tailscale.com/api/v2
+HOLD=$STATE/cut-hold
+read -r -a hosts <<<"${FLEET_HOSTS:-beast-arch carbon media-center surfboard}"
+mode='cut'
+case ${1:-} in --dry-run) mode=dry; shift ;; --undo) mode=undo; shift ;; esac
+H=${1:-}
+[[ -n $H && $# == 1 ]] || fail "usage: fleet cut [--dry-run|--undo] HOST   (${hosts[*]})"
+[[ " ${hosts[*]} " == *" $H "* && $H != "$SELF" ]] || fail "$H is not one of: ${hosts[*]}"
+[[ $(uname -n) == "$SELF" || -n ${FLEET_SELF_HOST:-} ]] || fail "run this on $SELF: the other machines are what it cuts off"
+others=(); for h in "${hosts[@]}"; do [[ $h == "$H" ]] || others+=("$h"); done
+REC=$STATE/cut/$H.json
+bad=()
+miss() { bad+=("$1"); printf '%s!!!  ❌ %s: %s%s\n' "$_R" "$1" "$2" "$_0"; }
+
+# ---- Tailscale API. Secrets go in on stdin or a header file, never in argv (ps).
+ts_token() {
+  local -a o; local r
+  [[ -r $OAUTH ]] || { miss tailnet "no $OAUTH here"; return 1; }
+  mapfile -t o < "$OAUTH"
+  r=$(printf 'client_id=%s&client_secret=%s' "${o[0]}" "${o[1]:-}" | curl -sS -m20 --data-binary @- "$TS/oauth/token" 2>&1)
+  TOK=$(jq -er .access_token <<<"$r" 2>/dev/null) || { miss tailnet "no API token from Tailscale"; return 1; }
+  # "devices:core" is read and write; ":read" would be its read-only form
+  [[ " $(jq -r '.scope // ""' <<<"$r") " =~ \ (all|devices|devices:core)\  ]] \
+    || { miss tailnet "the OAuth client in $OAUTH may not remove devices (needs devices:core write)"; return 1; }
+}
+tsq() { local m=$1 p=$2; shift 2
+  curl -sS --fail-with-body -m20 -X "$m" -H @<(printf 'Authorization: Bearer %s\n' "$TOK") -H 'Content-Type: application/json' "$@" "$TS/$p"; }
+# The machine's tailnet address, from the policy's hosts: its device name can differ (surfboard is surfboard-1).
+host_ip() { sed -n 's/^[[:space:]]*"'"$1"'"[[:space:]]*:[[:space:]]*"\([0-9.]*\)".*/\1/p' "$SECRETS/tailnet_access.json" | head -1; }
+device() { jq -c --arg ip "$1" 'first(.devices[] | select(.addresses // [] | index($ip))) // empty'; }
+# devices with the cut machine's hostname that joined after the cut (it, or a thief with Ben's sign-in): "name id" lines
+back_in() { [[ -s $REC ]] && jq -r --slurpfile r "$REC" '.devices[] | select((.hostname | ascii_downcase) == ($r[0].hostname | ascii_downcase) and .created >= $r[0].cut_at) | "\(.name) \(.id)"'; }
+
+# ---- Nomad: any server but the one being cut
+nomad_api() {
+  local s; NCA=$SECRETS/nomad/ca.pem NTOK=$SECRETS/nomad/micro.token API=
+  [[ -s $NCA && -s $NTOK ]] || { miss nomad "no $NTOK or $NCA"; return 1; }
+  for s in $(sed -n 's/^NOMAD_SERVERS="\(.*\)".*/\1/p' "$SECRETS/arch-bootstrap/bootstrap.conf"); do
+    [[ $s == "$IP" ]] && continue
+    curl -sf -m5 --cacert "$NCA" "https://$s:4646/v1/agent/health" >/dev/null && { API=https://$s:4646/v1; return 0; }
+  done
+  miss nomad "no server but $H answers"; return 1
+}
+nq() { local p=$1; shift; curl -sS --fail-with-body -m20 --cacert "$NCA" -H @<(printf 'X-Nomad-Token: %s\n' "$(<"$NTOK")") "$@" "$API/$p"; }
+eligibility() {  # eligibility eligible|ineligible: set it, then read it back
+  nq "node/$NODE/eligibility" -X POST --data-binary "{\"NodeID\":\"$NODE\",\"Eligibility\":\"$1\"}" >/dev/null &&
+    [[ $(nq "node/$NODE" | jq -r .SchedulingEligibility) == "$1" ]]
+}
+
+PUB=$(awk '{print $2}' "$SECRETS/ssh/pubkeys/$H.pub" 2>/dev/null)   # empty: media-center, surfboard (inbound-only)
+IP=$(host_ip "$H"); [[ -n $IP ]] || fail "no tailnet address for $H in $SECRETS/tailnet_access.json"
+mkdir -p "$STATE/cut"; chmod 700 "$STATE/cut"
+
+find_node() { NODE=; nomad_api || return 1
+  local n; n=$(nq nodes) || { miss nomad "cannot list the nodes"; return 1; }
+  NODE=$(jq -r --arg h "$H" 'first(.[] | select(.Name == $h) | .ID) // empty' <<<"$n"); }
+
+if [[ $mode == undo ]]; then
+  [[ -s $REC ]] || fail "no $REC: $H was not cut from here"
+  step "bringing $H back"
+  if ts_token; then
+    new=$(tsq GET tailnet/-/devices) || new='{"devices":[]}'
+    id=$(device "$IP" <<<"$new" | jq -r '.id // empty')
+    if [[ -n $id ]]; then ok "tailnet: $H is at $IP"
+    else
+      # The one device with its hostname that joined after the cut
+      hn=$(jq -r .hostname "$REC"); mapfile -t ids < <(back_in <<<"$new" | awk '{print $2}')
+      (( ${#ids[@]} == 1 )) || fail "${#ids[@]} new tailnet devices are called $hn: on $H run 'sudo tailscale up' and sign in, then again: fleet cut --undo $H"
+      id=${ids[0]}
+      tsq POST "device/$id/ip" --data-binary "{\"ipv4\":\"$IP\"}" >/dev/null && ok "tailnet: $H has its old address $IP again" || miss tailnet "could not give $H its address $IP back"
+      nm=$(jq -r '.name | split(".")[0]' "$REC")
+      tsq POST "device/$id/name" --data-binary "{\"name\":\"$nm\"}" >/dev/null && ok "tailnet: named $nm" || miss tailnet "could not name it $nm"
+      [[ $(jq -r '.keyExpiryDisabled // false' "$REC") != true ]] || tsq POST "device/$id/key" --data-binary '{"keyExpiryDisabled":true}' >/dev/null || miss tailnet "key expiry is on again for $H"
+    fi
+  fi
+  if find_node; then
+    [[ -z $NODE ]] && note "nomad: no node $H" || { eligibility eligible && ok "nomad: $H takes work again" || miss nomad "$H is still ineligible"; }
+  fi
+  [[ -z $PUB ]] || { "$FLEET" revoke --undo "$H" && ok "ssh: $H's key is off the revocation list" || miss ssh "fleet revoke --undo $H failed"; }
+  (( ${#bad[@]} )) && fail "not all back: ${bad[*]} (above). fpush stays held; run it again"
+  note "if Tailnet Lock keeps $H out, sign it: fleet sign $(jq -r '.name | split(".")[0]' "$REC")"
+  rm -f "$HOLD"; mv "$REC" "$REC.undone-$(date +%Y%m%d-%H%M)"
+  finish "$H is back; fpush works again"; exit 0
+fi
+
+step "$H: what is there"
+dev='' have_ts='' svc=''
+if ts_token; then
+  if all=$(tsq GET tailnet/-/devices); then have_ts=1; dev=$(device "$IP" <<<"$all")
+    if [[ -n $dev ]]; then ok "tailnet: $(jq -r .name <<<"$dev") at $IP, and this client may remove it"
+    elif [[ -n $(back_in <<<"$all") ]]; then miss tailnet "$H signed in again after it was cut: remove $(back_in <<<"$all") NOW, https://login.tailscale.com/admin/machines"
+    elif [[ -s $REC ]]; then ok "tailnet: already removed ($(jq -r .cut_at "$REC"))"
+    else miss tailnet "no device has $H's address $IP: remove it by hand, https://login.tailscale.com/admin/machines"; fi
+  else miss tailnet "cannot list the devices"; fi
+fi
+if find_node; then
+  if [[ -n $NODE ]]; then ok "nomad: node ${NODE:0:8}"
+    # Services on it have tailnet identities of their own (tailscale sidecars): their keys are on its disk
+    svc=$(nq "node/$NODE/allocations" | jq -r '.[] | select(.ClientStatus == "running") | .JobID' | sort -u |
+      while read -r j; do [[ $j =~ ^[A-Za-z0-9_.-]+$ ]] && sed -n 's/^[[:space:]]*TS_HOSTNAME[[:space:]]*=[[:space:]]*"\([a-z0-9-]*\)".*/\1/p' "$here/../infra/nomad/jobs/$j.nomad.hcl" 2>/dev/null; done | sort -u | xargs)
+  else note "nomad: no node $H"; fi
+fi
+[[ -n $PUB ]] && ok "ssh: its key can be revoked on ${others[*]}" || note "ssh: $H has no key the others accept (inbound-only): nothing to revoke"
+
+if [[ $mode == cut ]]; then
+  printf '\nCut %s off: out of the tailnet, no deploys, its ssh key refused. Type its name to do it: ' "$H"
+  IFS= read -r a < "$IN" || a=
+  [[ $a == "$H" ]] || fail "not \"$H\": nothing changed"
+  bad=()   # each step below judges itself
+
+  step "1. deploys held"
+  echo "$H $(date -Is)" > "$HOLD" && ok "fpush and fjobs refuse until: fleet cut --undo $H" || miss hold "could not write $HOLD: do not fpush"
+
+  step "2. tailnet"
+  if [[ -n $dev ]]; then
+    jq --arg t "$(date -u +%FT%TZ)" '. + {cut_at: $t}' <<<"$dev" > "$REC" || miss tailnet "could not save its record to $REC"
+    tsq DELETE "device/$(jq -r .id <<<"$dev")" >/dev/null || true   # judged by the list, below
+    if after=$(tsq GET tailnet/-/devices) && jq -e '.devices | length > 0' <<<"$after" >/dev/null && [[ -z $(device "$IP" <<<"$after") ]]; then ok "$H is out of the tailnet"
+    else miss tailnet "$H is still in it: remove it NOW, https://login.tailscale.com/admin/machines"; fi
+  elif [[ -n $have_ts && -s $REC && -z $(back_in <<<"$all") ]]; then ok "already out"
+  else miss tailnet "not removed: do it NOW, https://login.tailscale.com/admin/machines"; fi
+
+  step "3. nomad"
+  if [[ -z ${API:-} ]]; then miss nomad "not reached"
+  elif [[ -z $NODE ]]; then ok "no node $H: nothing to stop"
+  elif eligibility ineligible; then ok "no new work is placed on $H"
+  else miss nomad "$H may still get work"; fi
+
+  if [[ -z $PUB ]]; then step "4. ssh"; ok "$H has no key the others accept: nothing to revoke"; else
+  step "4. ssh (asks for the fleet key and the login password)"
+  out=$(mktemp); FLEET_HOSTS="${others[*]}" "$FLEET" revoke "$H" 2>&1 | tee "$out"
+  grep -qF "$PUB" "$STATE/revoked-keys" 2>/dev/null || miss ssh "$H's key is not on the revocation list"
+  for h in "${others[@]}"; do
+    grep -q "^krl $h: ok" "$out" && ok "$h refuses $H's key" || miss "ssh on $h" "not revoked there now; if it is off, its next fpush does it"
+  done
+  rm -f "$out"; fi
+fi
+
+step "Only you can do these, most urgent first"
+trim() { sed 's/^ *//; s/ *$//' <<<"$1"; }
+n=0; item() { n=$((n+1)); printf '%3d. %s\n' "$n" "$1"; [[ -z ${2:-} ]] || printf '     %s\n' "$2"; [[ -z ${3:-} ]] || printf '     %s\n' "$3"; }
+item "Pull $H's network cable and turn its Wi-Fi off" "it still reaches the home network, and what it has already signed in to"
+[[ -z $svc ]] || item "Remove these service devices from the tailnet: $svc" "they ran on $H, so it has their keys" "https://login.tailscale.com/admin/machines"
+if [[ -r $LISTS/$H/cut-list.txt ]]; then
+  # The list comes from a repo the hacked machine can push to: text only, no terminal codes
+  while IFS='|' read -r what todo link; do
+    [[ -n ${what// } && $what != \#* ]] || continue
+    item "$(trim "$what")" "$(trim "${todo:-}")" "$(trim "${link:-}")"
+  done < <(tr -cd '\n\40-\176' < "$LISTS/$H/cut-list.txt")
+  note "(list: $LISTS/$H/cut-list.txt. $H could have edited it: compare its git log)"
+else attn "no $LISTS/$H/cut-list.txt: sign out $H's GitHub, Google and Claude sessions, and revoke every key and token it held"; fi
+
+if (( ${#bad[@]} )); then
+  (IFS=,; printf '\n%s!!!  ❌ NOT DONE: %s (see above)%s\n' "$_R" "${bad[*]}" "$_0"); exit 1; fi
+if [[ $mode == dry ]]; then finish "dry run: nothing changed; every right this needs is here"; else finish "$H is cut off. Now the list above"; fi

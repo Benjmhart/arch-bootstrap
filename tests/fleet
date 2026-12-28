@@ -281,6 +281,7 @@ HOME="$t/home-\$host" FLEET_HOST="\$host" SSH_ORIGINAL_COMMAND="\${req% }" exec 
 EOF
 printf '#!/bin/sh\necho "SSH_AUTH_SOCK=/x; export SSH_AUTH_SOCK; SSH_AGENT_PID=1; export SSH_AGENT_PID;"\n' > "$t/bin/ssh-agent"
 printf '#!/bin/sh\nexit 0\n' > "$t/bin/ssh-add"
+printf '#!/bin/sh\necho "1.2.3.4 github.com"\n' > "$t/bin/getent"   # net_wait: no real DNS (in a sandbox each push waited 60 s)
 printf '#!/bin/sh\n[ "$*" = "list --serials" ] && [ -n "$YK_SERIALS" ] && echo "$YK_SERIALS"\nexit 0\n' > "$t/bin/ykman"   # no YubiKey unless YK_SERIALS
 printf '#!/bin/sh\necho "{\\"MagicDNSSuffix\\":\\"ts.test\\"}"\n' > "$t/bin/tailscale"
 chmod +x "$t/bin/"*; mkdir -p "$H/.ssh"; touch "$H/.ssh/id_ed25519_fleet"
@@ -822,4 +823,13 @@ R=$t/rec; mkdir -p "$R"
 out=$(STATE=$R HOME=$R bash -c 'source <(sed -n "/^record_deploy() {/,/^}/p" "$1"); declare -A result=([h1]=ok)
   record_deploy fpush 2026-12-23T12:24:05 a d s; record_deploy fpush 2026-12-23T12:24:05 a d s; record_deploy fpush 2026-12-23T13:00:00 a d s' _ "$root/tools/fleet" 2>&1)
 check "record_deploy: a second record of the same run is dropped, a new run is kept"  '[[ $(grep -c "" "$R/deploys.jsonl") == 2 ]]'
+# ================= fleet revoke / --undo: a real KRL, signed, installed by h2 (fleet cut calls both, fleet 99)
+mkdir -p "$H/secrets/ssh/pubkeys"; ssh-keygen -q -t ed25519 -N '' -C h1-peer -f "$t/h1peer"; cp "$t/h1peer.pub" "$H/secrets/ssh/pubkeys/h1.pub"
+for h in self h2; do printf 'micro namespaces="fleet-snapshot,fleet-krl" %s\n' "$(cut -d' ' -f1,2 "$t/signkey.pub")" > "$t/home-$h/projects/arch-bootstrap/micro-signers"; done
+mkdir -p "$t/krlbin"; printf '#!/bin/bash\n[[ " $* " == *" -v "* || $1 != -n ]] && exec "%s/bin/sudo" "$@"\nshift; exec "$@"\n' "$t" > "$t/krlbin/sudo"; chmod +x "$t/krlbin/sudo"   # the stub sudo runs nothing; here `install` and `mv` must
+krl_has() { [[ $(ssh-keygen -Q -f "$t/h2.krl" "$t/h1peer.pub" 2>&1) == *REVOKED* ]]; }
+out=$(echo pw-ok | PATH="$t/krlbin:$PATH" FLEET_KRL=$t/h2.krl fleet revoke h1 2>&1)
+check "revoke: h1's key refused by the KRL h2 installed"  'grep -q "^krl h2: ok" <<<"$out" && krl_has'
+out=$(echo pw-ok | PATH="$t/krlbin:$PATH" FLEET_KRL=$t/h2.krl fleet revoke --undo h1 2>&1)
+check "revoke --undo: off the list and off h2's KRL"  'grep -q "^krl h2: ok" <<<"$out" && ! krl_has && [[ -e $t/h2.krl ]] && ! grep -q "todo  remove" <<<"$out"'
 echo; echo "$pass passed, $fail failed"; (( fail == 0 ))

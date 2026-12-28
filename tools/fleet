@@ -49,6 +49,9 @@
 #                                 micro has no KVM, so the stick is written but not VM boot-tested.
 #   fleet revoke [HOST]           HOST's peer key refused now by every reachable host's sshd, certificates too (a
 #                                 micro-signed KRL; fleet 90). No HOST: the list. Every fpush resends it.
+#                                 revoke --undo HOST: off the list again.
+#   fleet cut [--dry-run|--undo] HOST   one hacked machine cut off from the rest, then what only Ben can do
+#                                 (tools/fleet-cut). While it is cut, push and jobs refuse ($STATE/cut-hold).
 #   fleet setup                   once, on micro: the fleet key (see below)
 #
 # Approved snapshots: ~/.local/state/fleet/snapshots, one line each, "<time> <ab> <dot> <sec> [note]".
@@ -527,6 +530,8 @@ host_certs() {
 # (`fleet revoke HOST`): a listed key is refused with every certificate for it. Sent at every fpush, so a host that was
 # off catches up. Not micro: no sshd.
 REVOKED=${FLEET_REVOKED:-$STATE/revoked-keys}
+# A machine was cut off as hacked (tools/fleet-cut): it may have pushed commits, so nothing deploys until that is undone.
+cut_hold() { [[ ! -s $STATE/cut-hold ]] || die "held: $(<"$STATE/cut-hold") was cut off as hacked. Check what it pushed; then: fleet cut --undo HOST"; }
 krl_push() {
   local h d; d=$(mktemp -d)
   touch "$REVOKED"; ssh-keygen -q -k -f "$d/krl" "$REVOKED" 2>/dev/null || { echo "krl: could not make it from $REVOKED"; rm -rf "$d"; return 1; }
@@ -1531,6 +1536,7 @@ preflight)   # what an agent runs before telling Ben "fpush is ready": the canar
   ok "ready: fpush can go"; exit 0
   ;;
 push)
+  cut_hold
   stages=("$@")
   mkdir -p "$STATE"; started=$(date -Iseconds)
   # Ben's part first, the moment he starts it, and nothing slow before it (Ben 2026-12-09, fleet 75: "i should be able
@@ -1697,12 +1703,15 @@ revoke)
   # fleet revoke HOST: HOST's peer key refused by every reachable host's sshd now, with its certificates (fleet 90). Then
   # take its lines out of secrets ssh/authorized_keys/* and fpush keys; HOST makes a new peer key (stage 75).
   [[ -n ${1:-} ]] || { echo "revoked peer keys ($REVOKED):"; awk '{print "  " $NF}' "$REVOKED" 2>/dev/null; exit 0; }
-  f=$SECRETS/ssh/pubkeys/$1.pub
+  undo=; [[ $1 == --undo ]] && { undo=1; shift; }
+  f=$SECRETS/ssh/pubkeys/${1:-}.pub
   [[ -f $f ]] || die "no $f: only a host's peer key can be revoked here (the fleet key and Ben's YubiKey keys never)"
-  grep -qF "$(awk '{print $2}' "$f")" "$REVOKED" 2>/dev/null || cat "$f" >> "$REVOKED"
+  if [[ -n $undo ]]; then
+    [[ -f $REVOKED ]] && { grep -vF "$(awk '{print $2}' "$f")" "$REVOKED" > "$REVOKED.new"; mv "$REVOKED.new" "$REVOKED"; }
+  else grep -qF "$(awk '{print $2}' "$f")" "$REVOKED" 2>/dev/null || cat "$f" >> "$REVOKED"; fi
   unlock; declare -A result; for h in "${hosts[@]}"; do result[$h]=ok; done
   krl_push "${hosts[@]}"; unset pw; forget_secrets
-  echo "todo  remove $1's peer lines from $SECRETS/ssh/authorized_keys/*, commit, push, then: fpush keys"
+  [[ -n $undo ]] || echo "todo  remove $1's peer lines from $SECRETS/ssh/authorized_keys/*, commit, push, then: fpush keys"
   ;;
 stick)
   [[ $(uname -n) == "$SELF" ]] || die "make the recovery stick on $SELF -- a stick written by a dirty machine is what this avoids"
@@ -1754,6 +1763,8 @@ jobs)   # fjobs: micro's checkout's job files (fpush brought them, the canary sm
   # --auto (chores/fjobs-auto, every 20 min; Ben 2026-12-23 decide "option 1"): only when job files changed since the last
   # deploy and none may add a tailnet node; else exit 75 once per head: "run fjobs" (a new node needs Ben's signature).
   auto=; [[ ${1:-} == --auto ]] && auto=1
+  [[ -n $auto && -s $STATE/cut-hold ]] && { echo "held: $(<"$STATE/cut-hold") was cut off"; exit 0; }
+  cut_hold
   [[ -n $auto ]] || exec 3<"$IN" || die "no terminal ($IN)"
   ab=$(gitr ab rev-parse HEAD); started=$(date -Iseconds); mkdir -p "$STATE"
   base=$(cat "$NOMAD_DONE" 2>/dev/null) || base=$(tail -2 "$SNAPS" 2>/dev/null | head -1 | cut -d' ' -f2)
@@ -1804,5 +1815,6 @@ jobs)   # fjobs: micro's checkout's job files (fpush brought them, the canary sm
 sign) sign_nodes "$@" ;;
 sign-pending) sign_pending "$@" ;;
 dora) exec "$here/dora" "$@" ;;
-*) die "usage: fleet status | push [stage ...|keys] | verify | checks | jobs | nomad | sign NAME... | rollback [all] [--to X] | stick | setup | canary now | dora [--days N] [--line]" ;;
+cut) exec "$here/fleet-cut" "$@" ;;
+*) die "usage: fleet status | push [stage ...|keys] | verify | checks | jobs | nomad | sign NAME... | revoke [--undo] HOST | cut [--dry-run|--undo] HOST | rollback [all] [--to X] | stick | setup | canary now | dora [--days N] [--line]" ;;
 esac

@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# tests/fleet-cut -- tools/fleet-cut against stub Tailscale and Nomad APIs (curl) and a stub `fleet`; then the hold and
+# `revoke --undo` in the real tools/fleet. No network, no real secrets.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+unset HERDR_PANE_ID OPS_REHEARSE
+pass=0 bad=0
+check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else bad=$((bad+1)); echo "FAIL  $1"; [[ -z ${DEBUG:-} ]] || sed 's/^/        /' <<<"${out:-}"; fi; }
+mkdir -p "$t"/{bin,st,sec/nomad,sec/arch-bootstrap,sec/ssh/pubkeys,lists/h1}
+cat > "$t/sec/tailnet_access.json" <<'X'
+{
+	"hosts": {
+		"h1":     "100.1.1.1", // node h1-1
+		"h1-win": "100.1.1.9",
+		"h2":     "100.1.1.2",
+	},
+X
+echo 'NOMAD_SERVERS="100.1.1.1 100.1.1.2"' > "$t/sec/arch-bootstrap/bootstrap.conf"
+echo tok-SECRET > "$t/sec/nomad/micro.token"; echo ca > "$t/sec/nomad/ca.pem"; echo mgmt > "$t/sec/nomad/management.token"
+printf 'cid\noauth-SECRET\n' > "$t/oauth"
+ssh-keygen -q -t ed25519 -N '' -C h1 -f "$t/k1"; cp "$t/k1.pub" "$t/sec/ssh/pubkeys/h1.pub"
+printf '# comment\nGitHub key | delete it | https://github.com/settings/keys\nEvil\033[2J | x\n' > "$t/lists/h1/cut-list.txt"
+cat > "$t/bin/curl" <<X
+#!/bin/bash
+printf '%s\n' "\$*" >> "$t/argv"; m=GET; d=
+for a; do case \$p in -X) m=\$a ;; --data-binary) d=\$a ;; esac; [[ \$a == https://* ]] && u=\$a; p=\$a; done
+[[ \$d == @- ]] && d=\$(cat)
+echo "\$m \$u \$d" | grep -v oauth >> "$t/calls"
+case "\$m \$u" in
+  *oauth/token) [[ \$d == *client_secret=oauth-SECRET ]] && echo "{\"access_token\":\"T\",\"scope\":\"\$(cat "$t/scope")\"}" ;;
+  "GET "*tailnet/-/devices) cat "$t/devices" ;;
+  "DELETE "*device/D1) [[ -e $t/nodelete ]] && { echo no; exit 22; }; jq -c 'del(.devices[] | select(.id == "D1"))' "$t/devices" > "$t/d2"; mv "$t/d2" "$t/devices" ;;
+  "POST "*device/*) echo '{}' ;;
+  *100.1.1.1*) echo asked >> "$t/asked-h1"; exit 7 ;;
+  *agent/health) [[ ! -e $t/nonomad ]] ;;
+  *v1/nodes) echo '[{"Name":"h1","ID":"N1-aaaaaaaa"},{"Name":"h2","ID":"N2"}]' ;;
+  *node/N1-aaaaaaaa/allocations) echo '[{"ClientStatus":"running","JobID":"cal"},{"ClientStatus":"complete","JobID":"mealie"}]' ;;
+  *node/N1-aaaaaaaa/eligibility) jq -r .Eligibility <<<"\$d" > "$t/elig" ;;
+  *node/N1-aaaaaaaa) echo "{\"SchedulingEligibility\":\"\$(cat "$t/elig")\"}" ;;
+  *) exit 22 ;;
+esac
+X
+cat > "$t/bin/fleet" <<X
+#!/bin/bash
+echo "\$FLEET_HOSTS: \$*" >> "$t/fleet.calls"
+[[ \$2 == --undo ]] && exit 0
+cat "$t/sec/ssh/pubkeys/\$2.pub" >> "$t/st/revoked-keys"
+for h in \$FLEET_HOSTS; do [[ \$h == h3 && -e $t/h3off ]] && echo "krl h3: ssh: timed out" || echo "krl \$h: ok    revocation list installed (1 entries)"; done
+X
+chmod +x "$t/bin/"*
+reset() { echo '{"devices":[{"id":"D1","name":"h1-1.ts.test","hostname":"h1","addresses":["100.1.1.1"],"keyExpiryDisabled":true,"created":"2026-01-01T00:00:00Z"},{"id":"D2","name":"h2.ts.test","hostname":"h2","addresses":["100.1.1.2"],"created":"2026-01-01T00:00:00Z"}]}' > "$t/devices"
+  echo "devices:core dns" > "$t/scope"; echo eligible > "$t/elig"; rm -rf "$t/st" "$t"/{nodelete,nonomad,h3off,calls,argv,fleet.calls,asked-h1}; mkdir "$t/st"; }
+cut() { PATH="$t/bin:$PATH" FLEET_SELF_HOST=self FLEET_HOSTS="h1 h2 h3" FLEET_SECRETS=$t/sec FLEET_STATE=$t/st FLEET_INPUT=$t/in FLEET_CUT_LISTS=$t/lists \
+  FLEET_TS_OAUTH=$t/oauth FLEET_CUT_FLEET=$t/bin/fleet "$root/tools/fleet-cut" "$@"; }
+writes() { grep -cE '^(DELETE|POST)' "$t/calls"; }
+
+reset; echo h1 > "$t/in"
+out=$(cut --dry-run h1 2>&1); rc=$?
+check "dry run: ends well, changes nothing"  '(( rc == 0 )) && [[ $(writes) == 0 && ! -e $t/st/cut-hold && ! -e $t/fleet.calls ]]'
+check "...finds the device by address, not by name"  'grep -q "h1-1.ts.test at 100.1.1.1" <<<"$out"'
+check "...names the service devices of running jobs only"  'grep -q "service devices from the tailnet: cal$" <<<"$out"'
+check "...the host list, terminal codes and comments gone"  'grep -q "GitHub key" <<<"$out" && grep -q "https://github.com/settings/keys" <<<"$out" && ! grep -q $'"'"'\033\[2J'"'"' <<<"$out" && ! grep -q "# comment" <<<"$out"'
+check "no secret in any argv, management token never read"  '! grep -qE "SECRET|mgmt" "$t/argv" && ! grep -q "management.token\"" "$root/tools/fleet-cut"'
+check "the hacked machine's Nomad server is never asked"  '[[ ! -e $t/asked-h1 ]]'
+echo "devices:core:read dns" > "$t/scope"; out=$(cut --dry-run h1 2>&1); rc=$?
+check "dry run: a read-only Tailscale client fails it"  '(( rc == 1 )) && grep -q "may not remove devices" <<<"$out"'
+
+reset; echo h2 > "$t/in"; out=$(cut h1 2>&1); rc=$?
+check "wrong name typed: nothing changed"  '(( rc == 1 )) && [[ $(writes) == 0 && ! -e $t/st/cut-hold ]]'
+for x in self nosuch ""; do out=$(cut $x 2>&1); rc=$?; check "refused: '$x'"  '(( rc == 1 )) && [[ ! -e $t/st/cut-hold ]]'; done
+
+echo h1 > "$t/in"; out=$(cut h1 2>&1); rc=$?
+check "cut: all four steps done"  '(( rc == 0 )) && [[ -s $t/st/cut-hold && $(cat "$t/elig") == ineligible ]] && ! grep -q "\"D1\"" "$t/devices" && grep -q "^h2 h3: revoke h1$" "$t/fleet.calls"'
+check "...h2 left alone, h1's record kept"  'grep -q "\"D2\"" "$t/devices" && [[ $(jq -r .id "$t/st/cut/h1.json") == D1 ]]'
+out=$(cut h1 2>&1); rc=$?
+check "cut again: fine, the record not lost"  '(( rc == 0 )) && [[ $(jq -r .id "$t/st/cut/h1.json") == D1 ]]'
+
+jq -c '.devices += [{"id":"D9","name":"h1.ts.test","hostname":"H1","addresses":["100.1.1.77"],"created":"2999-01-01T00:00:00Z"}]' "$t/devices" > "$t/d2"; cp "$t/devices" "$t/without"; : > "$t/calls"
+out=$(cut --undo h1 2>&1); rc=$?
+check "undo before it rejoined: refused, still held"  '(( rc == 1 )) && [[ -s $t/st/cut-hold ]] && grep -q "tailscale up" <<<"$out"'
+cp "$t/d2" "$t/devices"; echo h1 > "$t/in"; out=$(cut h1 2>&1); rc=$?
+check "it signed in again under a new address: said, not \"already out\""  '(( rc == 1 )) && grep -q "signed in again after it was cut: remove h1.ts.test D9" <<<"$out" && ! grep -q "already out" <<<"$out"'
+mv "$t/d2" "$t/devices"; out=$(cut --undo h1 2>&1); rc=$?
+check "undo: old address, name and key expiry, Nomad, ssh, hold"  '(( rc == 0 )) && grep -q "POST .*device/D9/ip {\"ipv4\":\"100.1.1.1\"}" "$t/calls" && grep -q "device/D9/name {\"name\":\"h1-1\"}" "$t/calls" && grep -q "device/D9/key" "$t/calls" && [[ $(cat "$t/elig") == eligible && ! -e $t/st/cut-hold ]] && grep -q "revoke --undo h1" "$t/fleet.calls"'
+
+reset; touch "$t/nodelete" "$t/nonomad" "$t/h3off"; out=$(cut h1 2>&1); rc=$?
+check "every failure said, later steps still run"  '(( rc == 1 )) && grep -q "remove it NOW" <<<"$out" && grep -q "nomad: not reached" <<<"$out" && grep -q "h2 refuses" <<<"$out" && grep -q "ssh on h3: not revoked" <<<"$out" && grep -q "NOT DONE: tailnet,nomad,ssh on h3" <<<"$out" && [[ -s $t/st/cut-hold ]] && grep -q "GitHub key" <<<"$out"'
+
+reset; mv "$t/sec/ssh/pubkeys/h1.pub" "$t/h1.pub"; out=$(cut h1 2>&1); rc=$?
+check "a machine without a peer key (inbound-only): cut without asking for keys"  '(( rc == 0 )) && [[ ! -e $t/fleet.calls && -s $t/st/cut-hold ]] && grep -q "nothing to revoke" <<<"$out"'
+mv "$t/h1.pub" "$t/sec/ssh/pubkeys/h1.pub"
+
+# ---- the real fleet: the hold
+f() { HOME=$t FLEET_SELF_HOST=self FLEET_HOSTS="h1 h2" FLEET_SECRETS=$t/sec FLEET_STATE=$t/st FLEET_INPUT=/dev/null "$root/tools/fleet" "$@" 2>&1; }
+out=$(f push); rc=$?; check "push refuses while a machine is cut"  '(( rc != 0 )) && grep -q "held: h1 .* cut off as hacked" <<<"$out"'
+out=$(f jobs); rc=$?; check "jobs too"  '(( rc != 0 )) && grep -q "held: h1" <<<"$out"'
+out=$(f jobs --auto); rc=$?; check "jobs --auto: quietly"  '(( rc == 0 )) && grep -q "^held: h1" <<<"$out"'
+echo "$pass passed, $bad failed"; (( bad == 0 ))
