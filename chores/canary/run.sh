@@ -80,6 +80,7 @@ fi
 # fleet-run as the dotfiles head has it, through HTCondor (fleet 74 part 4); 75 = no slot free: noted, not a failure
 fr=$(mktemp); git --git-dir="$HOME/.dot" show "$dot:.local/bin/fleet-run" > "$fr"; chmod +x "$fr"
 echo "== tests/fleet-run-output" >> "$log"; "$src/tests/fleet-run-output" "$fr" >> "$log" 2>&1 || { echo "FAIL tests/fleet-run-output" >> "$log"; rc=1; }
+echo "== tests/fleet-run-target" >> "$log"; "$src/tests/fleet-run-target" "$fr" >> "$log" 2>&1 || { echo "FAIL tests/fleet-run-target" >> "$log"; rc=1; }
 echo "== tests/fleet-run" >> "$log"; "$src/tests/fleet-run" "$fr" >> "$log" 2>&1; frc=$?; rm -f "$fr"
 (( frc && frc != 75 )) && { echo "FAIL tests/fleet-run (rc $frc)" >> "$log"; rc=1; }
 # Nomad jobs changed since the last pass, each started in a throwaway dev agent (tools/nomad-smoke; Ben 2026-12-18,
