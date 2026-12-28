@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# tests/fleet-run-output -- fleet-run never passes off a cut-off output as whole (trstn-meta 2026-12-28: az1 lost the
+# last 30-50 KB of every 5 MB stdout, no error). No pool needed: condor's commands are fakes. Run: tests/fleet-run-output [FLEET_RUN]
+set -uo pipefail
+fr=$(realpath "${1:-$(command -v fleet-run)}")
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; mkdir -p "$t/bin" "$t/home/.cache" "$t/repo"
+fail=0; check() { if eval "$2"; then echo "pass  $1"; else fail=1; echo "FAIL  $1"; fi; }
+cat > "$t/bin/condor_submit" <<'F'
+#!/usr/bin/env python3
+import os, re, sys
+s = sys.stdin.read(); g = lambda k: re.search(rf"^{k} = (.*)$", s, re.M)[1]
+open(g("output"), "wb").write(os.environ["FAKE_OUT"].encode().decode("unicode_escape").encode())
+open(g("log"), "w").write(f"Job executing\nNormal termination (return value {os.environ.get('FAKE_RC', 0)})\n")
+print("1.0 - 1.0")
+F
+for c in condor_wait condor_history condor_status condor_rm; do printf '#!/bin/sh\n' > "$t/bin/$c"; done; chmod +x "$t"/bin/*
+git -C "$t/repo" init -q; touch "$t/repo/x"; cd "$t/repo" || exit 1
+run() { FAKE_OUT=$1 FAKE_RC=${2:-0} HOME=$t/home PATH=$t/bin:$PATH python3 -B "$fr" -m 1 -- true > "$t/o" 2> "$t/e"; rc=$?; }
+E='\x00fleet-run-end\n'
+run "one\ntwo\n$E";    check "whole: exit 0, marker stripped" '(( rc == 0 )) && printf "one\ntwo\n" | cmp -s - "$t/o" && ! grep -q INCOMPLETE "$t/e"'
+run "one\ntw";         check "cut off: exit 74 and says so"   '(( rc == 74 )) && grep -q "OUTPUT INCOMPLETE" "$t/e" && [[ $(<"$t/o") == $'"'one\ntw'"' ]]'
+run "one\n\x00fleet";  check "cut inside the marker: exit 74" '(( rc == 74 )) && grep -q INCOMPLETE "$t/e"'
+run "one" 3;           check "cut off, command failed: its own exit code" '(( rc == 3 )) && grep -q INCOMPLETE "$t/e"'
+run "a\x00b\n$E";      check "a NUL in the output is kept"    '(( rc == 0 )) && [[ $(od -An -c "$t/o" | tr -d " ") == "a\\0b\\n" ]]'
+# the job side: it exits only once a slow reader has taken everything from the pipe
+check "job waits for a slow reader" 'python3 -B - "$fr" <<"P"
+import importlib.machinery, importlib.util, os, sys, time
+l = importlib.machinery.SourceFileLoader("fr", sys.argv[1]); m = importlib.util.module_from_spec(importlib.util.spec_from_loader("fr", l)); l.exec_module(m)
+r, w = os.pipe(); pid = os.fork()
+if not pid:
+    os.close(r); os.dup2(w, 1); os.write(1, b"x" * 60000); m.finish_output(); os._exit(0)
+os.close(w); time.sleep(1); early = os.waitpid(pid, os.WNOHANG)[0]; data = b""
+while c := os.read(r, 65536): data += c
+sys.exit(early != 0 or data != b"x" * 60000 + m.END)
+P'
+exit $fail
