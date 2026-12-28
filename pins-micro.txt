@@ -1,6 +1,6 @@
 # micro's pins: tools/micro-pins (fleet 39). name url tag|- commit. Bump with tools/micro-pins bump; fpush reviews it.
 herdr-navigator https://github.com/thanhdat77/herdr-navigator v0.3.6 e12a97c5d9ddcd76ba18c985909ffeb4827afa6a
-herdr-queues https://github.com/Benjmhart/herdr-queues v0.57.6 150f45df2d71027e42e440464137a62b885738a6
+herdr-queues https://github.com/Benjmhart/herdr-queues v0.57.8 7718831872166de5a840fffe24ee90a71499fab9
 herdr-inandout https://github.com/Benjmhart/herdr-inandout v0.4.2 830bc56ca1de323a5dd2f24330032da75736f267
 herdr-auto-title https://github.com/kryptamine/herdr-auto-title v0.26.1 32bd1b8c571b97e73287eb3c341823cfc6a826df
 herdr-machine-icons https://github.com/Benjmhart/herdr-machine-icons v0.2.1 0bcdfdba24a2fff445d31ae107e0874033dec1c2
