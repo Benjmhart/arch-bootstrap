@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily: herdr-queues copies that disagree and old agent plugins, as an agent-inbox message (arch-bootstrap chores/queues-check)
+
+[Timer]
+OnCalendar=*-*-* 09:25
+Persistent=true
+Unit=chore@queues-check.service
+
+[Install]
+WantedBy=timers.target

@@ -5008,6 +5008,7 @@ install_chores() {
   [[ $(uname -n) == "${VERIFY_HOST:-beast-arch}" ]] && extra+=" verify-due"   # each fix re-checked by its symptom (2026-12-11)
   [[ $(uname -n) == "${FREE_USAGE_HOST:-beast-arch}" ]] && extra+=" free-usage"   # free/prepaid AI quota, read-only, for the orchestrator digest (2026-12-14)
   [[ $(uname -n) == "${GH_WATCH_HOST:-beast-arch}" ]] && extra+=" gh-watch"   # upstream threads agents follow -> their inbox (herdr-queues, 2026-12-17)
+  [[ $(uname -n) == beast-arch ]] && extra+=" queues-check"   # queues that disagree, old agent plugins -> herdr-queues inbox (herdr-queues, 2026-12-29)
   [[ $(uname -n) == "${SUBS_CANARY_HOST:-beast-arch}" ]] && extra+=" subs-canary"   # castiron's weekly subtitle-site check (not media-center: VPN; 2026-12-17)
   [[ ${CONDOR_ROLE:-} == cm && -n ${CI_CONDOR_REPOS:-} ]] && extra+=" ci-dead"   # every CI job failing, or ci-condor down (beast-arch 161)
   [[ ${CONDOR_ROLE:-} == cm ]] && extra+=" gc1-start"   # starts the GCE node when a job it may run waits; does nothing until ~/.config/gc1-starter exists (fleet 95)
