@@ -5640,11 +5640,15 @@ setup_ci_desk_yield() {
   # desk-presence (his user service) writes 1/0 to $XDG_RUNTIME_DIR/desk-present; this root loop gives ci.slice CPU/IO
   # weight 10 or 100 from it (--runtime). No flag = at the desk. The flag is his user's alone (0700 runtime dir).
   [[ -f /etc/systemd/system/ci.slice ]] || return 0
-  local uid; uid=$(id -u)
+  local uid desk= new=; uid=$(id -u)
+  # beast-arch: at most 10 of its 16 threads for pool jobs while Ben is at the desk (Ben 2026-12-29, beast-arch 82): a
+  # weight shares CPU time but keeps no thread free, and herdr took up to 500 ms to answer with all 16 busy.
+  [[ $(uname -n) == beast-arch ]] && desk=1000%
   put_etc_file /usr/local/lib/arch-bootstrap/ci-desk-yield \
 "# Written by arch-bootstrap (setup_ci_desk_yield; station-maintenance fleet 39). Run by ci-desk-yield.service.
 # Too hot (desk-presence's thermal-hot, fleet 73): ci.slice gets CPUQuota a quarter of the machine until it cools.
-f=/run/user/$uid/desk-present h=/run/user/$uid/thermal-hot last= lasth=
+# At the desk: CPUQuota '$desk' (empty = none; beast-arch 82).
+f=/run/user/$uid/desk-present h=/run/user/$uid/thermal-hot last= lastc=unset
 q=\$(( \$(getconf _NPROCESSORS_ONLN) * 25 ))%
 while :; do
   now=\$(cat \$f 2>/dev/null || echo 1)
@@ -5653,12 +5657,12 @@ while :; do
     systemctl set-property --runtime ci.slice CPUWeight=\$w IOWeight=\$w && echo \"ci.slice weight \$w (desk-present \$now)\" && last=\$now
   fi
   hot=\$(cat \$h 2>/dev/null || echo 0)
-  if [ \"\$hot\" != \"\$lasth\" ]; then
-    c=; [ \"\$hot\" = 1 ] && c=\$q
-    systemctl set-property --runtime ci.slice CPUQuota=\$c && echo \"ci.slice CPUQuota '\$c' (thermal-hot \$hot)\" && lasth=\$hot
+  c=$desk; [ \"\$now\" = 0 ] && c=; [ \"\$hot\" = 1 ] && c=\$q
+  if [ \"\$c\" != \"\$lastc\" ]; then
+    systemctl set-property --runtime ci.slice CPUQuota=\$c && echo \"ci.slice CPUQuota '\$c' (desk-present \$now, thermal-hot \$hot)\" && lastc=\$c
   fi
   sleep 15
-done" "ci-desk-yield loop" || true
+done" "ci-desk-yield loop" && new=1
   if put_etc_file /etc/systemd/system/ci-desk-yield.service \
 "# Written by arch-bootstrap (setup_ci_desk_yield; station-maintenance fleet 39).
 [Unit]
@@ -5674,6 +5678,7 @@ WantedBy=multi-user.target" "ci-desk-yield unit"; then
     run sudo systemctl daemon-reload || warn "daemon-reload failed"
   fi
   if systemctl is-enabled -q ci-desk-yield.service 2>/dev/null; then ok "ci-desk-yield enabled"
+    if [[ -n $new ]]; then run sudo systemctl restart ci-desk-yield.service && did "ci-desk-yield runs the new loop" || warn "ci-desk-yield did not restart"; fi
   else run sudo systemctl enable --now ci-desk-yield.service && did "CI now follows desk presence" || warn "ci-desk-yield did not start"; fi
 }
 

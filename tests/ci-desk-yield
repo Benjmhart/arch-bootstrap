@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# tests/ci-desk-yield: the loop's CPUQuota on ci.slice: 10 threads while Ben is at beast-arch, none when away, a quarter when hot;
+# no desk quota on another host (Ben 2026-12-29, beast-arch 82). A changed loop restarts the service.
+cd "$(dirname "$0")/.." || exit 1
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; bad=0
+eval "$(sed -n '/^CI_YIELD_HOSTS=/p; /^setup_ci_desk_yield() {/,/^}/{s#-f /etc/systemd/system/ci.slice#-d /#;p}' bootstrap.sh)" || exit 1
+check() { if eval "$2"; then echo "pass  $1"; else echo "FAIL  $1"; bad=1; fi; }
+uname() { echo "$host"; }; systemctl() { :; }; run() { echo "$*" >>"$t/run"; }; ok() { :; }; did() { :; }; warn() { :; }
+put_etc_file() { [[ $1 != */ci-desk-yield ]] || { printf '%s\n' "$2" >"$t/loop-$host"; return 0; }; return 1; }
+for host in beast-arch surfboard; do setup_ci_desk_yield; done
+check "a changed loop restarts the service" 'grep -qx "sudo systemctl restart ci-desk-yield.service" "$t/run"'
+mkdir "$t/bin"; printf '#!/bin/sh\necho "$*" >>"%s/calls"\n' "$t" >"$t/bin/systemctl"; printf '#!/bin/sh\necho 16\n' >"$t/bin/getconf"
+# each sleep sets the next state; the last one ends the loop
+cat >"$t/bin/sleep" <<S
+#!/bin/sh
+n=\$((\$(cat "$t/n") + 1)); echo \$n >"$t/n"; echo "-- \$n" >>"$t/calls"
+case \$n in 1) echo 0 >"$t/desk";; 2) echo 1 >"$t/hot";; 3) echo 1 >"$t/desk";; 4) echo 0 >"$t/hot";; 5) ;; *) kill \$PPID;; esac
+S
+chmod +x "$t"/bin/*
+quotas() { sed -i "s#/run/user/[0-9]*/desk-present#$t/desk#; s#/run/user/[0-9]*/thermal-hot#$t/hot#" "$t/loop-$1"
+  echo 1 >"$t/desk"; echo 0 >"$t/hot"; echo 0 >"$t/n"; : >"$t/calls"
+  PATH="$t/bin:$PATH" timeout 20 sh "$t/loop-$1" >/dev/null 2>&1; grep -o 'CPUQuota=.*' "$t/calls" | cut -d= -f2 | tr '\n' ' '; }
+# at the desk, away, away + hot, at the desk + hot (no change), at the desk again, no change
+q=$(quotas beast-arch); check "beast-arch: 1000%, none away, 400% hot, 1000% again (got: $q)" '[[ $q == "1000%  400% 1000% " ]]'
+q=$(quotas surfboard); check "surfboard: none, 400% hot, none (got: $q)" '[[ $q == " 400%  " ]]'
+exit $bad
