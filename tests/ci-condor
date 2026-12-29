@@ -67,6 +67,15 @@ check("prune: a missing runner is left alone the first time", pruned([hung, live
 check("prune: missing twice: only that running job goes", pruned([hung, live, new, idle], ["condor-live"]) == ["1.0"])
 check("prune: a runner listed again starts over", pruned([live], ["condor-live"]) + pruned([live], []) + pruned([live], ["condor-live"]) + pruned([live], []) == [])
 check("prune: a full page (100 runners) proves nothing missing", pruned([hung], [f"x{i}" for i in range(100)]) + pruned([hung], [f"x{i}" for i in range(100)]) == [])
+# listed but offline and not busy: lost GitHub before taking a job (nihongo-smash 23574, 2026-12-29); offline but busy: its job may still run
+def offline(busy):
+    calls.clear(); m.gh = lambda p, **kw: {"runners": [{"name": "condor-hung", "id": 1, "status": "offline", "busy": busy, "labels": [{"name": l} for l in plain]}]}
+    m.prune("r", plain, [hung, idle], 1); return [c[1] for c in calls]
+m.GONE.clear()
+check("prune: offline and idle twice: removed", (offline(False), offline(False)) == ([], ["1.0"]))
+m.GONE.clear()
+check("prune: offline but busy is left alone", (offline(True), offline(True)) == ([], []))
+m.GONE.clear()
 # ci-runner-job and ci-gitlab-job find ci-sandbox beside their own $0: a copied executable (HTCondor's default) runs from
 # scratch as condor_exec.exe and every CI job exits 127 (2026-12-18, 4b6f9d4).
 check("jobs run in place (transfer_executable = false)", '"transfer_executable = false"' in open(sys.argv[1]).read())

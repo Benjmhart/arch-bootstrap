@@ -25,7 +25,7 @@ TOKEN = os.environ.get("CI_CONDOR_TOKEN", "/etc/ci-condor/github-token")
 SPOOL = os.environ.get("CI_CONDOR_SPOOL", os.path.expanduser("~/ci-condor"))
 POLL, DRY = 20, "--dry-run" in sys.argv
 CPUS = {}    # (repo, labels) -> its CONF line's cpus=N: a bigger share under contention (cgroup cpu.weight follows request_cpus)
-GONE = {}    # (repo, labels) -> running jobs whose runner GitHub did not list at the last prune
+GONE = {}    # (repo, labels) -> running jobs whose runner GitHub did not list, or listed offline and idle, at the last prune
 MEM = {}     # (repo, labels) -> ci_mem's last good answer
 CLOUD = {}   # (repo, labels) -> its CONF line says `cloud`: a cloud node (az1) may run it (condor/setup.sh START)
 GL_TOKEN = os.environ.get("CI_CONDOR_GITLAB_TOKEN", "/etc/ci-condor/gitlab-token")
@@ -216,17 +216,19 @@ def prune(repo, labels, jobs, want):
     ended before it started, and a one-job runner then waits forever (job 54, 2026-12-04: it held a peaceful restart).
     Only runners with this line's labels: another line's waiting runner reads offline too.
     And remove a job running > 5 min whose runner GitHub does not list at two prunes in a row (~5 min apart): GitHub drops a
-    one-job runner when its job ends or is cancelled, and a hung one held castiron's only CI slot 45 min (20416, 2026-12-26)."""
+    one-job runner when its job ends or is cancelled, and a hung one held castiron's only CI slot 45 min (20416, 2026-12-26).
+    A runner listed as offline and not busy counts as not listed: it lost GitHub before it took a job and never came back
+    (nihongo-smash 23574 held surfboard's 8 CPUs and the repo's only slot for 110 min, 2026-12-29)."""
     ours = {r for _, _, r, _ in jobs}
     stuck = {r: j for j, st, r, t in jobs if st == 2 and t and time.time() - t > 300} if want <= 0 else {}
     runners = gh(f"/repos/{repo}/actions/runners?per_page=100")["runners"]
-    key, listed = (repo, ",".join(labels)), {r["name"] for r in runners}
+    key, listed = (repo, ",".join(labels)), {r["name"] for r in runners if r["status"] == "online" or r["busy"]}
     gone = {j for j, st, r, t in jobs if st == 2 and t and time.time() - t > 300 and r not in listed} if len(runners) < 100 else set()
     for j in gone & GONE.get(key, set()):
         if DRY:
-            print(f"would remove {j} ({repo}): GitHub no longer lists its runner"); continue
+            print(f"would remove {j} ({repo}): GitHub lists no live runner for it"); continue
         subprocess.run(["condor_rm", j], capture_output=True)
-        print(f"{repo}: removed {j}: GitHub no longer lists its runner", flush=True)
+        print(f"{repo}: removed {j}: GitHub lists no live runner for it", flush=True)
     GONE[key] = gone
     for r in runners:
         if not same_labels([l["name"] for l in r["labels"]], labels):
