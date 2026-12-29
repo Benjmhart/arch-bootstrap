@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# chores/repo-hygiene: deletes only old, unused local branches whose every commit is on GitHub or GitLab
+set -euo pipefail
+run=$(realpath "$(dirname "$0")/../chores/repo-hygiene/run.sh"); h=$(mktemp -d); trap 'rm -rf "$h"' EXIT
+export HOME=$h OPS=$h/ops GIT_CONFIG_GLOBAL=$h/gc REPO_HYGIENE_DELETE_ON; REPO_HYGIENE_DELETE_ON=$(uname -n)
+mkdir -p "$h/projects" "$h/ops" "$h/local"
+git config --global user.name t; git config --global user.email t@t
+git config --global url."$h/forge/".insteadOf git@github.com:
+old() { GIT_COMMITTER_DATE='2020-01-01T00:00:00Z' GIT_AUTHOR_DATE='2020-01-01T00:00:00Z' git -C "$a" "$@"; }
+a=$h/projects/a; git init -q --bare "$h/forge/a.git"; git init -q --bare "$h/local/l.git"
+git init -q -b main "$a"; old commit -q --allow-empty -m x
+git -C "$a" remote add origin git@github.com:a.git; git -C "$a" remote add loc "$h/local/l.git"
+for b in gone fresh seen lane dev; do old branch "$b"; done
+old checkout -q -b mine; old commit -q --allow-empty -m "only here"
+old checkout -q -b onlocal; old commit -q --allow-empty -m "on a local remote only"; git -C "$a" push -q loc onlocal
+old checkout -q main; git -C "$a" push -q origin main
+git -C "$a" branch -f fresh main~0 2>/dev/null; git -C "$a" branch -q -D fresh; git -C "$a" branch fresh        # made today
+git -C "$a" checkout -q seen; git -C "$a" checkout -q main                                                       # used today
+git -C "$a" worktree add -q "$h/projects/a-lane" lane
+sha=$(git -C "$a" rev-parse gone)
+has() { git -C "$a" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
+ck() { if eval "$2"; then echo "ok $1"; else echo "FAIL $1"; cat "$h"/ops/*.log; git -C "$a" branch; exit 1; fi; }
+REPO_HYGIENE_DRY=1 bash "$run" >/dev/null || true
+ck dry-run-deletes-nothing 'has gone && grep -q "WOULD-DELETE .*branch gone ($sha)" "$h"/ops/*-dry.log'
+rm "$h"/ops/*; REPO_HYGIENE_DELETE_ON=elsewhere bash "$run" >/dev/null || true
+ck other-machines-delete-nothing 'has gone && ! grep -q "branch gone" "$h"/ops/*.log'
+mv "$h/forge" "$h/off"; rm "$h"/ops/*; bash "$run" >/dev/null || true; mv "$h/off" "$h/forge"
+ck failed-fetch-deletes-nothing 'has gone && grep -q FETCH-FAILED "$h"/ops/*.log'
+rm "$h"/ops/*; bash "$run" >/dev/null || true
+ck deleted-and-logged '! has gone && grep -q "DELETED .*branch gone $sha" "$h"/ops/*.log'
+ck kept 'has fresh && has seen && has lane && has dev && has main && has mine && has onlocal'
+ck reported-only-what-is-only-here '[[ $(grep -c "has no upstream" "$h"/ops/*.log) == 2 ]] && grep -q "branch mine" "$h"/ops/*.log && grep -q "branch onlocal" "$h"/ops/*.log'
+git -C "$a" branch gone "$sha"; ck restore-line-works 'has gone'

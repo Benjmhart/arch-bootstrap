@@ -5,7 +5,8 @@
 #
 # Pushes: every branch with a same-named upstream that is ahead and not behind (after a fetch), never forced, and only when
 # the secret scan (gitleaks + tools/secret-scan --paths) finds nothing in the outgoing commits. ~/.dot and ~/secrets are reported, never pushed: they
-# move through fpush. Writes $OPS/<host>-repo-hygiene-<date>.log. Exit 75 (notify) when something needs a person:
+# move through fpush. On beast-arch it also deletes local branches without an upstream whose every commit is on GitHub or
+# GitLab (Ben 2026-12-29), unless checked out, used in the last 14 days or long-lived; the log keeps each one's commit. Writes $OPS/<host>-repo-hygiene-<date>.log. Exit 75 (notify) when something needs a person:
 # a push held by the secret scan, a diverged or failed push. REPO_HYGIENE_DRY=1: fetch and report, push nothing.
 set -uo pipefail
 here=$(dirname "$(readlink -f "$0")")
@@ -18,6 +19,22 @@ pushed=0 attention=0 suggest=0
 declare -A need=()   # project repo dir -> why, for section 5
 declare -A seen=()   # git common dirs whose branches are done: worktrees share them
 out() { echo "$*" >> "$log"; }
+# on_forge REPO BRANCH: every commit of it is on a GitHub or GitLab remote, as of this run's fetch
+on_forge() {
+  local r refs=()
+  for r in $(git -C "$1" remote); do
+    [[ $(git -C "$1" config --get "remote.$r.url") =~ ^[^/]*(//)?([^/@]*@)?(github|gitlab) ]] && refs+=("--remotes=$r")
+  done
+  (( ${#refs[@]} )) && r=$(git -C "$1" rev-list -1 "refs/heads/$2" --not "${refs[@]}" 2>/dev/null) && [[ -z $r ]]
+}
+# recent GITDIR BRANCH: committed, moved or checked out (in any worktree) in the last 14 days
+recent() {
+  local since; since=$(( $(date +%s) - 14 * 86400 ))
+  (( $(git --git-dir="$1" log -1 --format=%ct "refs/heads/$2") > since )) && return 0
+  (( $(sed -nE '$s/^.*> ([0-9]+) [+-][0-9]{4}.*/\1/p' "$1/logs/refs/heads/$2" 2>/dev/null) + 0 > since )) && return 0
+  cat "$1"/logs/HEAD "$1"/worktrees/*/logs/HEAD 2>/dev/null | awk -F'\t' -v s="$since" -v b="$2" '$2 ~ /^checkout: / {
+    n = split($1, w, " "); m = split($2, x, " "); if (w[n-1] > s && (x[m] == b || x[m-2] == b)) f = 1 } END { exit !f }'
+}
 # The push gate: gitleaks for the contents (entropy and keywords: tools/secret-scan's key regex held resume-maker on a
 # "...-task-..." slug, station-maintenance fleet, Ben 2026-12-06 "gitleaks for the secret scan"), secret-scan --paths
 # for files that must never go out (vaults, ssh keys, browser profiles), which gitleaks does not look for. Without
@@ -48,7 +65,8 @@ for d in "$HOME"/projects/*/; do
   g=(git -C "$d")
   # Worktrees of one repo share its branches: fetch and report those once (2026-12-28: dungeon-smash's, some 30 times).
   c=$("${g[@]}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); c=${c:-$d}
-  [[ -n ${seen[$c]:-} ]] || timeout 120 "${g[@]}" fetch -q --all --prune 2>/dev/null || out "FETCH-FAILED $p: fetch failed (no network, or a key that needs a person)"
+  fetched=1
+  [[ -n ${seen[$c]:-} ]] || timeout 120 "${g[@]}" fetch -q --all --prune 2>/dev/null || { fetched=; out "FETCH-FAILED $p: fetch failed (no network, or a key that needs a person)"; }
   # station-maintenance only: fast-forward the clone, because every agent reads decisions.md and the task files from
   # it (station-maintenance fleet 53; carbon's was 8 days stale 2026-11-27). Never the system repos (they move
   # through fpush) and never a project repo (its agent's). A dirty or diverged tree is left alone: git refuses.
@@ -58,8 +76,20 @@ for d in "$HOME"/projects/*/; do
     now=$("${g[@]}" rev-parse --short HEAD)
     [[ $was != "$now" ]] && out "PULLED $p: $was -> $now"
   fi
-  while read -r b u; do
-    if [[ -z $u ]]; then out "SUGGEST $p: branch $b has no upstream -- push it to GitHub (git push -u origin $b) or delete it"; (( suggest++ )); continue; fi
+  while read -r b wt u; do
+    if [[ -z $u ]]; then
+      if [[ -n $fetched ]] && on_forge "$d" "$b"; then   # nothing of it is only here: no line, and off beast-arch once unused
+        [[ $host == "${REPO_HYGIENE_DELETE_ON:-beast-arch}" && $wt == - ]] || continue
+        case $b in main|master|dev|develop|staging|production|trunk) continue ;; esac
+        recent "$c" "$b" && continue
+        sha=$("${g[@]}" rev-parse "refs/heads/$b")
+        if [[ -n ${REPO_HYGIENE_DRY:-} ]]; then out "WOULD-DELETE $p: branch $b ($sha)"
+        elif err=$("${g[@]}" branch -q -D -- "$b" 2>&1); then out "DELETED $p: branch $b, all of it on the remote; back with: git -C $p branch $b $sha"
+        else out "SUGGEST $p: branch $b could not be deleted: ${err//$'\n'/ }"; (( suggest++ )); fi
+        continue
+      fi
+      out "SUGGEST $p: branch $b has no upstream -- push it to GitHub (git push -u origin $b) or delete it"; (( suggest++ )); continue
+    fi
     read -r ahead behind < <("${g[@]}" rev-list --left-right --count "$b...$u" 2>/dev/null) || continue
     (( ahead )) || continue
     if (( behind )); then out "DIVERGED $p: $b is $ahead ahead, $behind behind $u -- rebase or merge, then push"; (( attention++ )); need[$d]+="$b diverged from $u; "; continue; fi
@@ -72,7 +102,7 @@ for d in "$HOME"/projects/*/; do
     if err=$(timeout 120 "${g[@]}" push -q "$remote" "refs/heads/$b:refs/heads/${u#*/}" 2>&1); then
       out "PUSHED $p: $b ($ahead commit(s)) -> $u, now $("${g[@]}" rev-parse --short "$b")"; (( pushed++ ))
     else out "FAILED $p: push of $b -> $u: ${err//$'\n'/ }"; (( attention++ )); fi
-  done < <([[ -n ${seen[$c]:-} ]] || "${g[@]}" for-each-ref --format='%(refname:short) %(upstream:short)' refs/heads)
+  done < <([[ -n ${seen[$c]:-} ]] || "${g[@]}" for-each-ref --format='%(refname:short) %(if)%(worktreepath)%(then)used%(else)-%(end) %(upstream:short)' refs/heads)
   seen[$c]=1
   # git status, not `ls-files -o --directory`: that lists a directory whose only files are ignored (station-maintenance
   # .claude/ holding the ignored scheduled_tasks.lock, flagged 2026-11-11).
