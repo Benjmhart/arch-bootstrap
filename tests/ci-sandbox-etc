@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# tests/ci-sandbox-etc [CI-SANDBOX]: a CI job keeps its own resolv.conf when the host replaces its file mid-job, as
+# tailscale does at every link change (surfboard 2026-12-29: runners hung), and its DNS works. Runs the real script on a
+# stand-in for the host's /etc. Needs pasta, nft, bwrap and internet; not inside another sandbox: run it on a fleet host.
+set -eu
+sb=${1:-$(dirname "$0")/../ci/ci-sandbox}
+t=$(mktemp -d "$HOME/.cache/ci-sandbox-etc.XXXXXX"); trap 'chmod -R u+rwX "$t"; rm -rf "$t"' EXIT
+mkdir -p "$t/etc" "$t/scratch" "$t/home"
+cp /etc/passwd /etc/group /etc/nsswitch.conf "$t/etc/"; echo 'nameserver 100.100.100.100' > "$t/etc/resolv.conf"
+sed "s#\(--overlay-src\|--ro-bind\) /etc #\1 $t/etc #; s#readlink -f /etc/resolv.conf#echo /etc/resolv.conf#" "$sb" > "$t/ci-sandbox"
+grep -q "$t/etc" "$t/ci-sandbox" || { echo "FAIL: ci-sandbox no longer mounts /etc the way this test swaps it"; exit 1; }
+cd "$t/scratch"
+(for _ in $(seq 100); do [ -e "$t/scratch/up" ] && break; sleep .1; done
+ echo 'nameserver 100.100.100.100' > "$t/etc/new"; mv "$t/etc/new" "$t/etc/resolv.conf"; touch "$t/scratch/replaced") &
+out=$(HOME=$t/home timeout 40 bash "$t/ci-sandbox" "$t/scratch" -- sh -c '
+  touch up; for _ in $(seq 100); do [ -e replaced ] && break; sleep .1; done; [ -e replaced ] || echo not replaced
+  cat /etc/resolv.conf; getent ahostsv4 github.com >/dev/null && echo resolves; touch /etc/x 2>/dev/null && echo etc is writable' 2>&1) || true
+[ "$out" = $'nameserver 169.254.1.53\nresolves' ] && echo "ok: the job keeps its own DNS server and resolves" || { echo "FAIL: $out"; exit 1; }
