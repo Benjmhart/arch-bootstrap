@@ -6,7 +6,7 @@
 #   fleet cut HOST             asks for the machine's name typed again, then:
 #                                1. hold: fpush and fjobs refuse until --undo (it may have pushed commits)
 #                                2. tailnet: its device deleted. Its record is kept in $STATE/cut/HOST.json
-#                                3. nomad: no new work is placed on it
+#                                3. nomad: no new work is placed on it, and the ACL tokens it could open are deleted
 #                                4. ssh: fleet revoke HOST on the others (the only step that asks for the fleet key and
 #                                   the login password, so it comes last: 1-3 are done before anything is asked)
 #                              A failed step does not stop the later ones; run it again to retry. Exit 1 if one failed.
@@ -16,7 +16,9 @@
 #
 # HOST's list of accesses: station-maintenance machines/HOST/cut-list.txt, lines "<who/what> | <what to do> | <link>",
 # most urgent first. Not in this repo: it is public.
-# Never used here: the Nomad management token. Deleting ACL tokens is a line on Ben's list.
+# The Nomad management token (Ben 2026-12-29: "Yes, automate it") deletes the tokens HOST could open: the nomad/*.token lines
+# naming it in the secrets repo's age/recipients. It also stands in for micro.token once that one is deleted (beast-arch
+# holds it too). --undo does not bring tokens back.
 # Env (tests): FLEET_SELF_HOST FLEET_HOSTS FLEET_SECRETS FLEET_STATE FLEET_INPUT FLEET_CUT_LISTS FLEET_TS_OAUTH FLEET_CUT_FLEET
 set -uo pipefail
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
@@ -67,7 +69,11 @@ nomad_api() {
   [[ -s $NCA && -s $NTOK ]] || { miss nomad "no $NTOK or $NCA"; return 1; }
   for s in $(sed -n 's/^NOMAD_SERVERS="\(.*\)".*/\1/p' "$SECRETS/arch-bootstrap/bootstrap.conf"); do
     [[ $s == "$IP" ]] && continue
-    curl -sf -m5 --cacert "$NCA" "https://$s:4646/v1/agent/health" >/dev/null && { API=https://$s:4646/v1; return 0; }
+    curl -sf -m5 --cacert "$NCA" "https://$s:4646/v1/agent/health" >/dev/null || continue
+    API=https://$s:4646/v1
+    # micro.token deleted by an earlier cut: the management token stands in
+    [[ $(nq acl/token/self 2>/dev/null) == *"Permission denied"* && -s $MGMT ]] && NTOK=$MGMT
+    return 0
   done
   miss nomad "no server but $H answers"; return 1
 }
@@ -75,6 +81,23 @@ nq() { local p=$1; shift; curl -sS --fail-with-body -m20 --cacert "$NCA" -H @<(p
 eligibility() {  # eligibility eligible|ineligible: set it, then read it back
   nq "node/$NODE/eligibility" -X POST --data-binary "{\"NodeID\":\"$NODE\",\"Eligibility\":\"$1\"}" >/dev/null &&
     [[ $(nq "node/$NODE" | jq -r .SchedulingEligibility) == "$1" ]]
+}
+
+# The Nomad tokens $H could open: live ones in toks ("FILE ACCESSOR"), deleted ones in gone. A live token may always read itself:
+# "Permission denied" there means deleted (checked on a real Nomad 2.1.1, 2026-12-29)
+MGMT=$SECRETS/nomad/management.token toks=() gone=() tokbad=''
+tokmiss() { tokbad=1; miss 'nomad tokens' "$1"; }
+find_tokens() {
+  local f r a rec=$SECRETS/age/recipients
+  [[ -s $rec ]] || { tokmiss "no $rec: which ones $H had is not known"; return; }
+  while read -r f; do
+    r=$(NTOK=$SECRETS/$f nq acl/token/self 2>/dev/null)
+    if a=$(jq -er 'select(.Type == "client") | .AccessorID' <<<"$r" 2>/dev/null); then toks+=("$f $a")
+    elif [[ $r == *"Permission denied"* ]]; then gone+=("$f")
+    else tokmiss "$f could not be looked up"; fi
+  done < <(awk -F: -v h="$H" '$1 ~ /^nomad\/[^ ]*\.token$/ && index(" " $2 " ", " " h " ") { print $1 }' "$rec")
+  (( ! ${#toks[@]} )) || [[ $(NTOK=$MGMT nq acl/token/self 2>/dev/null | jq -r .Type 2>/dev/null) == management ]] ||
+    tokmiss "$MGMT is not a working management token: it cannot delete them"
 }
 
 PUB=$(awk '{print $2}' "$SECRETS/ssh/pubkeys/$H.pub" 2>/dev/null)   # empty: media-center, surfboard (inbound-only)
@@ -105,6 +128,8 @@ if [[ $mode == undo ]]; then
   fi
   if find_node; then
     [[ -z $NODE ]] && note "nomad: no node $H" || { eligibility eligible && ok "nomad: $H takes work again" || miss nomad "$H is still ineligible"; }
+    find_tokens
+    (( ! ${#gone[@]} )) || attn "nomad: still deleted, make new ones and seal them before the next fpush: ${gone[*]}"
   fi
   [[ -z $PUB ]] || { "$FLEET" revoke --undo "$H" && ok "ssh: $H's key is off the revocation list" || miss ssh "fleet revoke --undo $H failed"; }
   (( ${#bad[@]} )) && fail "not all back: ${bad[*]} (above). fpush stays held; run it again"
@@ -129,6 +154,9 @@ if find_node; then
     svc=$(nq "node/$NODE/allocations" | jq -r '.[] | select(.ClientStatus == "running") | .JobID' | sort -u |
       while read -r j; do [[ $j =~ ^[A-Za-z0-9_.-]+$ ]] && sed -n 's/^[[:space:]]*TS_HOSTNAME[[:space:]]*=[[:space:]]*"\([a-z0-9-]*\)".*/\1/p' "$here/../infra/nomad/jobs/$j.nomad.hcl" 2>/dev/null; done | sort -u | xargs)
   else note "nomad: no node $H"; fi
+  find_tokens
+  if (( ${#toks[@]} )); then ok "nomad: tokens it could open: ${toks[*]%% *}"
+  elif [[ -z $tokbad ]]; then ok "nomad: it could open no live token${gone[*]:+ (already deleted: ${gone[*]})}"; fi
 fi
 [[ -n $PUB ]] && ok "ssh: its key can be revoked on ${others[*]}" || note "ssh: $H has no key the others accept (inbound-only): nothing to revoke"
 
@@ -155,6 +183,15 @@ if [[ $mode == cut ]]; then
   elif [[ -z $NODE ]]; then ok "no node $H: nothing to stop"
   elif eligibility ineligible; then ok "no new work is placed on $H"
   else miss nomad "$H may still get work"; fi
+  if [[ -n ${API:-} ]]; then
+    for x in "${toks[@]}"; do NTOK=$MGMT nq "acl/token/${x#* }" -X DELETE >/dev/null 2>&1 || true; done   # judged by the list
+    left=$(NTOK=$MGMT nq acl/tokens 2>/dev/null) || left=
+    for x in "${toks[@]}"; do
+      if jq -e --arg a "${x#* }" 'length > 0 and all(.[]; .AccessorID != $a)' <<<"$left" >/dev/null 2>&1; then ok "deleted ${x% *}"; gone+=("${x% *}")
+      else miss 'nomad tokens' "${x% *} (accessor ${x#* }) still works: delete it with the management token"; fi
+    done
+    [[ -z $tokbad ]] || miss 'nomad tokens' "not all were looked up (above): delete $H's by hand with the management token"
+  fi
 
   if [[ -z $PUB ]]; then step "4. ssh"; ok "$H has no key the others accept: nothing to revoke"; else
   step "4. ssh (asks for the fleet key and the login password)"
@@ -171,6 +208,7 @@ trim() { sed 's/^ *//; s/ *$//' <<<"$1"; }
 n=0; item() { n=$((n+1)); printf '%3d. %s\n' "$n" "$1"; [[ -z ${2:-} ]] || printf '     %s\n' "$2"; [[ -z ${3:-} ]] || printf '     %s\n' "$3"; }
 item "Pull $H's network cable and turn its Wi-Fi off" "it still reaches the home network, and what it has already signed in to"
 [[ -z $svc ]] || item "Remove these service devices from the tailnet: $svc" "they ran on $H, so it has their keys" "https://login.tailscale.com/admin/machines"
+[[ " ${gone[*]} " != *" nomad/micro.token "* ]] || item "Make $SELF a new Nomad token (policy micro) and seal it as nomad/micro.token" "$H held it too, so it is deleted: fpush cannot deploy services until then"
 if [[ -r $LISTS/$H/cut-list.txt ]]; then
   # The list comes from a repo the hacked machine can push to: text only, no terminal codes
   while IFS='|' read -r what todo link; do

@@ -6,7 +6,7 @@ root=$(cd "$(dirname "$0")/.." && pwd); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 unset HERDR_PANE_ID OPS_REHEARSE
 pass=0 bad=0
 check() { if eval "$2"; then pass=$((pass+1)); echo "pass  $1"; else bad=$((bad+1)); echo "FAIL  $1"; [[ -z ${DEBUG:-} ]] || sed 's/^/        /' <<<"${out:-}"; fi; }
-mkdir -p "$t"/{bin,st,sec/nomad,sec/arch-bootstrap,sec/ssh/pubkeys,lists/h1}
+mkdir -p "$t"/{bin,st,sec/nomad,sec/arch-bootstrap,sec/ssh/pubkeys,sec/age,lists/h1}
 cat > "$t/sec/tailnet_access.json" <<'X'
 {
 	"hosts": {
@@ -16,14 +16,16 @@ cat > "$t/sec/tailnet_access.json" <<'X'
 	},
 X
 echo 'NOMAD_SERVERS="100.1.1.1 100.1.1.2"' > "$t/sec/arch-bootstrap/bootstrap.conf"
-echo tok-SECRET > "$t/sec/nomad/micro.token"; echo ca > "$t/sec/nomad/ca.pem"; echo mgmt > "$t/sec/nomad/management.token"
+echo tok-SECRET > "$t/sec/nomad/micro.token"; echo ca > "$t/sec/nomad/ca.pem"; echo mgmt-SECRET > "$t/sec/nomad/management.token"
+echo sm-SECRET > "$t/sec/nomad/sm.token"; echo h2-SECRET > "$t/sec/nomad/h2.token"
+printf '# nomad/x.token: h1\nnomad/h1-key.pem: h1 self\nnomad/management.token: self\nnomad/micro.token: h1 self\nnomad/sm.token: h1 h2 self\nnomad/h2.token: h2 h1-win self\n' > "$t/sec/age/recipients"
 printf 'cid\noauth-SECRET\n' > "$t/oauth"
 ssh-keygen -q -t ed25519 -N '' -C h1 -f "$t/k1"; cp "$t/k1.pub" "$t/sec/ssh/pubkeys/h1.pub"
 printf '# comment\nGitHub key | delete it | https://github.com/settings/keys\nEvil\033[2J | x\n' > "$t/lists/h1/cut-list.txt"
 cat > "$t/bin/curl" <<X
 #!/bin/bash
 printf '%s\n' "\$*" >> "$t/argv"; m=GET; d=
-for a; do case \$p in -X) m=\$a ;; --data-binary) d=\$a ;; esac; [[ \$a == https://* ]] && u=\$a; p=\$a; done
+tok=; for a; do [[ \$p == -H && \$a == @* ]] && tok=\$(sed -n 's/^X-Nomad-Token: //p' "\${a#@}"); case \$p in -X) m=\$a ;; --data-binary) d=\$a ;; esac; [[ \$a == https://* ]] && u=\$a; p=\$a; done
 [[ \$d == @- ]] && d=\$(cat)
 echo "\$m \$u \$d" | grep -v oauth >> "$t/calls"
 case "\$m \$u" in
@@ -33,6 +35,10 @@ case "\$m \$u" in
   "POST "*device/*) echo '{}' ;;
   *100.1.1.1*) echo asked >> "$t/asked-h1"; exit 7 ;;
   *agent/health) [[ ! -e $t/nonomad ]] ;;
+  *acl/token/self) l=\$(grep "^\$tok " "$t/acl") || { echo "Permission denied"; exit 22; }; read -r _ a ty <<<"\$l"; echo "{\"AccessorID\":\"\$a\",\"Type\":\"\$ty\"}" ;;
+  "GET "*acl/tokens) [[ \$tok == mgmt-SECRET ]] || exit 22; awk '{print "{\"AccessorID\":\"" \$2 "\"}"}' "$t/acl" | jq -s . ;;
+  "DELETE "*acl/token/*) [[ \$tok == mgmt-SECRET && ! -e $t/keeptok ]] || exit 22; sed -i "/ \${u##*/} /d" "$t/acl" ;;
+  *v1/node*) grep -q "^\$tok " "$t/acl" || { echo "Permission denied"; exit 22; } ;;&
   *v1/nodes) echo '[{"Name":"h1","ID":"N1-aaaaaaaa"},{"Name":"h2","ID":"N2"}]' ;;
   *node/N1-aaaaaaaa/allocations) echo '[{"ClientStatus":"running","JobID":"cal"},{"ClientStatus":"complete","JobID":"mealie"}]' ;;
   *node/N1-aaaaaaaa/eligibility) jq -r .Eligibility <<<"\$d" > "$t/elig" ;;
@@ -49,7 +55,8 @@ for h in \$FLEET_HOSTS; do [[ \$h == h3 && -e $t/h3off ]] && echo "krl h3: ssh: 
 X
 chmod +x "$t/bin/"*
 reset() { echo '{"devices":[{"id":"D1","name":"h1-1.ts.test","hostname":"h1","addresses":["100.1.1.1"],"keyExpiryDisabled":true,"created":"2026-01-01T00:00:00Z"},{"id":"D2","name":"h2.ts.test","hostname":"h2","addresses":["100.1.1.2"],"created":"2026-01-01T00:00:00Z"}]}' > "$t/devices"
-  echo "devices:core dns" > "$t/scope"; echo eligible > "$t/elig"; rm -rf "$t/st" "$t"/{nodelete,nonomad,h3off,calls,argv,fleet.calls,asked-h1}; mkdir "$t/st"; }
+  echo "devices:core dns" > "$t/scope"; echo eligible > "$t/elig"; printf '%s\n' 'tok-SECRET A-micro client' 'sm-SECRET A-sm client' 'h2-SECRET A-h2 client' 'mgmt-SECRET A-mgmt management' > "$t/acl"
+  rm -rf "$t/st" "$t"/{keeptok,nodelete,nonomad,h3off,calls,argv,fleet.calls,asked-h1}; mkdir "$t/st"; }
 cut() { PATH="$t/bin:$PATH" FLEET_SELF_HOST=self FLEET_HOSTS="h1 h2 h3" FLEET_SECRETS=$t/sec FLEET_STATE=$t/st FLEET_INPUT=$t/in FLEET_CUT_LISTS=$t/lists \
   FLEET_TS_OAUTH=$t/oauth FLEET_CUT_FLEET=$t/bin/fleet "$root/tools/fleet-cut" "$@"; }
 writes() { grep -cE '^(DELETE|POST)' "$t/calls"; }
@@ -60,7 +67,8 @@ check "dry run: ends well, changes nothing"  '(( rc == 0 )) && [[ $(writes) == 0
 check "...finds the device by address, not by name"  'grep -q "h1-1.ts.test at 100.1.1.1" <<<"$out"'
 check "...names the service devices of running jobs only"  'grep -q "service devices from the tailnet: cal$" <<<"$out"'
 check "...the host list, terminal codes and comments gone"  'grep -q "GitHub key" <<<"$out" && grep -q "https://github.com/settings/keys" <<<"$out" && ! grep -q $'"'"'\033\[2J'"'"' <<<"$out" && ! grep -q "# comment" <<<"$out"'
-check "no secret in any argv, management token never read"  '! grep -qE "SECRET|mgmt" "$t/argv" && ! grep -q "management.token\"" "$root/tools/fleet-cut"'
+check "no secret in any argv"  '! grep -q SECRET "$t/argv"'
+check "...names the Nomad tokens it could open, not others'"  'grep -q "tokens it could open: nomad/micro.token nomad/sm.token$" <<<"$out"'
 check "the hacked machine's Nomad server is never asked"  '[[ ! -e $t/asked-h1 ]]'
 echo "devices:core:read dns" > "$t/scope"; out=$(cut --dry-run h1 2>&1); rc=$?
 check "dry run: a read-only Tailscale client fails it"  '(( rc == 1 )) && grep -q "may not remove devices" <<<"$out"'
@@ -72,7 +80,9 @@ for x in self nosuch ""; do out=$(cut $x 2>&1); rc=$?; check "refused: '$x'"  '(
 echo h1 > "$t/in"; out=$(cut h1 2>&1); rc=$?
 check "cut: all four steps done"  '(( rc == 0 )) && [[ -s $t/st/cut-hold && $(cat "$t/elig") == ineligible ]] && ! grep -q "\"D1\"" "$t/devices" && grep -q "^h2 h3: revoke h1$" "$t/fleet.calls"'
 check "...h2 left alone, h1's record kept"  'grep -q "\"D2\"" "$t/devices" && [[ $(jq -r .id "$t/st/cut/h1.json") == D1 ]]'
+check "...its Nomad tokens deleted, the others kept, a new micro.token asked for"  '[[ $(awk "{print \$2}" "$t/acl" | xargs) == "A-h2 A-mgmt" ]] && grep -q "Make self a new Nomad token" <<<"$out"'
 out=$(cut h1 2>&1); rc=$?
+check "cut again: the deleted tokens said, micro.token still asked for"  'grep -q "already deleted: nomad/micro.token nomad/sm.token" <<<"$out" && grep -q "Make self a new Nomad token" <<<"$out"'
 check "cut again: fine, the record not lost"  '(( rc == 0 )) && [[ $(jq -r .id "$t/st/cut/h1.json") == D1 ]]'
 
 jq -c '.devices += [{"id":"D9","name":"h1.ts.test","hostname":"H1","addresses":["100.1.1.77"],"created":"2999-01-01T00:00:00Z"}]' "$t/devices" > "$t/d2"; cp "$t/devices" "$t/without"; : > "$t/calls"
@@ -85,6 +95,13 @@ check "undo: old address, name and key expiry, Nomad, ssh, hold"  '(( rc == 0 ))
 
 reset; touch "$t/nodelete" "$t/nonomad" "$t/h3off"; out=$(cut h1 2>&1); rc=$?
 check "every failure said, later steps still run"  '(( rc == 1 )) && grep -q "remove it NOW" <<<"$out" && grep -q "nomad: not reached" <<<"$out" && grep -q "h2 refuses" <<<"$out" && grep -q "ssh on h3: not revoked" <<<"$out" && grep -q "NOT DONE: tailnet,nomad,ssh on h3" <<<"$out" && [[ -s $t/st/cut-hold ]] && grep -q "GitHub key" <<<"$out"'
+
+reset; touch "$t/keeptok"; out=$(cut h1 2>&1); rc=$?
+check "a token that would not go is said, with its accessor"  '(( rc == 1 )) && grep -q "nomad/sm.token (accessor A-sm) still works" <<<"$out" && grep -q "NOT DONE: nomad tokens" <<<"$out"'
+reset; echo gone > "$t/sec/nomad/management.token"; out=$(cut --dry-run h1 2>&1); rc=$?; echo mgmt-SECRET > "$t/sec/nomad/management.token"
+check "dry run: a dead management token fails it"  '(( rc == 1 )) && grep -q "not a working management token" <<<"$out"'
+reset; mv "$t/sec/age/recipients" "$t/r"; out=$(cut --dry-run h1 2>&1); rc=$?; mv "$t/r" "$t/sec/age/recipients"
+check "dry run: no recipients list fails it"  '(( rc == 1 )) && grep -q "is not known" <<<"$out"'
 
 reset; mv "$t/sec/ssh/pubkeys/h1.pub" "$t/h1.pub"; out=$(cut h1 2>&1); rc=$?
 check "a machine without a peer key (inbound-only): cut without asking for keys"  '(( rc == 0 )) && [[ ! -e $t/fleet.calls && -s $t/st/cut-hold ]] && grep -q "nothing to revoke" <<<"$out"'
