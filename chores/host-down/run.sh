@@ -6,6 +6,17 @@
 set -euo pipefail
 # A planned tools/fleet-reboot (its flag, fresh for 4 h): hosts are meant to be down; quiet, and the set stays as before.
 [[ -n $(find "${XDG_STATE_HOME:-$HOME/.local/state}/fleet-reboot" -mmin -240 2>/dev/null) ]] && { echo "fleet-reboot running: not checked"; exit 0; }
+# DNS too: exactly one host must hold the house's address (two did for 17 h, unseen, 2026-12-29). Looked at twice: a
+# failover takes a few seconds. All DNS hosts "down" is this machine's own network: not judged.
+here=$(cd "$(dirname "$0")/../.." && pwd); dlast=${XDG_STATE_HOME:-$HOME/.local/state}/chores/dns-holder.last; rc=0
+holders() { "$here/tools/dns-hosts" | awk '{n++} $2 == "down" {d++} $2 == "holder" {h = h (h ? " " : "") $1}
+  END {if (d == n) print "unknown"; else print (h ? h : "none")}'; }
+dns=$(holders); [[ $dns == none || $dns == *" "* ]] && { sleep "${DNS_RECHECK:-20}"; dns=$(holders); }
+if [[ $dns != unknown ]]; then
+  bad=""; [[ $dns == none || $dns == *" "* ]] && bad=$dns
+  [[ $bad == "$(cat "$dlast" 2>/dev/null || true)" ]] || { echo "house DNS address held by: $dns${bad:+ (exactly one host must: tools/dns-hosts)}"; rc=75; }
+  echo "$bad" >"$dlast"
+fi
 hosts=${ALWAYS_ON_HOSTS:-beast-arch media-center surfboard}
 last=${XDG_STATE_HOME:-$HOME/.local/state}/chores/host-down.last
 down=$(tailscale status --json | jq -r --arg h "$hosts" '
@@ -19,4 +30,5 @@ if [[ $down != "$was" ]]; then
   echo "off the tailnet 10+ min: ${down:-none}${back:+; back: $back}"
   exit 75
 fi
+(( rc )) && exit "$rc"
 echo "unchanged: off the tailnet: ${down:-none}"

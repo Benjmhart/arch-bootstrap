@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fleet-reboot [--dry-run] [host...] -- reboot the fleet (default: every machine but this one) with nothing lost: the
-# /loop agents pause first, CI finishes, all reboot at once, each disk is unlocked from here (YubiKey touches), then
+# /loop agents pause first, CI finishes, all reboot at once but the DNS holder, each disk is unlocked from here (YubiKey touches), then
 # everything is checked, the keyrings unlocked and the loops restarted. Run on micro, in a real terminal. micro itself
 # is last and by hand: nobody would be left to unlock the others (station-maintenance fleet 30; the 2026-11-14 round,
 # $OPS/micro-fleet-reboot-20261114.log, is what this automates).
@@ -10,6 +10,8 @@
 #               steps from verify on, for each host that is up.
 # Media re-encode workers (user units media-convert*.service, media-center task 10) are stopped before the reboot and
 # left stopped after it: the list is printed at the end and kept in $OPS/fleet-reboot-workers.tsv, for whoever starts them.
+# DNS (Ben 2026-12-30: "avoid any situation where DNS is completely down"): the host holding the house's DNS address
+# reboots last and alone, once a backup is back and answers (tools/dns-hosts). No backup: it is not rebooted.
 # HTCondor (fleet 39, 2026-12-12): each host's startd is turned off peacefully (no new job starts there, running ones
 # finish; the reboot brings it back), with a time limit. Nomad: a reboot that takes down 2 of the 3 servers (no leader)
 # or a host running service jobs asks first; after it, the running allocations are compared with before.
@@ -35,9 +37,14 @@ START=$(date -u +%FT%TZ)
 STATE=$OPS/fleet-reboot-loops.tsv   # host, cwd, session, loop command: what to resume (kept if this run dies midway)
 GQSTATE=$OPS/fleet-reboot-gq.tsv    # host, guest-quiet hours to turn on again (for --resume)
 WSTATE=$OPS/fleet-reboot-workers.tsv
+SVSTATE=$OPS/fleet-reboot-services.txt   # tailnet services that answered before (for the check after, --resume too)
 CM=${CONDOR_CM_HOST:-beast-arch}   # ponytail: the pool's central manager + schedd by name; read CONDOR_HOST if it ever moves
 declare -A BEFORE=() GQ=()   # Claude agents per host before; guest-quiet hours left per host
 CONDOR_OFF=()
+dns_is() { "$here/dns-hosts" | awk -v s="$1" '$2 == s {print $1}' | paste -sd' '; }
+# The tagged tailnet nodes whose https answers (any status): a container can be "running" with no network (2026-12-30).
+services_up() { tailscale status --json 2>/dev/null | jq -r '.Peer[] | select(.Tags) | .DNSName | rtrimstr(".")' |
+  xargs -r -P8 -I{} sh -c 'curl -sk -o /dev/null -m 8 "https://{}/" && echo "{}"' | sort; }
 condor_back_on() { local h; for h; do
   printf '%s\n' "${_SECRET[login]}" | r "$h" "sudo -S -p '' /opt/condor/usr/sbin/condor_on -startd" >/dev/null && ok "$h: HTCondor back on"; done; }
 
@@ -108,6 +115,30 @@ say() {
   local i; for i in $(seq 1 15); do [[ $(status "$1" "$2") == working ]] && return 0; sleep 1; done; return 1
 }
 
+reboot_unlock() { local h i a down pids rd
+(( $# )) || return 0
+step "reboot: $* at once (reboot-to-unlock skips the GRUB menu once)"
+pids=(); for h in "$@"; do r "$h" 'sudo -n /usr/local/bin/reboot-to-unlock' >/dev/null 2>&1 & pids+=($!); done
+wait "${pids[@]}"   # not a bare wait: ops.sh's sudo keepalive is a background job that never ends
+for h in "$@"; do down=0
+  for i in $(seq 1 40); do r "$h" true 2>/dev/null || { down=1; break; }; sleep 3; done
+  (( down )) && ok "$h went down" || fail "$h still up 2 min after the reboot command"
+done
+
+if [[ " $* " == *" $dh "* ]]; then
+  for i in $(seq 1 12); do rd=$(dns_is holder); [[ -n $rd ]] && break; sleep 5; done
+  [[ -n $rd ]] && ok "DNS: $rd took over the address" || attn "DNS: no host took over the address: house DNS is down until $dh is back"
+fi
+
+step "unlock: one machine at a time; touch the YubiKey when it blinks"
+for h in "$@"; do
+  until r "$h" true 2>/dev/null || UNLOCK_WAIT=900 "$here/unlock" "$h"; do   # up already: unlocked by hand at its keyboard
+    read -rp "unlock $h failed: r = retry, s = skip (it stays at its prompt), q = stop [r/s/q] " a </dev/tty
+    case $a in s) attn "$h skipped: still locked"; continue 2 ;; q) fail "unlock $h: stopped by you" ;; esac
+  done; ok "$h unlocked"
+done
+}
+
 # Everything up to the unlocks; --resume skips it (body not indented: the first half of the script).
 take_down() {
 step "gate: no fpush running, and each machine can reboot without a password"
@@ -120,6 +151,14 @@ for h in "${HOSTS[@]}"; do
   note "$h: kernel $(r "$h" 'echo "running $(uname -r), installed $(pacman -Q linux | cut -d" " -f2)"')"
 done
 (( DRY )) || login_ok || fail "no login password"   # checked now (no lockout): sudo for CI, the keyrings after boot
+
+step "DNS: one host holds the house's address, and another can take over"
+dh=$(dns_is holder)
+[[ -n $dh && $dh != *" "* ]] || fail "DNS: ${dh:-no host} holds the address (one must); tools/dns-hosts shows each host; nothing was paused or rebooted"
+if [[ " ${HOSTS[*]} " == *" $dh "* ]]; then
+  rd=$(dns_is ready); [[ -n $rd ]] || fail "DNS: $dh holds the address and no other host can take over; nothing was paused or rebooted"
+  ok "$dh holds it: it reboots last, alone; can take over: $rd"
+else ok "$dh holds it and is not rebooted"; fi
 
 step "boot images: each holds its installed kernel's disk modules (micro 2026-12-27: 7.3.10's held 7.3.9's, no unlock)"
 # bootstrap.sh's own dracut_ok, so there is one definition of a good image. REMOTE_UNLOCK_ON: the unlocks come from here.
@@ -259,28 +298,23 @@ for h in "${HOSTS[@]}"; do
   (( DRY )) || [[ -z ${GQ[$h]:-} ]] || printf '%s\t%s\n' "$h" "${GQ[$h]}" >>"$GQSTATE"
 done
 
+(( DRY )) || services_up >"$SVSTATE"
+W1=(); for h in "${HOSTS[@]}"; do [[ $h == "$dh" ]] || W1+=("$h"); done
+
 if (( DRY )); then
-  step "would reboot ${HOSTS[*]} at once (reboot-to-unlock), unlock each from here (tools/unlock: YubiKey touches), verify, unlock keyrings, resume:"
+  step "would reboot ${W1[*]:-none} at once, then the DNS holder if it is named ($dh; of ${HOSTS[*]}) (reboot-to-unlock), unlock each from here (tools/unlock: YubiKey touches), verify, unlock keyrings, resume:"
   for l in "${LOOPS[@]}"; do IFS=$'\t' read -r h p cwd sid cmd <<<"$l"; note "$h ${cwd##*/}: /clear, then $cmd"; done
   for h in "${HOSTS[@]}"; do note "$h keyring locked now: $(keyring_locked "$h")"; done
   finish "dry run done: nothing changed (log: $OPS_LOG)"; exit 0
 fi
 
-step "reboot: ${HOSTS[*]} at once (reboot-to-unlock skips the GRUB menu once)"
-pids=(); for h in "${HOSTS[@]}"; do r "$h" 'sudo -n /usr/local/bin/reboot-to-unlock' >/dev/null 2>&1 & pids+=($!); done
-wait "${pids[@]}"   # not a bare wait: ops.sh's sudo keepalive is a background job that never ends
-for h in "${HOSTS[@]}"; do down=0
-  for i in $(seq 1 40); do r "$h" true 2>/dev/null || { down=1; break; }; sleep 3; done
-  (( down )) && ok "$h went down" || fail "$h still up 2 min after the reboot command"
-done
-
-step "unlock: one machine at a time; touch the YubiKey when it blinks"
-for h in "${HOSTS[@]}"; do
-  until r "$h" true 2>/dev/null || UNLOCK_WAIT=900 "$here/unlock" "$h"; do   # up already: unlocked by hand at its keyboard
-    read -rp "unlock $h failed: r = retry, s = skip (it stays at its prompt), q = stop [r/s/q] " a </dev/tty
-    case $a in s) attn "$h skipped: still locked"; continue 2 ;; q) fail "unlock $h: stopped by you" ;; esac
-  done; ok "$h unlocked"
-done
+reboot_unlock "${W1[@]}"
+if [[ " ${HOSTS[*]} " == *" $dh "* ]]; then
+  step "DNS: a backup answers before $dh goes down"
+  for i in $(seq 1 60); do rd=$(dns_is ready); [[ -n $rd ]] && break; bar "$i" 60 "waiting for a DNS backup"; sleep 5; done; bar_clear
+  if [[ -n $rd ]]; then ok "can take over: $rd"; reboot_unlock "$dh"
+  else attn "$dh NOT rebooted: no other host can serve DNS (tools/dns-hosts). Later: fleet-reboot $dh"; fi
+fi
 }
 
 if (( RESUME )); then
@@ -314,6 +348,12 @@ if [[ -n ${ALLOCS_BEFORE:-} ]]; then
   [[ -z $missing ]] && ok "Nomad: every allocation running again ($(wc -l <<<"$ALLOCS_BEFORE"))" ||
     attn "Nomad: not running 6 min after the unlocks: $(tr '\n' ' ' <<<"$missing")"
 fi
+if [[ -s $SVSTATE ]]; then
+  for i in $(seq 1 24); do missing=$(comm -23 "$SVSTATE" <(services_up)); [[ -z $missing ]] && break; bar "$i" 24 "services not answering yet"; sleep 10; done; bar_clear
+  [[ -z $missing ]] && ok "services: all $(wc -l <"$SVSTATE") that answered before answer again" ||
+    attn "services: no answer: $(tr '\n' ' ' <<<"$missing")"
+fi
+rd=$(dns_is holder); [[ -n $rd && $rd != *" "* ]] && ok "DNS: $rd alone holds the address" || attn "DNS: ${rd:-no host} holds the address (one must)"
 for h in "${CONDOR_OFF[@]}"; do
   grep -qx "$h" <<<"$(r "$CM" "condor_status -startd -af Machine" 2>/dev/null)" && ok "$h: HTCondor slot back" ||
     condor_back_on "$h" || attn "$h: no HTCondor slot in the pool"
@@ -333,7 +373,7 @@ for l in "${LOOPS[@]}"; do IFS=$'\t' read -r h p cwd sid cmd <<<"$l"
   say "$h" "$p" "$cmd" && ok "$h $p ${cwd##*/}: $cmd (working)" || attn "$h $p ${cwd##*/}: not working after $cmd (look at it)"
 done
 "$here/kuma-maint" off fleet-reboot || attn "Kuma window not ended: it ends by itself 4 h after it began"
-rm -f "$STATE" "$GQSTATE"; rm -f ~/.local/state/fleet-reboot; for h in "${HOSTS[@]}"; do r "$h" "rm -f ~/.local/state/fleet-reboot"; done
+rm -f "$STATE" "$GQSTATE" "$SVSTATE"; rm -f ~/.local/state/fleet-reboot; for h in "${HOSTS[@]}"; do r "$h" "rm -f ~/.local/state/fleet-reboot"; done
 
 step "CI left red since $START (rerun what the reboot killed)"
 for l in "${LOOPS[@]}"; do IFS=$'\t' read -r h p cwd sid cmd <<<"$l"

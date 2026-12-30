@@ -16,7 +16,13 @@ stub "$t/ab/tools/kuma-maint" 'echo "kuma $*" >>"$S/calls"'
 stub "$t/ab/tools/unlock" 'echo "unlock $1" >>"$S/calls"; rm -f "$S/down.$1"'
 stub "$t/bin/sudo" 'exit 0'
 stub "$t/bin/unix_chkpwd" 'cat >/dev/null'
-stub "$t/bin/curl" 'exit 1'
+stub "$t/bin/curl" 'case "$*" in *svc*) [ ! -e "$S/svc-dead" ] ;; *) exit 1 ;; esac'
+stub "$t/bin/tailscale" 'echo "{\"Peer\":{\"a\":{\"Tags\":[\"tag:x\"],\"DNSName\":\"svc.t.\"},\"b\":{\"DNSName\":\"h1.t.\"}}}"'
+# DNS: h2 holds the address, h1 is the backup and takes over while h2 is down; no-backup and two-holders break it.
+stub "$t/ab/tools/dns-hosts" 'if [ -e "$S/down.h2" ]; then echo "h1 holder"; echo "h2 down"; exit; fi; echo "h2 holder"
+[ -e "$S/backup-dies" ] && grep -q "unlock h1" "$S/calls" && { rm "$S/backup-dies"; touch "$S/no-backup"; }
+if [ -e "$S/two-holders" ]; then echo "h1 holder"; elif [ -e "$S/no-backup" ] || [ -e "$S/down.h1" ]; then echo "h1 not-ready"
+else echo "h1 ready"; fi; true'
 stub "$t/bin/sleep" 'exec /usr/bin/sleep 0.05'
 # herdr: one Claude agent per host (pane p1, /x/proj); a prompt makes it "working" for one status read, then idle.
 stub "$t/bin/herdr" 'h=$2; case $4 in
@@ -69,6 +75,16 @@ check "...waited for the HTCondor job on h1" '[[ $(cat "$t/s/cjobs" 2>/dev/null)
 check "...flags and state cleared" '[[ ! -e $t/s/flag.h1 && ! -e $t/home/.local/state/fleet-reboot && ! -e $t/ops/fleet-reboot-loops.tsv ]]'
 check "...no unknown remote command" '! calls UNKNOWN'
 
+check "...the DNS holder (h2) reboots only after h1 is back" '[[ $(grep -nE "^(reboot|unlock) " "$t/s/calls" | cut -d: -f2 | paste -sd,) == "reboot h1,unlock h1,reboot h2,unlock h2" ]] && grep -q "h1 took over the address" <<<"$out"'
+check "...the services that answered before answer again" 'grep -q "all 1 that answered before" <<<"$out"'
+
+for f in no-backup two-holders; do touch "$t/s/$f"; run h1 h2; rm "$t/s/$f"
+  check "DNS $f: stops before anything is paused or rebooted" '(( rc != 0 )) && grep -q "nothing was paused" <<<"$out" && ! calls prompt && ! calls "^reboot"'; done
+touch "$t/s/no-backup"; run h1; rm "$t/s/no-backup"
+check "without the holder in the list no backup is needed (rc $rc)" '(( rc == 0 )) && calls "reboot h1" && ! calls "reboot h2"'
+touch "$t/s/backup-dies"; run h1 h2; rm -f "$t/s/no-backup" "$t/s/backup-dies"
+check "the backup does not come back: the holder is not rebooted" 'calls "reboot h1" && ! calls "reboot h2" && grep -q "h2 NOT rebooted" <<<"$out"'
+
 touch "$t/s/byhand.h1"; run h1 h2
 check "a host unlocked by hand meanwhile is not unlocked again (rc $rc)" '(( rc == 0 )) && ! calls "unlock h1" && calls "unlock h2" && grep -q "h1 unlocked" <<<"$out"'
 check "every ssh gives up on a connection whose host went down" 'grep -q "^r() { ssh .*ServerAliveInterval=5 .*ServerAliveCountMax=3" "$src/tools/fleet-reboot"'
@@ -78,12 +94,13 @@ check "a bad boot image on h2 stops it before anything is paused or rebooted" '(
 
 # --resume: what a run that stopped after the reboot leaves behind; h1's startd still off, h3 still locked
 printf 'h1\tp1\t/x/proj\tsid\t/loop /work\nh3\tp1\t/x/other\tsid\t/loop /three\n' >"$t/ops/fleet-reboot-loops.tsv"
-printf 'h2\t2\n' >"$t/ops/fleet-reboot-gq.tsv"
+printf 'h2\t2\n' >"$t/ops/fleet-reboot-gq.tsv"; echo svc.t >"$t/ops/fleet-reboot-services.txt"; touch "$t/s/svc-dead"
 mkdir -p "$t/home/.local/state"; touch "$t/home/.local/state/fleet-reboot" "$t/s/flag.h1" "$t/s/flag.h2" "$t/s/condor-off.h1" "$t/s/down.h3"
 run --resume h1 h2 h3
 check "--resume finishes (rc $rc)" '(( rc == 0 )) && grep -q "fleet back up" <<<"$out"'
 check "...no reboot, no unlock, no pause" '! calls "^reboot " && ! calls "^unlock " && ! calls "Fleet reboot"'
 check "...keyrings, guest-quiet, loop resumed, HTCondor back on, Kuma off" 'calls "keyring h1" && calls "gq h2 guest-quiet on 2" && calls "prompt h1 p1 /loop /work" && calls "condor_on h1" && calls "kuma off"'
+check "...a service that no longer answers is named" 'grep -q "services: no answer: svc.t" <<<"$out"'
 check "...h3 (down) skipped, its loop named for by hand" 'grep -q "h3: not up" <<<"$out" && grep -q "by hand: /loop /three" <<<"$out" && ! calls "prompt h3"'
 check "...flags and state cleared" '[[ ! -e $t/s/flag.h1 && ! -e $t/s/flag.h2 && ! -e $t/home/.local/state/fleet-reboot && ! -e $t/ops/fleet-reboot-loops.tsv && ! -e $t/ops/fleet-reboot-gq.tsv ]]'
 check "...no unknown remote command" '! calls UNKNOWN'
