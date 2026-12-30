@@ -115,4 +115,4 @@ cursor-cli                           16c7c27cda6f5f018d4afca6473cbd631640596a   
 # Grok Build (`grok`, the `other` workbench; Ben: free Grok plan only). PKGBUILD read 2026-12-13: binary from x.ai/cli,
 # sha512 pinned; newest commit past the 3-day cooldown.
 grok-build                           69d0ffcde951e0e4ebb9a73594989747b83d2d2c   # only: beast-arch
-firefox-tridactyl-native-bin         597d063775643e449a540d3991a630fa560f43fe   # only: micro   # Tridactyl native host 0.5.0 (micro had it unlisted since 2026-10-03; fleet-health 2026-12-13); PKGBUILD read: prebuilt GitHub release binary + 2 text files, b2sums, no upstream signature
+firefox-tridactyl-native-bin         b9198fd8eb810b528e61805b76901826f98d9b6f   # only: micro   # Tridactyl native host 0.5.0 (micro had it unlisted since 2026-10-03; fleet-health 2026-12-13); PKGBUILD read: prebuilt GitHub release binary + 2 text files, b2sums, no upstream signature
