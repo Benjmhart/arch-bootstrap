@@ -43,12 +43,15 @@ outgoing_secrets() {   # REPO RANGE -> "file: what (n lines)", nothing when clea
   local diff; diff=$(git -C "$1" log -p --no-renames --format= "$2")
   if ! command -v gitleaks >/dev/null; then python3 "$scan" <<< "$diff"; return; fi
   python3 "$scan" --paths <<< "$diff"
-  local csv err; err=$(mktemp)
-  csv=$(gitleaks git --no-banner -l error --redact --exit-code 0 -f csv -r - --log-opts="$2" "$1" 2>"$err")
+  local json err; err=$(mktemp)
+  json=$(gitleaks git --no-banner -l error --redact --exit-code 0 -f json -r - --log-opts="$2" "$1" 2>"$err")
   if (( $? )) || [[ -s $err ]]; then echo "gitleaks failed (exit or error output), not pushed unscanned"; rm -f "$err"; return; fi
   rm -f "$err"
-  # ponytail: CSV split on commas; a file name with a comma reads wrong in the report (the hold still happens)
-  tail -n +2 <<< "$csv" | awk -F, 'NF { n[$3 ": gitleaks " $1]++ } END { for (k in n) print k " (" n[k] " line" (n[k] > 1 ? "s" : "") ")" }' | sort
+  # The fingerprint is what the repo's .gitleaksignore takes when a finding is a false alarm (resume-maker's Gmail
+  # thread ids held 196 commits; the CSV of before broke on multi-line commit messages, 2026-12-30).
+  python3 -c 'import json, sys
+for x in sorted({"%(File)s: gitleaks, line %(StartLine)s, if a false alarm add to .gitleaksignore: %(Fingerprint)s" % f for f in json.load(sys.stdin)}): print(x)' \
+    <<< "$json" 2>/dev/null || echo "gitleaks report unreadable, not pushed unscanned"
 }
 : > "$log"
 out "# repo-hygiene $host $(date -Is). PUSHED/HELD/DIVERGED/FAILED = acted on; SUGGEST = for a maintenance agent."
