@@ -63,3 +63,6 @@ xmonad
 pacmixer
 # Veloren (Ben 2026-12-25, try errand beb4: "remove it"); was on surfboard since 2026-12-05.
 veloren
+# Haruna and Endless Sky (Ben 2026-12-30, try errands 2c96 and 1888: "drop this for now"): mpv stays; saves stay in ~/.local/share.
+haruna
+endless-sky

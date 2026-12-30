@@ -90,7 +90,6 @@ mingw-w64-gcc        # only: beast-arch, surfboard, carbon   # trstn build:windo
 # machine that accepts ssh needs mpv and a logged-in desktop on :0 (verify reports the latter).
 mold                  # fast linker; each Rust/C project opts in itself (Ben 2026-12-05, station-maintenance fleet 66)
 mpv
-haruna                # video player on mpv with a transcript panel: every subtitle line beside the video, click to jump (Japanese study; Ben 2026-12-02)
 neovim
 networkmanager
 network-manager-applet
@@ -307,8 +306,6 @@ harper                # not: media-center
 # Vale (Ben 2026-12-05, station-maintenance fleet 59): a prose style checker with house rules (banned phrases, tone,
 # terms); Harper above checks grammar. Needs a .vale.ini per project to say which styles apply.
 vale                  # not: media-center
-# Endless Sky (Ben 2026-12-05, fleet 59): trade, fight and take missions in space. ~390 MB.
-endless-sky           # not: media-center
 # Hedgewars, Widelands (Ben 2026-12-05, station-maintenance fleet 59): turn-based artillery (Worms-style) and a Settlers
 # II-style economy game. Added to surfboard's Steam as non-Steam games by dotfiles games-shortcuts at each games start.
 hedgewars             # not: media-center

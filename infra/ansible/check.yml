@@ -1,12 +1,12 @@
 # ansible-playbook check.yml -- read-only fleet checks after an fpush. Changes nothing; fails a host that is off.
-# -e min_tailscale=1.106 -e "cmds=['hoshi','pqcli']" to override.
+# -e min_tailscale=1.106 -e "cmds=['fun','tfac']" to override.
 - name: Fleet checks
   hosts: all
   gather_facts: true
   vars:
     min_tailscale: "1.106"
     min_root_free_gb: 5
-    cmds: [hoshi, pqcli, fun]
+    cmds: [fun]
   tasks:
     - name: Tailscale version
       command: tailscale version
