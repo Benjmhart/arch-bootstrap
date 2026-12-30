@@ -6768,15 +6768,16 @@ IOWeight=25" "user.slice: I/O weight 25, castiron first" && c=1
   return 0
 }
 
-# castiron writes into VIDEO folders only (Ben 2026-12-17, castiron decide "16.6": subtitle fetch, story 16.6, puts .srt
-# next to the video). The sandbox opens every media root (the /srv/media mounts in fstab) and keeps the folders that
-# hold no video read-only: on seagate2/3 music is 770 ben:jellyfin and castiron is in jellyfin, so the sandbox is
-# their only guard. A new video collection needs nothing here; a new non-video folder name goes in ro_dirs.
-# Unix side: an ACL entry for castiron (plus a default one, so new subfolders inherit it) on every video folder.
-# Folders moved in with mv keep their own ACL, so each run adds it wherever it is missing (~900 folders, a few s).
+# castiron writes into video and music folders only (Ben 2026-12-17, castiron decide "16.6": subtitle fetch puts .srt
+# next to the video; Ben 2026-12-30, castiron decide "music names": album folder renames, story 1.45). The sandbox opens
+# every media root (the /srv/media mounts in fstab) and keeps the other folders read-only: castiron is in jellyfin, so
+# for those the sandbox is the only guard.
+# A new video collection needs nothing here; a new non-video folder name goes in ro_dirs.
+# Unix side: an ACL entry for castiron (plus a default one, so new subfolders inherit it) on each of those folders.
+# Folders moved in with mv keep their own ACL, so each run adds it wherever it is missing.
 # Returns 0 when the drop-in changed (castiron restarts to load it).
 castiron_media_write() {
-  local roots r top d rw="" ro="" ro_dirs="music audiobooks books ebooks Comics downloads _tosort lost+found" n changed=1
+  local roots r top d rw="" ro="" ro_dirs="audiobooks books ebooks Comics downloads _tosort lost+found" n changed=1
   roots=$(findmnt --fstab -rno TARGET | grep '^/srv/media/' || true)
   [[ -n $roots ]] || return 1
   for r in $roots; do
@@ -6788,18 +6789,19 @@ castiron_media_write() {
 "# Written by arch-bootstrap (castiron_media_write; castiron story 16.6). Edit bootstrap.sh, not this file.
 [Service]
 ReadWritePaths=${rw# }
-ReadOnlyPaths=${ro# }" "castiron sandbox: video folders writable, the rest read-only" || changed=0
+ReadOnlyPaths=${ro# }" "castiron sandbox: video and music folders writable, the rest read-only" || changed=0
   for r in $roots; do
-    mountpoint -q "$r" || { warn "castiron: $r is not mounted -- its video folders' ACLs not checked"; continue; }
+    mountpoint -q "$r" || { warn "castiron: $r is not mounted -- its folders' ACLs not checked"; continue; }
     local tops=() lacks='getfacl -pc "$1" 2>/dev/null | grep -q "^default:user:castiron:rwx"'
     for top in "$r"/*/; do
       top=${top%/}; [[ " $ro_dirs " == *" ${top##*/} "* ]] || tops+=("$top")
     done
     (( ${#tops[@]} )) || continue
-    n=$(find "${tops[@]}" -type d ! -exec sh -c "$lacks" _ {} \; -print | wc -l) || true
-    (( n )) || { ok "castiron may write in $r's ${#tops[@]} video folders"; continue; }
+    # counted in one batch (music alone is ~7000 folders); the one-by-one search below only runs when some lack it
+    n=$(( $(find "${tops[@]}" -type d -printf . | wc -c) - $(find "${tops[@]}" -type d -print0 | xargs -0 -r getfacl -pc 2>/dev/null | grep -c "^default:user:castiron:rwx") )) || true
+    (( n )) || { ok "castiron may write in $r's ${#tops[@]} video and music folders"; continue; }
     find "${tops[@]}" -type d ! -exec sh -c "$lacks" _ {} \; -print0 | run sudo xargs -0 -r setfacl -m u:castiron:rwx,d:u:castiron:rwx \
-      && did "castiron may write in $r's video folders ($n folders given the ACL)" || warn "castiron: ACL on $r's video folders failed"
+      && did "castiron may write in $r's video and music folders ($n folders given the ACL)" || warn "castiron: ACL on $r's folders failed"
   done
   return $(( ! changed ))
 }
