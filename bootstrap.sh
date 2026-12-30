@@ -6213,13 +6213,19 @@ WantedBy=multi-user.target" "lid-suspend unit"; then
 # tlp-pd answers power-profile requests over D-Bus, so ~/bin/battery-saver (dotfiles) switches to TLP's power-saver
 # profile as the user, without sudo. The power-saver profile is tightened here: no turbo, the CPU capped at half
 # speed, energy preference "power". TLP wants systemd-rfkill masked (it keeps radio state itself). The lean profile's
-# AC/battery governor rule stays: TLP is not told to set a governor.
+# AC/battery governor rule stays: TLP is not told to set a governor. Each _ON_SAV value TLP has no default for needs its
+# _ON_PRF and _ON_BAL too (carbon ran at half speed from 2026-12-27 to 12-30, after one battery-saver on and off).
 setup_tlp() {
   have tlp || return 0
   put_etc_file /etc/tlp.d/50-arch-bootstrap.conf "# Written by arch-bootstrap (setup_tlp). Edit bootstrap.sh, not this file.
 # The power-saver profile (tlpctl / ~/bin/battery-saver): no turbo, at most half speed, prefer power.
 CPU_BOOST_ON_SAV=0
 CPU_MAX_PERF_ON_SAV=50
+# TLP has no default for these two and leaves an unset one alone: without them the limits outlive power-saver.
+CPU_BOOST_ON_PRF=1
+CPU_BOOST_ON_BAL=1
+CPU_MAX_PERF_ON_PRF=100
+CPU_MAX_PERF_ON_BAL=100
 CPU_ENERGY_PERF_POLICY_ON_SAV=power
 PLATFORM_PROFILE_ON_SAV=low-power
 WIFI_PWR_ON_SAV=on" "TLP power-saver profile" && { systemctl is-active --quiet tlp.service && run sudo tlp start >/dev/null; }
