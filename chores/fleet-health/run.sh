@@ -4,7 +4,8 @@
 # logs the other chores keep there (cpu-temp, tailnet-paths). PROBLEM and NEWS lines are what count: when their set
 # differs from the last report's, exit 75 so chore-run notifies and flag 🔖 the fleet-control agent; otherwise quiet.
 #
-#   PROBLEM  unreachable, failed units (system or user), a filesystem >= 90 %, CPU >= 85 C in the last day, kernel
+#   PROBLEM  unreachable, failed units (system or user), a filesystem >= 90 % (not /srv/media/*: Ben keeps those full,
+#            decisions.md 2026-12-22; their disk faults still show through smartd), CPU >= 85 C in the last day, kernel
 #            memory errors (EDAC/MCE) in the last day, the last fpush apply rc != 0
 #   NOTE     reboot pending (running kernel's modules gone), the last fpush's age, journal errors in the last day,
 #            tailnet address moves yesterday
@@ -57,7 +58,7 @@ for u in '' --user; do
   echo "failed-$([ -n "$u" ] && echo user || echo system) $(systemctl $u --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | while read -r n; do
     printf '%s(%s) ' "$n" "$(date -d "$(systemctl $u show -p StateChangeTimestamp --value "$n")" '+%m-%d %H:%M' 2>/dev/null)"; done)"
 done
-df -P -x tmpfs -x devtmpfs -x efivarfs -x squashfs -x overlay 2>/dev/null | awk 'NR>1 {sub("%","",$5); if ($5+0 >= 90) print "disk-full " $6 " " $5 "%"}'
+df -P -x tmpfs -x devtmpfs -x efivarfs -x squashfs -x overlay 2>/dev/null | awk 'NR>1 && $6 !~ "^/srv/media/" {sub("%","",$5); if ($5+0 >= 90) print "disk-full " $6 " " $5 "%"}'
 # Headroom for the next fpush, a day before it is a hold (fleet 39, 2026-12-16: full disks failed or held 6 fpushes in
 # two weeks): pre-flight holds a machine under 5G free on / or 1G btrfs unallocated (tools/fleet PRE_HOST).
 echo "root-free $(df -BG --output=avail / | tail -1 | tr -dc 0-9)"

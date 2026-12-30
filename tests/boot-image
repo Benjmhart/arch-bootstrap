@@ -28,4 +28,15 @@ list 7.3.9-arch1-1/kernel/drivers/md/dm-{mod,crypt}.ko.zst
 check "an image with another kernel's modules is refused" '! dracut_ok x 7.3.10-arch1-1'
 list 7.3.10-arch1-1/kernel/drivers/md/dm-crypt.ko.zst
 check "an image without dm-mod is refused" '! dracut_ok x 7.3.10-arch1-1'
+
+# fleet-reboot's gate, the whole function against a stub /boot (dracut_ok above is the one it takes from bootstrap.sh)
+eval "$(sed -n '/^boot_check() {/,/^  echo "boot image right/p' "$(dirname "$b")/tools/fleet-reboot" | sed "s#/boot/#$t/boot/#g")"
+REMOTE_UNLOCK_ON=1; mkdir "$t/boot"; kern=$t/m/7.3.10-arch1-1/vmlinuz; echo k10 | tee "$kern" >"$t/boot/vmlinuz-linux"
+pacman() { printf '%s\n' "$t/m/" "$kern"; }
+rc=$(boot_check >/dev/null; echo $?); check "gate: no readable image ends 2" '(( rc == 2 ))'
+touch "$t/boot/initramfs-linux.img"
+list 7.3.10-arch1-1/kernel/drivers/md/dm-{mod,crypt}.ko.zst
+check "gate: an image without the remote unlock is refused" '! boot_check >/dev/null'
+echo usr/bin/unlock-prompt >>"$t/list"; check "gate: a good image passes" 'boot_check >/dev/null'
+echo k9 >"$t/boot/vmlinuz-linux"; check "gate: an old kernel in /boot is refused" '! boot_check >/dev/null'
 echo "$pass passed, $fail failed"; (( fail == 0 ))

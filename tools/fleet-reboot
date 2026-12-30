@@ -120,6 +120,25 @@ for h in "${HOSTS[@]}"; do
 done
 (( DRY )) || login_ok || fail "no login password"   # checked now (no lockout): sudo for CI, the keyrings after boot
 
+step "boot images: each holds its installed kernel's disk modules (micro 2026-12-27: 7.3.10's held 7.3.9's, no unlock)"
+# bootstrap.sh's own dracut_ok, so there is one definition of a good image. REMOTE_UNLOCK_ON: the unlocks come from here.
+eval "$(sed -n '/^  dracut_ok() {/,/; }; }$/p' "$here/../bootstrap.sh")"
+declare -F dracut_ok >/dev/null || fail "no dracut_ok in $here/../bootstrap.sh"
+boot_check() { local k v i=/boot/initramfs-linux.img; k=$(pacman -Qlq linux | grep -m1 '/vmlinuz$'); v=${k%/vmlinuz}; v=${v##*/}
+  [[ -r $i ]] || { echo "$i is missing or needs root"; return 2; }
+  cmp -s "$k" /boot/vmlinuz-linux || { echo "/boot/vmlinuz-linux is not the installed kernel $v"; return 1; }
+  dracut_ok "$i" "$v" || { echo "$i lacks what unlocks the disk under $v"; return 1; }
+  echo "boot image right for $v"; }
+BOOTFN="REMOTE_UNLOCK_ON=1; sudo() { \"\$@\"; }; $(declare -f dracut_ok boot_check); boot_check"   # already root, or a dry run without it
+bad=""
+for h in "${HOSTS[@]}"; do c="bash -c $(printf '%q' "$BOOTFN")"
+  if (( DRY )); then out=$(r "$h" "$c" 2>/dev/null); rc=$?
+    (( rc == 2 )) && { note "$h: $out (the real run reads it with the login password)"; continue; }
+  else out=$(printf '%s\n' "${_SECRET[login]}" | r "$h" "sudo -S -p '' $c" 2>&1); rc=$?; fi
+  if (( rc == 0 )); then ok "$h: $out"; else attn "$h: ${out:-no answer}"; bad+="$h "; fi
+done
+[[ -z $bad ]] || fail "boot images: ${bad}would not come back; nothing was paused or rebooted. There: bootstrap.sh --only services; or name only the other hosts"
+
 step "Nomad: what this reboot takes down (servers: a leader needs 2 of 3; services: they stop until their host is back)"
 SECRETS=${FLEET_SECRETS:-${SECRETS_DIR:-$HOME/secrets}}
 nq() { local s; for s in $(sed -n 's/^NOMAD_SERVERS="\(.*\)".*/\1/p' "$SECRETS/arch-bootstrap/bootstrap.conf" 2>/dev/null); do
