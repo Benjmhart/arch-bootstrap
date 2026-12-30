@@ -19,6 +19,7 @@ def tree(name, word, extra=None):
     files = {"Cargo.toml": '[package]\nname="toy"\nversion="0.1.0"\nedition="2021"\n',
              "src/lib.rs": f'pub fn w() -> &\'static str {{ "{word}" }}\n#[test] fn t() {{ println!("lib={{}}", w()) }}\n', **(extra or {})}
     for f, s in files.items():
+        os.makedirs(os.path.dirname(f"{d}/{f}"), exist_ok=True)
         open(f"{d}/{f}", "w").write(s); os.utime(f"{d}/{f}", (OLD, OLD))
     return d
 def cargo(d, slot="target"):
@@ -61,11 +62,11 @@ me = pwd.getpwuid(os.getuid()); m_home = f"{t}/home"; os.makedirs(m_home)
 for x in (".cargo", ".rustup"):
     if os.path.isdir(f"{me.pw_dir}/{x}"): os.symlink(f"{me.pw_dir}/{x}", f"{m_home}/{x}")
 pwd.getpwuid = lambda u: types.SimpleNamespace(pw_name=me.pw_name, pw_dir=m_home)
-def start(name, word):
-    src = tree(f"src-{name}", word); d = f"{t}/scratch-{name}"; os.makedirs(d)
+def start(name, word, cmd=None, extra=None):
+    src = tree(f"src-{name}", word, extra); d = f"{t}/scratch-{name}"; os.makedirs(d)
     subprocess.run(["tar", "-czf", f"{d}/toy.tgz", "-C", src, "."], check=True)
     # built, then held until the other job has built too: cargo's lock is gone by now, only the test run is left
-    open(f"{d}/cmd.sh", "w").write(f'cargo test --offline --lib --no-run && touch {t}/built-{name} && for i in $(seq 200); do '
+    open(f"{d}/cmd.sh", "w").write(cmd or f'cargo test --offline --lib --no-run && touch {t}/built-{name} && for i in $(seq 200); do '
         f'[ -e {t}/built-a2 ] && [ -e {t}/built-b2 ] && break; sleep .1; done; "$(find $CARGO_TARGET_DIR/debug/deps -name "toy-*" -type f -perm -u+x)" --nocapture\n')
     pid = os.fork()
     if pid: return pid, d
@@ -78,5 +79,12 @@ got = {}
 for n, (pid, d) in runs.items():
     os.waitpid(pid, 0); o = open(f"{d}/out").read(); got[n] = re.findall(r"lib=(\w+)", o)
 check("two whole jobs at once, one repo name: each runs its own tests", got == {"a2": ["alpha"], "b2": ["beta"]}, got, o[-600:])
+# a job reuses the last one's binaries: a path compiled in (env!("CARGO_MANIFEST_DIR")) must still be there (castiron, 2026-12-30)
+env_test = {"tests/m.rs": '#[test] fn m() { println!("file={}", std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml").exists()) }\n'}
+for n in ("m1", "m2"):
+    pid, d = start(n, "gamma", "cargo test --offline --test m -- --nocapture\n", env_test)
+    os.waitpid(pid, 0); o = open(f"{d}/out").read(); shutil.rmtree(d)   # HTCondor deletes a finished job's scratch dir
+    check(f"{n}: a compiled-in source path exists", "file=true" in o, o[-600:])
+check("m2 reused m1's build", "Compiling" not in o, o[-600:])
 sys.exit(1 if fail else 0)
 P
