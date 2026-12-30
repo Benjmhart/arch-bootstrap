@@ -121,10 +121,11 @@ if [[ $mode == undo ]]; then
       (( ${#ids[@]} == 1 )) || fail "${#ids[@]} new tailnet devices are called $hn: on $H run 'sudo tailscale up' and sign in, then again: fleet cut --undo $H"
       id=${ids[0]}
       tsq POST "device/$id/ip" --data-binary "{\"ipv4\":\"$IP\"}" >/dev/null && ok "tailnet: $H has its old address $IP again" || miss tailnet "could not give $H its address $IP back"
-      nm=$(jq -r '.name | split(".")[0]' "$REC")
-      tsq POST "device/$id/name" --data-binary "{\"name\":\"$nm\"}" >/dev/null && ok "tailnet: named $nm" || miss tailnet "could not name it $nm"
-      [[ $(jq -r '.keyExpiryDisabled // false' "$REC") != true ]] || tsq POST "device/$id/key" --data-binary '{"keyExpiryDisabled":true}' >/dev/null || miss tailnet "key expiry is on again for $H"
     fi
+    # Also when it came back at its old address by itself: it is a new device, called surfboard-1, its key expiring (2026-12-30)
+    nm=$(jq -r '.name | split(".")[0]' "$REC")
+    tsq POST "device/$id/name" --data-binary "{\"name\":\"$nm\"}" >/dev/null && ok "tailnet: named $nm" || miss tailnet "could not name it $nm"
+    [[ $(jq -r '.keyExpiryDisabled // false' "$REC") != true ]] || tsq POST "device/$id/key" --data-binary '{"keyExpiryDisabled":true}' >/dev/null || miss tailnet "key expiry is on again for $H"
   fi
   if find_node; then
     [[ -z $NODE ]] && note "nomad: no node $H" || { eligibility eligible && ok "nomad: $H takes work again" || miss nomad "$H is still ineligible"; }

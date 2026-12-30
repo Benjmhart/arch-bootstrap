@@ -93,6 +93,12 @@ check "it signed in again under a new address: said, not \"already out\""  '(( r
 mv "$t/d2" "$t/devices"; out=$(cut --undo h1 2>&1); rc=$?
 check "undo: old address, name and key expiry, Nomad, ssh, hold"  '(( rc == 0 )) && grep -q "POST .*device/D9/ip {\"ipv4\":\"100.1.1.1\"}" "$t/calls" && grep -q "device/D9/name {\"name\":\"h1-1\"}" "$t/calls" && grep -q "device/D9/key" "$t/calls" && [[ $(cat "$t/elig") == eligible && ! -e $t/st/cut-hold ]] && grep -q "revoke --undo h1" "$t/fleet.calls"'
 
+# surfboard, 2026-12-30: signed in again, Tailscale gave the new device the old address by itself
+reset; cut h1 >/dev/null 2>&1; : > "$t/calls"
+jq -c '.devices += [{"id":"D9","name":"h1.ts.test","hostname":"h1","addresses":["100.1.1.1"],"created":"2999-01-01T00:00:00Z"}]' "$t/devices" > "$t/d2"; mv "$t/d2" "$t/devices"
+out=$(cut --undo h1 2>&1); rc=$?
+check "undo, already at its old address: name and key expiry restored too"  '(( rc == 0 )) && ! grep -q "D9/ip" "$t/calls" && grep -q "device/D9/name {\"name\":\"h1-1\"}" "$t/calls" && grep -q "device/D9/key" "$t/calls"'
+
 reset; touch "$t/nodelete" "$t/nonomad" "$t/h3off"; out=$(cut h1 2>&1); rc=$?
 check "every failure said, later steps still run"  '(( rc == 1 )) && grep -q "remove it NOW" <<<"$out" && grep -q "nomad: not reached" <<<"$out" && grep -q "h2 refuses" <<<"$out" && grep -q "ssh on h3: not revoked" <<<"$out" && grep -q "NOT DONE: tailnet,nomad,ssh on h3" <<<"$out" && [[ -s $t/st/cut-hold ]] && grep -q "GitHub key" <<<"$out"'
 
