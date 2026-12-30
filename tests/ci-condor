@@ -76,6 +76,27 @@ check("prune: offline and idle twice: removed", (offline(False), offline(False))
 m.GONE.clear()
 check("prune: offline but busy is left alone", (offline(True), offline(True)) == ([], []))
 m.GONE.clear()
+# online and idle: at once when nothing is queued; while a job is queued, at the second prune in a row (castiron 24646, 2026-12-30)
+def waiting(want, busy=False, refuse=False):
+    calls.clear()
+    def g(p, method=None, **kw):
+        if method == "DELETE":
+            if refuse: raise RuntimeError("422: runner is running a job")
+            calls.append(["DELETE", p]); return
+        return {"runners": [{"name": "condor-hung", "id": 1, "status": "online", "busy": busy, "labels": [{"name": l} for l in plain]}]}
+    m.gh = g
+    try: m.prune("r", plain, [hung, idle], want)
+    except RuntimeError: pass
+    return [c[0] for c in calls]
+gone = ["DELETE", "condor_rm"]
+check("prune: idle, nothing queued: removed at once", waiting(0) == gone)
+m.IDLE.clear()
+check("prune: idle with a job queued: removed the second time", (waiting(1), waiting(1)) == ([], gone))
+m.IDLE.clear()
+check("prune: busy in between starts over", (waiting(1), waiting(1, busy=True), waiting(1)) == ([], [], []))
+m.IDLE.clear()
+check("prune: GitHub refuses the delete (just took a job): job left alone", (waiting(1), waiting(1, refuse=True)) == ([], []))
+m.IDLE.clear(); m.GONE.clear()
 # ci-runner-job and ci-gitlab-job find ci-sandbox beside their own $0: a copied executable (HTCondor's default) runs from
 # scratch as condor_exec.exe and every CI job exits 127 (2026-12-18, 4b6f9d4).
 check("jobs run in place (transfer_executable = false)", '"transfer_executable = false"' in open(sys.argv[1]).read())

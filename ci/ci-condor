@@ -26,6 +26,7 @@ SPOOL = os.environ.get("CI_CONDOR_SPOOL", os.path.expanduser("~/ci-condor"))
 POLL, DRY = 20, "--dry-run" in sys.argv
 CPUS = {}    # (repo, labels) -> its CONF line's cpus=N: a bigger share under contention (cgroup cpu.weight follows request_cpus)
 GONE = {}    # (repo, labels) -> running jobs whose runner GitHub did not list, or listed offline and idle, at the last prune
+IDLE = {}    # (repo, labels) -> running jobs whose runner GitHub listed online and idle at the last prune
 MEM = {}     # (repo, labels) -> ci_mem's last good answer
 CLOUD = {}   # (repo, labels) -> its CONF line says `cloud`: a cloud node (az1) may run it (condor/setup.sh START)
 GL_TOKEN = os.environ.get("CI_CONDOR_GITLAB_TOKEN", "/etc/ci-condor/gitlab-token")
@@ -218,9 +219,11 @@ def prune(repo, labels, jobs, want):
     And remove a job running > 5 min whose runner GitHub does not list at two prunes in a row (~5 min apart): GitHub drops a
     one-job runner when its job ends or is cancelled, and a hung one held castiron's only CI slot 45 min (20416, 2026-12-26).
     A runner listed as offline and not busy counts as not listed: it lost GitHub before it took a job and never came back
-    (nihongo-smash 23574 held surfboard's 8 CPUs and the repo's only slot for 110 min, 2026-12-29)."""
+    (nihongo-smash 23574 held surfboard's 8 CPUs and the repo's only slot for 110 min, 2026-12-29).
+    While a job is queued, an online idle runner goes only at two prunes in a row: GitHub gave castiron's 24646 no job and
+    it held the repo's one slot (2026-12-30). The next poll submits a new one."""
     ours = {r for _, _, r, _ in jobs}
-    stuck = {r: j for j, st, r, t in jobs if st == 2 and t and time.time() - t > 300} if want <= 0 else {}
+    stuck = {r: j for j, st, r, t in jobs if st == 2 and t and time.time() - t > 300}
     runners = gh(f"/repos/{repo}/actions/runners?per_page=100")["runners"]
     key, listed = (repo, ",".join(labels)), {r["name"] for r in runners if r["status"] == "online" or r["busy"]}
     gone = {j for j, st, r, t in jobs if st == 2 and t and time.time() - t > 300 and r not in listed} if len(runners) < 100 else set()
@@ -230,15 +233,20 @@ def prune(repo, labels, jobs, want):
         subprocess.run(["condor_rm", j], capture_output=True)
         print(f"{repo}: removed {j}: GitHub lists no live runner for it", flush=True)
     GONE[key] = gone
+    idle = {stuck[r["name"]] for r in runners if r["name"] in stuck and r["status"] == "online" and not r["busy"]}
+    seen, IDLE[key] = IDLE.get(key, set()), idle
     for r in runners:
         if not same_labels([l["name"] for l in r["labels"]], labels):
             continue
-        if r["name"] in stuck and r["status"] == "online" and not r["busy"]:
+        if stuck.get(r["name"]) in idle:
+            if want > 0 and stuck[r["name"]] not in seen:
+                continue
             if DRY:
                 print(f"would remove stuck runner {r['name']} ({stuck[r['name']]}, {repo})"); continue
-            subprocess.run(["condor_rm", stuck[r["name"]]], capture_output=True)
+            # GitHub first: it refuses to delete a runner that has just taken a job, and that error leaves the job alone
             gh(f"/repos/{repo}/actions/runners/{r['id']}", method="DELETE")
-            print(f"{repo}: removed stuck runner {r['name']} ({stuck[r['name']]}): online, idle, nothing queued", flush=True)
+            subprocess.run(["condor_rm", stuck[r["name"]]], capture_output=True)
+            print(f"{repo}: removed stuck runner {r['name']} ({stuck[r['name']]}): online, idle, {max(want, 0)} queued", flush=True)
             continue
         if r["name"].startswith("condor-") and r["status"] == "offline" and r["name"] not in ours:
             if DRY:
