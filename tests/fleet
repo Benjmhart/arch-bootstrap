@@ -627,11 +627,12 @@ printf 'echo x | sudo tee /etc/nomad.d/nomad.hcl\n' > "$O/h1-nomad-tls-20261210.
 printf 'install ca.pem /etc/nomad.d/tls/ca.pem\n' > "$O/h1-tls-ran-20261210.sh"; echo done > "$O/h1-tls-ran-20261210.log"   # ran after the apply
 printf 'did wrote /etc/nomad.d/nomad.hcl\n' > "$O/h1-old-20261201.log"; touch -d "-2 hours" "$O/h1-old-20261201.log"      # ran before it
 printf 'sudo tee /etc/other.conf\n' > "$O/h1-unrelated-20261210.sh"                                   # nothing bootstrap writes
+printf '  # /etc/nomad.d/nomad.hcl drops it, so:\nnft insert rule x\n' > "$O/h1-comment-20261228.sh"              # names it in a comment only
 printf 'did wrote /etc/nomad.d/nomad.hcl\n' > "$O/h1-tls-ran-20261210.rehearse.log"                    # an agent's rehearsal
 out=$(fleet preflight 2>&1); rc=$?
 check "pre-flight: a waiting \$OPS script writing a managed /etc path: warned, named"  '[[ $rc == [02] ]] && grep -q "ATTENTION: h1: \$OPS/h1-nomad-tls-20261210.sh (waiting for Ben) touches what bootstrap.sh writes: /etc/nomad.d/nomad.hcl" <<<"$out"'
 check "...one run since the last apply, under a managed dir: warned"  'grep -q "h1-tls-ran-20261210.sh (ran .*, after this machine.s last apply) .*: /etc/nomad.d/tls/ca.pem" <<<"$out"'
-check "...run before the last apply, unrelated, rehearsal: silent"  '! grep -qE "h1-old|h1-unrelated|rehearse" <<<"$out" && [[ $(grep -c "touches what bootstrap.sh writes" <<<"$out") == 2 ]]'
+check "...run before the last apply, unrelated, comment only, rehearsal: silent"  '! grep -qE "h1-old|h1-unrelated|h1-comment|rehearse" <<<"$out" && [[ $(grep -c "touches what bootstrap.sh writes" <<<"$out") == 2 ]]'
 rm -rf "$O"
 
 # ================= a fresh pre-flight GO on exactly these heads is not run again after the review (fleet 39, 2026-12-18)

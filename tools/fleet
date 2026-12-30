@@ -1179,7 +1179,7 @@ while read -r r blob p; do
 done'
 # PRE_OPS: Ben's root scripts in $OPS that this push may undo, one line each "<name> <state> <tokens>": waiting (a .sh, no
 # .log yet) or run since this machine's last apply (.log newer than fleet/applied); tokens = the /etc paths and setup_*
-# names in the script and its log (a script deleted once read leaves only its log). 2026-12-10: Ben ran
+# names in the script, comment lines left out, and its log (a script deleted once read leaves only its log). 2026-12-10: Ben ran
 # beast-arch-nomad-tls-20261210.sh (TLS into /etc/nomad.d/nomad.hcl on 4 machines) at 09:21; the 09:22 fpush wrote
 # origin's setup_nomad (no TLS) back on 3. Rehearsal and dry-run logs are skipped.
 PRE_OPS='cd ~/.local/state/ops 2>/dev/null || exit 0; a=~/.local/state/fleet/applied
@@ -1188,7 +1188,7 @@ for b in $(ls -- *.sh *.log 2>/dev/null | sed -E "s/\.(sh|log)$//" | sort -u); d
   if [[ -f $b.sh && ! -f $b.log ]]; then s=waiting
   elif [[ -f $b.log && -f $a && $b.log -nt $a ]]; then s=ran-$(date -r "$b.log" +%m-%d_%H:%M)
   else continue; fi
-  echo "$b $s $(cat -- "$b.sh" "$b.log" 2>/dev/null | grep -aoE "/etc/[A-Za-z0-9._@/+-]+|setup_[a-z0-9_]+" | sed "s/\.$//" | sort -u | tr "\n" " ")"
+  echo "$b $s $({ grep -av "^[[:space:]]*#" "$b.sh"; cat "$b.log"; } 2>/dev/null | grep -aoE "/etc/[A-Za-z0-9._@/+-]+|setup_[a-z0-9_]+" | sed "s/\.$//" | sort -u | tr "\n" " ")"
 done'
 # ops_overlap <managed> <tokens...>: the tokens bootstrap.sh also writes (an exact path or function, or a path under a
 # directory it names). ponytail: text match, so a script that only READS a managed path warns too; warn, never hold.

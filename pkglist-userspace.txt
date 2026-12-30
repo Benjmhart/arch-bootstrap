@@ -372,7 +372,7 @@ ananicy-cpp           # compilers, linkers and Docker at low priority: the deskt
 # (/dev/video10, install_system_dropins) via dotfiles bin/webcam. DKMS builds the module for both kernels.
 gphoto2               # only: beast-arch
 v4l2loopback-dkms     # only: beast-arch
-linux-lts-headers     # only: beast-arch
+linux-lts-headers     # only: beast-arch,micro,surfboard   # DKMS modules on the spare kernel (Wi-Fi on micro, Nvidia on surfboard)
 # Installed by hand, adopted by fleet 81 (Ben 2026-12-12: "nothing but packages defined by bootstrap, or by project
 # specific build dependencies"; each checked for a user before it was kept):
 strace                # only: beast-arch   # dotfiles herdr-lag-watch
