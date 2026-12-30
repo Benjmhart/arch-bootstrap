@@ -7060,8 +7060,10 @@ RestartSec=10' "adguardhome: after tailscaled, restart on failure" && run sudo s
 # (seeded alike; UI changes stay on one host). A DNS probe and a config sync if either bites.
 # Adverts go by unicast between DNS_VIP_HOSTS (2026-12-29, station-maintenance surfboard 14): wifi sends multicast without
 # retries, and after a 04:00 reconnect surfboard missed most of them and took the address ~600 times an hour. The LAN
-# addresses are DHCP but have not moved since 2026-12-01; a host whose address is not in the list stays on multicast.
-DNS_VIP_HOSTS="${DNS_VIP_HOSTS:-192.168.1.90 192.168.1.88}"   # media-center, surfboard
+# addresses are DHCP but have not moved since 2026-12-01. A host not in the list gets no keepalived: it hears no advert and
+# takes the address beside the real holder (beast-arch, left out at first: two holders 2026-12-29 21:44 to 12-30, and the
+# containers on it had no DNS after a reboot).
+DNS_VIP_HOSTS="${DNS_VIP_HOSTS:-192.168.1.90 192.168.1.74 192.168.1.88}"   # media-center, beast-arch, surfboard
 setup_dns_vip() {
   [[ -n ${DNS_VIP_PRIORITY:-} && -n ${DNS_VIP:-} ]] || return 0
   pacman -Qq keepalived adguardhome >/dev/null 2>&1 || { warn "dns: keepalived or adguardhome not installed (pkglist-profile-dns.txt)"; return 0; }
@@ -7072,7 +7074,11 @@ setup_dns_vip() {
     if ip -4 -o addr show dev "$dev" | grep -qF " $h/"; then lan=$h; else peers+="    $h"$'\n'; fi
   done
   if [[ -n $lan && -n $peers ]]; then unicast=$'\n'"  unicast_src_ip $lan"$'\n'"  unicast_peer {"$'\n'"$peers  }"
-  else warn "dns: this host's address on $dev is not in DNS_VIP_HOSTS ($DNS_VIP_HOSTS): keepalived stays on multicast"; fi
+  else
+    warn "dns: this host's address on $dev is not in DNS_VIP_HOSTS ($DNS_VIP_HOSTS): keepalived off, or two hosts hold $DNS_VIP"
+    run sudo systemctl disable --now keepalived
+    return 0
+  fi
   put_etc_file /etc/sysctl.d/60-dns-vip.conf '# Written by arch-bootstrap (setup_dns_vip): AdGuard Home binds DNS_VIP before keepalived brings it here.
 net.ipv4.ip_nonlocal_bind = 1' "dns: nonlocal bind for DNS_VIP" && run sudo sysctl -q -p /etc/sysctl.d/60-dns-vip.conf
   put_etc_file /etc/keepalived/keepalived.conf "# Written by arch-bootstrap (setup_dns_vip). Edit bootstrap.sh / bootstrap.conf, not this file.

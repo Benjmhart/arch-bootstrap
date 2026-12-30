@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# tests/dns-vip: setup_dns_vip writes unicast peers on both holders, multicast elsewhere, and keepalived accepts the file.
+# tests/dns-vip: setup_dns_vip writes unicast peers on all three holders, no keepalived elsewhere, and keepalived accepts the file.
 cd "$(dirname "$0")/.." || exit 1
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; bad=0
 eval "$(sed -n '/^DNS_VIP_HOSTS=/p; /^setup_dns_vip() {/,/^configure_ananicy() {/{/^configure_ananicy/!p}' bootstrap.sh)" || exit 1
-pacman() { :; }; systemctl() { :; }; sudo() { :; }; run() { :; }; ok() { :; }; did() { :; }; warn() { echo "$*" >>"$t/warn"; }
+pacman() { :; }; systemctl() { :; }; sudo() { :; }; run() { echo "$*" >>"$t/run"; }; ok() { :; }; did() { :; }; warn() { echo "$*" >>"$t/warn"; }
 put_etc_file() { [[ $1 != */keepalived.conf ]] || printf '%s\n' "$2" >"$t/conf"; return 1; }
 ip() { case $* in "route show default") echo "default via 192.168.1.254 dev lo" ;; *) echo "3: lo    inet $me/24 brd x" ;; esac; }
 DNS_VIP=192.168.1.53
 check() { if eval "$2"; then echo "pass  $1"; else echo "FAIL  $1"; bad=1; fi; }
-for pair in "192.168.1.90 192.168.1.88 150" "192.168.1.88 192.168.1.90 50"; do
+for pair in "192.168.1.90 192.168.1.74,192.168.1.88 150" "192.168.1.74 192.168.1.90,192.168.1.88 100" "192.168.1.88 192.168.1.90,192.168.1.74 50"; do
   read -r me peer DNS_VIP_PRIORITY <<<"$pair"; : >"$t/warn"; setup_dns_vip
-  check "$me: unicast from itself to $peer only" 'grep -qx "  unicast_src_ip $me" "$t/conf" && [[ $(sed -n "/unicast_peer {/,/}/p" "$t/conf" | grep -c 192) == 1 ]] && grep -qx "    $peer" "$t/conf" && [[ ! -s $t/warn ]]'
+  check "$me: unicast from itself to $peer only" 'grep -qx "  unicast_src_ip $me" "$t/conf" && [[ $(sed -n "/unicast_peer {/,/}/p" "$t/conf" | grep -c 192) == 2 ]] && grep -qx "    ${peer%,*}" "$t/conf" && grep -qx "    ${peer#*,}" "$t/conf" && [[ ! -s $t/warn ]]'
   if type -P keepalived >/dev/null; then check "$me: keepalived accepts it" '[[ -s $t/conf ]] && { keepalived -t -f "$t/conf" >"$t/out" 2>&1 || ! grep -v "Permission\|permitted\|SECURITY" "$t/out" | grep -qi "unknown\|invalid\|error"; }'; cat "$t/out"; fi
   cp "$t/conf" "${OUT:-$t}/keepalived-$me.conf"
 done
-me=192.168.1.20 DNS_VIP_PRIORITY=10; setup_dns_vip
-check "another address: multicast, and a warning" '! grep -q unicast "$t/conf" && [[ -s $t/warn ]]'
+me=192.168.1.20 DNS_VIP_PRIORITY=10; rm -f "$t/conf" "$t/run"; : >"$t/warn"; setup_dns_vip
+check "another address: no config, keepalived off, and a warning" '[[ ! -e $t/conf && -s $t/warn ]] && grep -q "disable --now keepalived" "$t/run"'
 exit $bad
