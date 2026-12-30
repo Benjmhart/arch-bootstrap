@@ -249,7 +249,7 @@ with_secret() {
     (( rc != 3 )) && return $rc
     i=$((i + 1))
     if (( tries && i >= tries )); then attn "${SECRET_NAMES[$n]%% (*} refused $i time(s): stopping (its limit, to stay clear of a lockout)"; return 3; fi
-    attn "that ${SECRET_NAMES[$n]%% (*} was not accepted: try again (empty to give up)"
+    printf '%s!!   %s%s\n' "$_Y" "that ${SECRET_NAMES[$n]%% (*} was not accepted: try again (empty to give up)" "$_0"   # not attn: a typo retried ok is no ATTENTION at the end
     ask_secret "$n" again
   done
 }
