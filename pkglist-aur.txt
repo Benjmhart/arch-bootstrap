@@ -12,10 +12,10 @@ bemoji                               90ed093966261043a7b0045b8fc0c8f339013e61
 cbonsai                              6a643ecb56b91b3ef5f54f4fbfd69c9745b8437c   # rice-show toy (Ben 2026-11-12); PKGBUILD read: upstream archive + sha256
 dracula-gtk-theme                    3f4c6f263e23a97a63e5be911474541053946456
 eww                                  756d212e04e2909b7408f33a8fee16e186d38aa5   # only: micro,beast-arch,carbon,media-center   # the dashboard (fleet 28, Ben 2026-11-14); PKGBUILD read: signed upstream commit (validpgpkeys, verified) + b2sums
-espanso-x11                          f66257bbb59116dea6d002ab486be930c06c6d19 espanso
+espanso-x11                          f60d96cbf4b9e8037f5128605685baa155c0c009 espanso
 google-chrome                        d1468938c8e16b17e8cdd048a08e584a6c93c299   # not: media-center
 google-cloud-cli                     bc1fadc9de32d2f5f21dd94df021e85970542170   # only: beast-arch   # gcloud for the GCP credits (fleet 82, Ben 2026-12-13 "get it on the bootstrap"); PKGBUILD read: Google's tarball + sha256, system python; the split's gke-auth-plugin half runs `gcloud components install` at build (Google's server, HTTPS, not checksummed here; not installed)
-handy-bin                            a11251dc42f602a0f665e35c91606ed59ad8f7c0
+handy-bin                            43891a67f64eb516e694ebc4a235a3e9d19335e0
 # surfboard's Quadro M600M (Maxwell): the 580xx legacy driver, utils before the DKMS module and lib32 (both depend
 # on it). Pinned at 580.178.04 (2026-10-05/08-08); 580.196.07 landed 2026-10-23, inside the 3-day cooldown.
 # 580.196.11-2 (7b6fe3f, 2026-12-19; Ben 2026-12-24 "i don't see steam on the den tv"): xorg-server 26.1 (ABI 28,
@@ -84,7 +84,7 @@ taisei                               0d962abac0d81077b00c1e4189891f8089a4439d   
 # the dotfiles' pdf-text Read hook OCRs a scanned PDF and hands the agent pdftotext's text. PyPI sdist + sha256; its
 # install hook only echoes. python-fpdf2 (its one AUR dependency): PyPI sdist + sha256, no hooks. Where agents run.
 python-fpdf2                         cbd2d5adad989541ebcddd19254032d458ac74a3   # only: beast-arch,carbon,micro
-ocrmypdf                             b808e6c290a1cd3d5c8bd3cb455bb48906673af6   # only: beast-arch,carbon,micro
+ocrmypdf                             c6da70b0e080e0a2ec82bb148d9e1c9eba833d04   # only: beast-arch,carbon,micro
 # Tales of Maj'Eyal 1.7.6 (Ben 2026-11-28: a roguelike with auto-explore, after Brogue). te4.org's source tarball +
 # sha256; two build-only patches (premake defines, C23 bool); a launcher script, no install hooks. Container build OK.
 tome4                                26de10f03f01532cfa4baddbb9c42d97422e7a22   # not: media-center
@@ -111,7 +111,7 @@ zen-browser-bin                      b49275ca2f57cd16cbcae755d059f34607bf3681   
 # read 2026-12-13: vendor tarballs from the vendor's own download host (prod.download.cli.kiro.dev, downloads.cursor.com),
 # sha256/b2 pinned. cursor-cli's patch only blocks self-update. Pins are the newest past the 3-day cooldown.
 kiro-cli                             90eb25f68780e58480f34d8a535109aee9cf9215   # only: beast-arch
-cursor-cli                           d8b20905468380ce1d090b463661e9278645ce82   # only: beast-arch
+cursor-cli                           16c7c27cda6f5f018d4afca6473cbd631640596a   # only: beast-arch
 # Grok Build (`grok`, the `other` workbench; Ben: free Grok plan only). PKGBUILD read 2026-12-13: binary from x.ai/cli,
 # sha512 pinned; newest commit past the 3-day cooldown.
 grok-build                           69d0ffcde951e0e4ebb9a73594989747b83d2d2c   # only: beast-arch
