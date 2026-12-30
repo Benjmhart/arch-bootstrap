@@ -29,7 +29,8 @@ for h in "${HOSTS[@]}"; do [[ $h != "$(uname -n)" ]] || fail "not $h: this machi
 : "${OPS_FROM:=$(ops_agent_pane fleet-control)}"; OPS_WHAT=${OPS_WHAT:-fleet-reboot}   # tells that agent how it ended
 ops_log "$(uname -n)-fleet-reboot$( (( DRY )) && echo -dry)-$(date +%Y%m%d)"
 (( DRY )) && attn "DRY RUN: nothing is prompted, rebooted or resumed"
-r() { ssh -o BatchMode=yes -o ConnectTimeout=6 "$@"; }
+# ServerAlive*: a host that goes down with the connection open is noticed in 15 s; without, `r carbon true` hung for good (2026-12-30)
+r() { ssh -o BatchMode=yes -o ConnectTimeout=6 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 "$@"; }
 START=$(date -u +%FT%TZ)
 STATE=$OPS/fleet-reboot-loops.tsv   # host, cwd, session, loop command: what to resume (kept if this run dies midway)
 GQSTATE=$OPS/fleet-reboot-gq.tsv    # host, guest-quiet hours to turn on again (for --resume)
@@ -275,7 +276,7 @@ done
 
 step "unlock: one machine at a time; touch the YubiKey when it blinks"
 for h in "${HOSTS[@]}"; do
-  until UNLOCK_WAIT=900 "$here/unlock" "$h"; do
+  until r "$h" true 2>/dev/null || UNLOCK_WAIT=900 "$here/unlock" "$h"; do   # up already: unlocked by hand at its keyboard
     read -rp "unlock $h failed: r = retry, s = skip (it stays at its prompt), q = stop [r/s/q] " a </dev/tty
     case $a in s) attn "$h skipped: still locked"; continue 2 ;; q) fail "unlock $h: stopped by you" ;; esac
   done; ok "$h unlocked"

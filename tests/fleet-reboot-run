@@ -28,7 +28,7 @@ esac'
 # ssh: drop the -o options; the command decides. Anything unknown is logged and fails the test.
 stub "$t/bin/ssh" 'while [ "$1" = -o ]; do shift 2; done; h=$1; shift; c="$*"
 case $c in
-  true) [ ! -e "$S/down.$h" ] ;;
+  true) [ -e "$S/down.$h" ] || exit 0; [ -e "$S/byhand.$h" ] && rm "$S/byhand.$h" "$S/down.$h"; exit 1 ;;   # byhand: down once, then up
   *boot_check*) [ -e "$S/bad-image.$h" ] && { echo "initramfs lacks it"; exit 1; }; echo "boot image right for 1" ;;
   *kernel-modules-hook*) echo "kernel-modules-hook 1-1"; echo READY ;;
   *reboot-to-unlock*) echo "reboot $h" >>"$S/calls"; touch "$S/down.$h"; rm -f "$S/condor-off.$h" ;;
@@ -68,6 +68,10 @@ check "...guest-quiet on again, HTCondor off before, Kuma window on and off" 'ca
 check "...waited for the HTCondor job on h1" '[[ $(cat "$t/s/cjobs" 2>/dev/null) == -1 ]]'
 check "...flags and state cleared" '[[ ! -e $t/s/flag.h1 && ! -e $t/home/.local/state/fleet-reboot && ! -e $t/ops/fleet-reboot-loops.tsv ]]'
 check "...no unknown remote command" '! calls UNKNOWN'
+
+touch "$t/s/byhand.h1"; run h1 h2
+check "a host unlocked by hand meanwhile is not unlocked again (rc $rc)" '(( rc == 0 )) && ! calls "unlock h1" && calls "unlock h2" && grep -q "h1 unlocked" <<<"$out"'
+check "every ssh gives up on a connection whose host went down" 'grep -q "^r() { ssh .*ServerAliveInterval=5 .*ServerAliveCountMax=3" "$src/tools/fleet-reboot"'
 
 touch "$t/s/bad-image.h2"; run h1 h2; rm "$t/s/bad-image.h2"
 check "a bad boot image on h2 stops it before anything is paused or rebooted" '(( rc != 0 )) && grep -q "boot images: h2 would not" <<<"$out" && ! calls "prompt" && ! calls "^reboot" && ! calls "condor_off" && ! calls "kuma on"'
