@@ -31,8 +31,8 @@ http.server.HTTPServer(("127.0.0.1",18997),H).serve_forever()' &
   printf dummy-key > "$t/key"
   sed "s#https://api.deepseek.com#http://127.0.0.1:18997#; s#/run/credentials/cred-proxy.service/deepseek#$t/key#" cred-proxy/profile.json > "$t/p.json"
   cmd=$(sed -n 's/^ExecStart=.*\(proxy -v .*\).$/\1/p' cred-proxy/cred-proxy.service)
-  cmd=${cmd/--port 8786/--port 18996}; cmd=${cmd/\/etc\/cred-proxy.json/$t\/p.json}; cmd=${cmd/--allow-domain api.deepseek.com/--allow-domain 127.0.0.1}
-  eval "HOME=$t/home NONO_PROXY_PASS=tok $n $cmd" > "$t/log" 2>&1 &
+  cmd=${cmd/--listen 127.0.0.86 --port 8786/--port 18996}; cmd=${cmd/\/etc\/cred-proxy.json/$t\/p.json}; cmd=${cmd/--allow-domain api.deepseek.com/--allow-domain 127.0.0.1}
+  eval "HOME=$t/home NONO_PROXY_PASS=tok exec $n $cmd" > "$t/log" 2>&1 &
   u=http://127.0.0.1:18996; for _ in {1..40}; do curl -s -o /dev/null $u && break; sleep 0.2; done
   c() { curl -s -m 5 -w ' %{http_code}' "$@"; }
   check "a chat request gets the key" '[[ $(c -d x -H "Authorization: Bearer tok" $u/deepseek/chat/completions) == "/chat/completions Bearer dummy-key 200" ]]'
@@ -40,5 +40,25 @@ http.server.HTTPServer(("127.0.0.1",18997),H).serve_forever()' &
   check "another path is refused" '[[ $(c -H "Authorization: Bearer tok" $u/deepseek/user/balance) == *403 ]]'
   check "another host is refused" '[[ $(curl -s -m 5 -o /dev/null -w "%{http_connect}" -x http://x:tok@127.0.0.1:18996 https://example.com/) == 403 ]]'
   check "the key is not in its log" '! grep -q dummy-key "$t/log"'
+  check "its real address is its own" 'grep -q -- "--listen 127.0.0.86 --port 8786 " cred-proxy/cred-proxy.service'
 else echo "skip  the proxy itself: nono not installed here"; fi
+# The firewall as setup_firewall writes it, loaded in a private network namespace: only 8786 answers on 127.0.0.86.
+if command -v nft >/dev/null && unshare -rn true 2>/dev/null && [[ -d /lib/modules/$(uname -r) ]]; then
+  (eval "$(sed -n '/^setup_firewall() {/,/^}$/p' bootstrap.sh)"
+   FIREWALL=yes FIREWALL_LAN_TCP= FIREWALL_LAN_UDP= HOSTNAME_SHORT=beast-arch
+   pacman() { [[ $* == "-Qq nftables" ]]; }; profile_on() { false; }; castiron_here() { false; }; no_inbound() { false; }
+   systemctl() { :; }; put_etc_file() { [[ $1 == /etc/nftables.conf ]] && printf '%s\n' "$2" > "$t/fw"; return 1; }
+   setup_firewall) > /dev/null
+  cat > "$t/ns.sh" <<'S'
+ip link set lo up; nft -f "$1/fw" || exit 1; cd "$1" || exit 1
+trap 'kill $(jobs -p) 2>/dev/null' EXIT
+python3 -m http.server -b 0.0.0.0 9618 > /dev/null 2>&1 &
+python3 -m http.server -b 127.0.0.86 8786 > /dev/null 2>&1 &
+c() { curl -s -m 3 -o /dev/null -w '%{http_code} ' "http://$1/fw"; }
+for _ in {1..30}; do [[ $(c 127.0.0.86:8786)$(c 127.0.0.1:9618) == "200 200 " ]] && break; sleep 0.1; done
+c 127.0.0.86:8786; c 127.0.0.86:9618; c 127.0.0.1:9618
+S
+  got=$(timeout 30 unshare -rn bash "$t/ns.sh" "$t")
+  check "firewall: 127.0.0.86 answers on 8786 only, 127.0.0.1 as before (got: $got)" '[[ $got == "200 000 200 " ]]'
+else echo "skip  the firewall: no nft or no user namespaces here"; fi
 exit $bad

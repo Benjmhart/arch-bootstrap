@@ -6379,7 +6379,7 @@ setup_firewall() {
   # load and `ct state` fails nft -c with ENOENT (carbon, 2026-10-04).
   [[ -d /lib/modules/$(uname -r) ]] || {
     warn "kernel $(uname -r) is running but its modules are gone (upgraded, not rebooted) -- reboot, then --only services for the firewall"; return 0; }
-  local tcp=$FIREWALL_LAN_TCP udp=$FIREWALL_LAN_UDP extra=""
+  local tcp=$FIREWALL_LAN_TCP udp=$FIREWALL_LAN_UDP extra="" lo=""
   profile_on media-center && tcp+=" 8010 8011"
   # CastIron's API and /stream/* (the Chromecasts fetch from it); the tailnet is open already (media-center 7).
   castiron_here && tcp+=" 8420"
@@ -6403,6 +6403,12 @@ setup_firewall() {
   [[ -n $udp ]] && extra+="
     udp dport { $udp } accept"
 
+  # The credentials proxy's own address (setup_cred_proxy): nothing else answers there. A sandbox let through to it
+  # (bench pi-deepseek) would otherwise reach every wildcard listener, e.g. condor's 9618 (fleet 86, Ben 2026-12-31).
+  case $HOSTNAME_SHORT in beast-arch|media-center) lo="
+    ip daddr 127.0.0.86 tcp dport 8786 accept
+    ip daddr 127.0.0.86 reject" ;; esac
+
   local rules="#!/usr/bin/nft -f
 # Written by arch-bootstrap. Edit bootstrap.sh / bootstrap.conf, not this file.
 # Only this table: no flush ruleset, which would wipe docker's and tailscaled's.
@@ -6412,7 +6418,7 @@ table inet hostfw {
   chain input {
     type filter hook input priority filter; policy drop;
     ct state established,related accept
-    ct state invalid drop
+    ct state invalid drop$lo
     iif \"lo\" accept
     iifname \"tailscale0\" accept
     iifname \"docker0\" accept
