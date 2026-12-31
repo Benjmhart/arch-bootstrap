@@ -7037,6 +7037,14 @@ RestartSec=10' "adguardhome: after tailscaled, restart on failure" && run sudo s
     run sudo sed -i "s/^    - ${lan//./\\.}\$/&\\n    - $DNS_VIP/" "$f" && did "adguardhome: also binds $DNS_VIP" \
       && { ! systemctl is-active --quiet adguardhome || run sudo systemctl restart adguardhome; }
   fi
+  # Containers ask from 172.16.0.0/12 when this host itself holds DNS_VIP (elsewhere docker masquerades them): AdGuard Home
+  # drops a client not in allowed_clients without a word, so beast-arch's containers had no DNS (fleet 39, 2026-12-30).
+  # An empty list allows everyone: left alone.
+  local acl; acl=$(sudo sed -n '/^  allowed_clients:$/,/^  [a-z]/p' "$f") || true
+  if grep -qx -- '    - 100.64.0.0/10' <<<"$acl" && ! grep -qx -- '    - 172.16.0.0/12' <<<"$acl"; then
+    run sudo sed -i '/^  allowed_clients:$/,/^  [a-z]/s|^    - 100\.64\.0\.0/10$|&\n    - 172.16.0.0/12|' "$f" && did "adguardhome: answers this host's containers" \
+      && { ! systemctl is-active --quiet adguardhome || run sudo systemctl restart adguardhome; }
+  fi
   if ! systemctl is-enabled --quiet adguardhome || ! systemctl is-active --quiet adguardhome; then
     run sudo systemctl enable --now adguardhome && did "adguardhome enabled and started"
   else ok "adguardhome running"; fi

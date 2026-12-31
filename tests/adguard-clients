@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# tests/adguard-clients: AdGuard Home answers a container on the host that holds the DNS address (fleet 39, 2026-12-30: it
+# dropped 172.17.x, so beast-arch's containers had no DNS). setup_adguardhome adds the network to an old config once; where
+# adguardhome is installed, a client at 172.17.0.5 asks the real program, in namespaces of its own (no root, ~10 s).
+cd "$(dirname "$0")/.." || exit 1
+if [[ ${1:-} == --inside ]]; then
+  t=$2; ip link set lo up; ip link add lan0 type dummy; ip addr add 192.168.1.53/24 dev lan0; ip link set lan0 up
+  ip link add docker0 type bridge; ip addr add 172.17.0.1/16 dev docker0; ip link set docker0 up
+  unshare -n sleep 30 & c=$!; sleep 0.5
+  ip link add v0 type veth peer name v1; ip link set v1 netns $c; ip link set v0 master docker0 up
+  nsenter -t $c -n sh -c 'ip addr add 172.17.0.5/16 dev v1; ip link set v1 up; ip route add default via 172.17.0.1'
+  /usr/bin/adguardhome --no-permcheck -c "$t/AdGuardHome.yaml" -w "$t" >"$t/log" 2>&1 & a=$!
+  for _ in {1..50}; do [[ -n $(ss -Hlnu 'sport = :53') ]] && break; sleep 0.2; done
+  # No upstream in here: SERVFAIL (2) is an answer; refused is 5, dropped is a timeout.
+  nsenter -t $c -n python3 -c '
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(12)
+s.sendto(bytes.fromhex("123401000001000000000000") + b"\x06github\x03com\0\0\x01\0\x01", ("192.168.1.53", 53))
+raise SystemExit(s.recv(512)[3] & 15 not in (0, 2))' 2>/dev/null; r=$?
+  kill $a $c; exit $r
+fi
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; bad=0
+check() { if eval "$2"; then echo "pass  $1"; else echo "FAIL  $1"; bad=1; fi; }
+eval "$(sed -n '/^setup_adguardhome() {/,/^}/p' bootstrap.sh)" || exit 1
+pacman() { :; }; systemctl() { [[ $1 != restart ]] || echo restart >>"$t/restarts"; }; run() { "$@"; }; ok() { :; }; did() { :; }; warn() { echo "$*"; }
+put_etc_file() { return 1; }; tailscale() { echo 100.64.0.9; }
+sudo() { "${@//\/var\/lib\/adguardhome/$t}"; }
+ip() { case $* in "route show default") echo "default via 192.168.1.254 dev lo" ;; *) echo "3: lo    inet 192.168.1.53/24 brd x" ;; esac; }
+seed() { awk '$0 == "@BIND@" { print "    - 192.168.1.53\n    - 100.64.0.9"; next } { print }' adguardhome/AdGuardHome.yaml; }
+seed | grep -vx '    - 172.16.0.0/12' >"$t/AdGuardHome.yaml"; : >"$t/restarts"
+setup_adguardhome
+check "an old config becomes the seeded one" 'diff <(seed) "$t/AdGuardHome.yaml"'
+check "restarted once" '[[ $(wc -l <"$t/restarts") == 1 ]]'
+setup_adguardhome
+check "a second run changes nothing" 'diff <(seed) "$t/AdGuardHome.yaml" && [[ $(wc -l <"$t/restarts") == 1 ]]'
+sed '/^  allowed_clients:$/,/^  [a-z]/{/^    - /d}; s/^  allowed_clients:$/  allowed_clients: []/' "$t/AdGuardHome.yaml" >"$t/open"; cp "$t/open" "$t/AdGuardHome.yaml"
+setup_adguardhome
+check "an empty list (everyone) is left alone" 'cmp "$t/open" "$t/AdGuardHome.yaml"'
+if [[ -x /usr/bin/adguardhome ]] && unshare -rn true 2>/dev/null; then
+  seed | sed '/100\.64\.0\.9/d' >"$t/AdGuardHome.yaml"
+  check "a container at 172.17.0.5 gets an answer" 'timeout 40 unshare -rn bash tests/adguard-clients --inside "$t"'
+  sed -i '/172\.16\.0\.0/d' "$t/AdGuardHome.yaml"
+  check "and none without the network in the list (the test sees the fault)" '! timeout 40 unshare -rn bash tests/adguard-clients --inside "$t"'
+else echo "skip  the container's question: adguardhome not installed here"; fi
+exit $bad
