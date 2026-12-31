@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/stuck-check -- a hung picom is restarted, a working one is not; an old touch and a lost launch are told once.
+# tests/stuck-check -- a hung picom is restarted, a working one is not; an old touch a lost launch and a hung kitty are told once.
 set -u
 src=$(cd "$(dirname "$0")/.." && pwd); t=$(mktemp -d); trap 'kill $k 2>/dev/null; rm -rf "$t"' EXIT
 mkdir -p "$t"/{bin,home/bin,st/startx,proc/$$}; log=$t/st/startx/$(date +%F).log; : >"$log"
@@ -15,4 +15,9 @@ want "hung picom: restarted" 75 "picom was hung"; [[ -e $t/restarted ]] || { ech
 mv "$t/bin/pgrep" "$t/bin/p"; printf '#!/bin/sh\ncase "$*" in *ssh-sk-helper*) cat %s/touch;; esac\n' "$t" >"$t/bin/pgrep"; chmod +x "$t/bin/pgrep"
 echo $k >"$t/touch"; want "old touch: told" 75 "YubiKey touch"; want "same touch: quiet" 0 "nothing stuck"
 : >"$t/touch"; echo 'xmonad: failed to create OS thread: x' >>"$log"; want "lost launch: told" 75 "1 today"; want "same count: quiet" 0 "nothing stuck"
+printf '#!/bin/sh\ncase "$*" in *kitty*) echo %s;; esac\n' $$ >"$t/bin/pgrep"; : >"$log"
+q() { printf '#!/bin/sh\necho "u_str ESTAB %s 0 * 1 * 2 users:((kitty,pid=%s,fd=9))"\n' "$1" $$ >"$t/bin/ss"; chmod +x "$t/bin/ss"; }
+q 0; want "idle kitty, nothing unread: quiet" 0 "nothing stuck"
+q 32982; ( for i in {20..99}; do w $i; sleep 0.1; done ) & b=$!; want "busy kitty, unread data: quiet" 0 "nothing stuck"; kill $b; wait $b 2>/dev/null; w 5
+want "hung kitty: told" 75 "kitty window is hung"; want "same kitty: quiet" 0 "nothing stuck"
 exit $f

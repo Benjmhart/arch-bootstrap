@@ -12,6 +12,15 @@ if p=$(pgrep -o -u "$UID" -x picom); then
     "$HOME/bin/compositor-start" && said+=("picom was hung: restarted") || said+=("picom is hung and did not restart")
   fi
 fi
+# kitty: no wakeup in 10 s while a socket of its has unread data: its window neither paints nor takes keys (micro
+# 2026-12-31, waiting in swap_buffers for an X Present event). An idle kitty reads its sockets. Told, never killed.
+unread() { ss -xpH 2>/dev/null | awk -v p="pid=$1," 'index($0, p) && $3 > 0 {f = 1} END {exit !f}'; }
+for p in $(pgrep -u "$UID" -x kitty); do
+  unread "$p" || continue
+  a=$(wakes "$p"); sleep "${STUCK_WAIT:-10}"; b=$(wakes "$p")
+  [[ -n $a && $a == "$b" ]] && unread "$p" || continue
+  now+=("kitty:$p"); grep -qsx "kitty:$p" "$last" || said+=("a kitty window is hung (process $p): open a new one, herdr's panes are kept; kill -ABRT $p ends the old one")
+done
 # A YubiKey touch asked for by ssh or sudo, waiting 5+ min: it blocks every other use of the key, the unlock included.
 for pid in $(pgrep -u "$UID" -x ssh-sk-helper); do
   age=$(ps -o etimes= -p "$pid" | tr -d ' '); (( ${age:-0} >= ${STUCK_TOUCH:-300} )) || continue
