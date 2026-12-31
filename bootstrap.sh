@@ -2336,6 +2336,7 @@ release_checkout() {
 install_herdr_decide() {
   local d=$HOME/.local/share/herdr-decide   # folder keeps its old name: the links point into it
   have python3 || return 0
+  local was; was=$(git -C "$d" rev-parse HEAD 2>/dev/null) || true
   release_checkout herdr-decide "$d" https://github.com/Benjmhart/agent-decide || return 0
   # agent-next (Ben 2026-12-08, herdr-queues' tool): every agent's next jobs on one screen; needs decide.py beside
   # `decide`; other hosts need nothing (it pipes itself over ssh). Sources: dotfiles ~/.config/agent-next/sources.
@@ -2384,6 +2385,10 @@ install_herdr_decide() {
     elif (( DRY_RUN )); then info "(dry run) would write $bu"
     else mkdir -p "${bu%/*}" && printf '%s\n' "$bw" > "$bu" && systemctl --user daemon-reload && did "wrote $bu"
       systemctl --user try-restart decide-broker.service 2>/dev/null || true; fi
+    # a running broker keeps the old release's code: restart it when the checkout moved (herdr-queues, 2026-12-31)
+    if [[ -n $was && $was != "$(git -C "$d" rev-parse HEAD 2>/dev/null)" ]]; then
+      run systemctl --user try-restart decide-broker.service && did "decide-broker restarted on the new release" || warn "decide-broker: restart failed"
+    fi
     (( DRY_RUN )) || systemctl --user enable --now decide-broker.service >/dev/null 2>&1 || warn "could not enable decide-broker"
   fi
   # decide-expire (0.33.0; Ben 2026-12-17, orchestrator brief agent-momentum-2026-12-17 item 1): a card's stated default
@@ -2493,6 +2498,23 @@ install_browser_steering() {
   if [[ $v == "$sha" ]]; then ok "browser-steering plugin at $tag"
   elif run claude plugin $([[ -n $v ]] && echo update || echo install) "$p" >/dev/null; then did "browser-steering plugin at $tag (at each session's restart)"
   else warn "browser-steering: install at $tag failed -- next run"; fi
+}
+
+# point-here (Ben's Claude plugin): off micro nothing updated it, beast-arch sat at 0.3.2 beside a 0.3.4 (agent-upgrade,
+# 2026-12-31). Its marketplace follows main, which may be past the pins-micro.txt line: that is fine off micro.
+update_point_here() {
+  local f=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json sha was now q='.plugins["point-here@point-here"][0].gitCommitSha // empty'
+  pinned_here && return 0
+  have claude && have jq || return 0
+  sha=$(awk '$1 == "mkt:point-here" { print $4 }' "$SCRIPT_DIR/pins-micro.txt" 2>/dev/null) || true
+  was=$(jq -r "$q" "$f" 2>/dev/null) || true
+  [[ -n $sha && -n $was ]] || return 0   # not installed here
+  if [[ $was == "$sha" ]]; then ok "point-here plugin at ${sha:0:7}"; return 0; fi
+  if run claude plugin marketplace update point-here >/dev/null && run claude plugin update point-here@point-here >/dev/null; then
+    now=$(jq -r "$q" "$f" 2>/dev/null) || true
+    if [[ $now == "$was" ]]; then ok "point-here plugin at ${was:0:7} (newest)"
+    else did "point-here plugin ${was:0:7} -> ${now:0:7} (at each session's restart)"; fi
+  else warn "point-here plugin: update failed -- next run"; fi
 }
 
 install_agent_refresh() {
@@ -8537,6 +8559,7 @@ stage_services() {
   install_agent_upgrade
   install_agent_refresh
   install_browser_steering
+  update_point_here
   install_herdr_decide
   check_micro_pins
   install_keybind_find

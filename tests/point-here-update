@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# update_point_here: updates an old plugin, leaves the pinned one, a missing one and micro alone, says so when it fails
+set -euo pipefail
+cd "$(dirname "$0")/.."; t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+eval "$(sed -n '/^update_point_here() {/,/^}$/p' bootstrap.sh)"
+export CLAUDE_CONFIG_DIR=$t; mkdir "$t/plugins"; SCRIPT_DIR=$t; f=$t/plugins/installed_plugins.json
+echo 'mkt:point-here url - newsha1234' > "$t/pins-micro.txt"
+have() { :; }; run() { "$@"; }; ok() { echo "ok $*"; }; did() { echo "did $*"; }; warn() { echo "warn $*"; }
+pinned_here() { [[ $pinned == 1 ]]; }
+put() { echo "{\"plugins\":{\"point-here@point-here\":[{\"gitCommitSha\":\"$1\"}]}}" > "$f"; }
+claude() { echo "$*" >> "$t/calls"; [[ $fails == 0 ]] || return 1; [[ $2 == update ]] && put "$to"; return 0; }
+is() { : > "$t/calls"; local o; o=$(update_point_here); [[ $o == $2 && $(wc -l < "$t/calls") == "$3" ]] || { echo "FAIL $1: '$o', $(wc -l < "$t/calls") calls"; exit 1; }; echo "ok $1"; }
+pinned=0 fails=0 to=newsha1234
+put oldsha1234; is "old: updated" "did *oldsha1 -> newsha1*" 2
+is "pinned one: left" "ok *newsha1" 0
+to=ahead12345; put ahead12345; is "past the pin: no change claimed" "ok *newest?" 2
+put oldsha1234; fails=1; is "failure told" "warn *" 1
+fails=0 pinned=1; is "micro: left to its pins" "" 0
+pinned=0; echo '{"plugins":{}}' > "$f"; is "not installed: nothing" "" 0
