@@ -6,7 +6,7 @@ eval "$(sed -n '/^DNS_VIP_HOSTS=/p; /^setup_dns_vip() {/,/^configure_ananicy() {
 pacman() { :; }; systemctl() { :; }; sudo() { :; }; run() { echo "$*" >>"$t/run"; }; ok() { :; }; did() { :; }; warn() { echo "$*" >>"$t/warn"; }
 put_etc_file() { [[ $1 != */keepalived.conf ]] || printf '%s\n' "$2" >"$t/conf"; return 1; }
 ip() { case $* in "route show default") echo "default via 192.168.1.254 dev lo" ;; *) echo "3: lo    inet $me/24 brd x" ;; esac; }
-DNS_VIP=192.168.1.53
+DNS_VIP=192.168.1.53 SCRIPT_DIR=$PWD
 check() { if eval "$2"; then echo "pass  $1"; else echo "FAIL  $1"; bad=1; fi; }
 for pair in "192.168.1.90 192.168.1.74,192.168.1.88 150" "192.168.1.74 192.168.1.90,192.168.1.88 100" "192.168.1.88 192.168.1.90,192.168.1.74 50"; do
   read -r me peer DNS_VIP_PRIORITY <<<"$pair"; : >"$t/warn"; setup_dns_vip
@@ -16,4 +16,32 @@ for pair in "192.168.1.90 192.168.1.74,192.168.1.88 150" "192.168.1.74 192.168.1
 done
 me=192.168.1.20 DNS_VIP_PRIORITY=10; rm -f "$t/conf" "$t/run"; : >"$t/warn"; setup_dns_vip
 check "another address: no config, keepalived off, and a warning" '[[ ! -e $t/conf && -s $t/warn ]] && grep -q "disable --now keepalived" "$t/run"'
+# The upstream check: who holds the address when some hosts' AdGuard gets no answers (keepalived keeps priorities >= 1).
+w=$(sed -n '/^vrrp_script upstream {/,/^}/s/^  weight //p' "$t/keepalived-192.168.1.90.conf")
+holder() { local best=0 who= p h f; for h in "90 150" "74 100" "88 50"; do read -r h p <<<"$h"
+  for f in "$@"; do [[ $f == "$h" ]] && (( p = p + w < 1 ? 1 : p + w )); done; (( p > best )) && best=$p who=$h; done; echo "$who"; }
+check "no upstream on media-center: beast-arch" '[[ -n $w && $(holder 90) == 74 ]]'
+check "nor on beast-arch: surfboard" '[[ $(holder 90 74) == 88 ]]'
+check "on none: media-center keeps it" '[[ $(holder 90 74 88) == 90 ]]'
+check "the check asks the host's own address" 'grep -q "dns-probe 192.168.1.74\"" "$t/keepalived-192.168.1.74.conf"'
+python3 - "$t/ports" <<'P' & srv=$!
+import socket, sys, threading
+def serve(s, rcode):
+    while True:
+        d, a = s.recvfrom(512)
+        if rcode is not None: s.sendto(d[:2] + bytes([0x81, 0x80 | rcode]) + d[4:], a)
+ports = []
+for rcode in (0, 3, 2, None):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", 0)); ports.append(str(s.getsockname()[1]))
+    threading.Thread(target=serve, args=(s, rcode), daemon=True).start()
+open(sys.argv[1] + ".tmp", "w").write(" ".join(ports)); import os; os.rename(sys.argv[1] + ".tmp", sys.argv[1])
+threading.Event().wait(40)
+P
+trap 'kill $srv 2>/dev/null; rm -rf "$t"' EXIT
+for _ in {1..50}; do [[ -s $t/ports ]] && break; sleep 0.1; done
+read -r good nx fail mute <"$t/ports"; probe() { python3 -I adguardhome/dns-probe 127.0.0.1 "$1"; }
+check "probe: an answer is good" 'probe $good'
+check "probe: no such name is good" 'probe $nx'
+check "probe: SERVFAIL is bad" '! probe $fail'
+check "probe: silence is bad" '! probe $mute'
 exit $bad

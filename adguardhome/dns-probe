@@ -1,0 +1,15 @@
+#!/usr/bin/python3 -I
+# dns-probe SERVER [PORT]: exit 0 when SERVER gets answers from its upstreams (keepalived's "upstream" check, setup_dns_vip).
+# It asks for a random name, so the answer can't come from a cache: "no such name" is a good answer, SERVFAIL or silence is not.
+import secrets, socket, sys
+qid, label = secrets.token_bytes(2), secrets.token_hex(8).encode()
+query = qid + bytes.fromhex("01000001000000000000") + bytes([len(label)]) + label + b"\x07example\x03com\0\0\x01\0\x01"
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.settimeout(4)
+try:
+    s.connect((sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 53))
+    s.send(query)
+    d = s.recv(1500)
+except OSError:
+    sys.exit(1)
+sys.exit(0 if len(d) >= 12 and d[:2] == qid and d[3] & 15 in (0, 3) else 1)

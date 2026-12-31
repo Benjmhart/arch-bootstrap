@@ -7056,8 +7056,11 @@ RestartSec=10' "adguardhome: after tailscaled, restart on failure" && run sudo s
 # highest DNS_VIP_PRIORITY whose AdGuard Home is active; a gratuitous ARP moves the house over in a few seconds, and the
 # first host takes it back when it returns. AdGuard binds DNS_VIP on every holder (ip_nonlocal_bind), so it answers the
 # moment the address arrives. The firewall lets VRRP in from the home network (setup_firewall).
-# ponytail: "healthy" = the unit is active, not "answers queries"; and each holder's AdGuard config drifts on its own
-# (seeded alike; UI changes stay on one host). A DNS probe and a config sync if either bites.
+# A host whose AdGuard gets no answers from its upstreams gives the address up (adguardhome/dns-probe; media-center,
+# 2026-12-31 14:35: no upstream for 2 min, the house had no DNS, and beast-arch's AdGuard worked all along). That check
+# only lowers the priority, by more than the widest gap (150 to 50): if every host fails (the internet is out), the order
+# stays and one still holds the address. Slow to come back (6 good probes), so a shaky link does not move the house to and fro.
+# ponytail: each holder's AdGuard config drifts on its own (seeded alike; UI changes stay on one host). A sync if it bites.
 # Adverts go by unicast between DNS_VIP_HOSTS (2026-12-29, station-maintenance surfboard 14): wifi sends multicast without
 # retries, and after a 04:00 reconnect surfboard missed most of them and took the address ~600 times an hour. The LAN
 # addresses are DHCP but have not moved since 2026-12-01. A host not in the list gets no keepalived: it hears no advert and
@@ -7081,6 +7084,7 @@ setup_dns_vip() {
   fi
   put_etc_file /etc/sysctl.d/60-dns-vip.conf '# Written by arch-bootstrap (setup_dns_vip): AdGuard Home binds DNS_VIP before keepalived brings it here.
 net.ipv4.ip_nonlocal_bind = 1' "dns: nonlocal bind for DNS_VIP" && run sudo sysctl -q -p /etc/sysctl.d/60-dns-vip.conf
+  put_etc_file /usr/local/lib/arch-bootstrap/dns-probe "$(<"$SCRIPT_DIR/adguardhome/dns-probe")" "dns: the upstream check" || true
   put_etc_file /etc/keepalived/keepalived.conf "# Written by arch-bootstrap (setup_dns_vip). Edit bootstrap.sh / bootstrap.conf, not this file.
 global_defs {
   enable_script_security
@@ -7091,6 +7095,14 @@ vrrp_script adguard {
   interval 5
   fall 2
   rise 2
+}
+vrrp_script upstream {
+  script \"/usr/bin/python3 -I /usr/local/lib/arch-bootstrap/dns-probe $lan\"
+  interval 10
+  timeout 6
+  fall 2
+  rise 6
+  weight -110
 }
 vrrp_instance DNS {
   state BACKUP
@@ -7103,6 +7115,7 @@ vrrp_instance DNS {
   }
   track_script {
     adguard
+    upstream
   }
 }" "dns: keepalived holds $DNS_VIP at priority $DNS_VIP_PRIORITY on $dev" && changed=1
   if ! systemctl is-enabled --quiet keepalived || ! systemctl is-active --quiet keepalived; then
