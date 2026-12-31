@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# tests/fpush-ending: what an fpush leaves for Ben (fleet 39, 2026-12-31): `attn` lines in "needs you", `later` lines in the
+# notes below it, nothing lost; a job that adds a tailnet node needs him; verify names only a broken host do-not-reboot.
+# Started with & (or by a runner), SIGINT is ignored and no trap can take it back: start again with the default.
+[[ -n ${INT_OK:-} ]] || INT_OK=1 exec env --default-signal=INT bash "$0" "$@"
+cd "$(dirname "$0")/.." || exit 1
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; bad=0
+check() { if eval "$2"; then echo "pass  $1"; else echo "FAIL  $1"; bad=1; fi; }
+fn() { sed -n "/^$1() *{/,/^}/p" tools/fleet; }
+. lib/ops.sh
+eval "$(sed -n '/^later() /p' tools/fleet; for f in needs_start needs_show after_checks jobs_waiting verify; do fn $f; done)" || exit 1
+STATE=$t NOMAD_DONE=$t/done SNAPS=$t/none; echo abcdef0123 >"$t/done"
+pre_run() { [[ $2 == true ]]; }
+gitr() { case $2 in cat-file) ;; diff) printf 'infra/nomad/jobs/a.nomad.hcl\n' ;; esac; }
+new_nodes() { echo "$NN"; }
+ending() { needs_start; attn "h1: look at this"; jobs_waiting; after_checks >/dev/null; needs_show; attn "after the end"; }
+sect() { sed -n "/^=== $1/,/^\$/p" <<<"$out"; }
+printf 'h1\tgood\ttrue\nh2\tslow\tfalse\n' >"$t/after-fpush"
+NN='' out=$(NN=''; ending 2>&1)
+check "an attention line is under needs you, alone" '[[ $(sect "needs you" | grep -c ATTENTION) == 1 ]] && sect "needs you" | grep -q "h1: look at this"'
+check "the jobs and the unfinished check are notes" 'sect notes | grep -q "fjobs-auto deploys them" && sect notes | grep -q "h2: slow: not yet"'
+check "the check is still kept for the next run" '[[ $(cat "$t/after-fpush") == h2* ]]'
+check "attention prints at once again afterwards" '[[ $(tail -1 <<<"$out") == *"ATTENTION: after the end"* ]]'
+out=$(NN=cal; ending 2>&1)
+check "a job that may add a tailnet node needs him" 'sect "needs you" | grep -q "node(s) cal: run fjobs"'
+out=$(needs_start; needs_show 2>&1)
+check "nothing: says so, no notes" 'sect "needs you" | grep -qx nothing && ! grep -q "=== notes" <<<"$out"'
+printf 'h2\tslow\tfalse\n' >"$t/after-fpush"; out=$(after_checks 2>&1)
+check "fleet checks by hand: said at once" 'grep -q "ATTENTION: h2: slow: not yet" <<<"$out"'
+out=$( (needs_start; attn "h1: seen"; kill -INT $BASHPID; sleep 1) 2>&1)
+check "Ctrl-C still shows them" 'grep -q "ATTENTION: h1: seen" <<<"$out"'
+check "... and the library's own Ctrl-C trap is back after the list" '[[ $(needs_start; needs_show >/dev/null; trap -p INT) == *"stopped with Ctrl-C"* && $(needs_start; needs_show >/dev/null; trap -p INT) != *needs_show* ]]'
+PROBE=: SELF=self; hosts=(h1 h2)
+ssh() { local h=; for h; do [[ $h == h[12] ]] && break; done; printf 'free=50\nkernel=1\ninstalled=2\nbroken=%s\n' "$([[ $h == h2 ]] && echo sudo)"; }
+bash() { printf 'free=50\nkernel=1\ninstalled=1\n'; }
+attn() { :; }; verify >/dev/null
+check "verify: new kernels on h1 and h2, only the broken h2 is do-not-reboot" '[[ "${REBOOT_HOSTS[*]}" == "h1 h2" && "${NO_REBOOT[*]}" == h2 ]]'
+exit $bad

@@ -286,7 +286,8 @@ printf '#!/bin/sh\n[ "$*" = "list --serials" ] && [ -n "$YK_SERIALS" ] && echo "
 printf '#!/bin/sh\necho "{\\"MagicDNSSuffix\\":\\"ts.test\\"}"\n' > "$t/bin/tailscale"
 chmod +x "$t/bin/"*; mkdir -p "$H/.ssh"; touch "$H/.ssh/id_ed25519_fleet"
 for h in self h1 h2; do git -C "$t/home-$h/secrets" pull -q; done
-fleet() { HOME=$H FLEET_HOSTS="h1 h2" FLEET_SELF_HOST=self FLEET_HOST=self FLEET_VAULT_HOST=h1 FLEET_INPUT=$t/answers "$H/projects/arch-bootstrap/tools/fleet" "$@"; }
+printf '#!/bin/sh\necho "fleet-reboot $*"\n' > "$t/reboot-stub"; chmod +x "$t/reboot-stub"   # the answers file's y also answers "reboot now?"
+fleet() { HOME=$H FLEET_REBOOT=$t/reboot-stub FLEET_HOSTS="h1 h2" FLEET_SELF_HOST=self FLEET_HOST=self FLEET_VAULT_HOST=h1 FLEET_INPUT=$t/answers "$H/projects/arch-bootstrap/tools/fleet" "$@"; }
 SN=$H/.local/state/fleet/snapshots
 # new upstream work since what self has: two arch-bootstrap commits, one of them bad
 git -C "$t/ab-seed" pull -q
@@ -306,6 +307,7 @@ check "...screen: one line per commit, date and tags"         'grep -qE "^  A2  
 check "...d A2 shows the commit (cat when not a terminal)"    'grep -q "curl x | sh" <<<"$out"'
 check "...apply: one line per machine, verdict last"          'grep -q "^=== self  *ok (" <<<"$out" && grep -q "^=== h1  *ok (" <<<"$out" && [[ $(tail -1 <<<"$out") == "🎉 FPUSH OK -- every machine is at this snapshot" ]] && [[ -s $H/.local/state/fleet/apply-h1.log ]]'
 check "...a machine that succeeded still reports its ATTENTION lines" 'grep -q "^!!   ⚠️  ATTENTION: h1: deploy key for o/r doesn.t work" <<<"$out" && ! grep -q "ATTENTION: h2: deploy key" <<<"$out"'   # only h1's planted line; the stubs also pass on this box's real state (a pending reboot or restart) for every machine
+check "...in the one 'needs you' list, after the table (fleet 39)" 'awk "/^=== needs you\$/ { n++; a = NR } /^=== fleet push:/ { t = NR } /ATTENTION: h1: deploy key/ { l = NR } END { exit !(n == 1 && t < a && a < l) }" <<<"$out"'
 check "...what micro built in its apply reached h1 and h2 before theirs; an older build did not (fleet 39)" '[[ $(cat "$t/home-h1/.cache/aur-pin/built/pkg-a@2222/pkg-a-2-1-x86_64.pkg.tar.zst" "$t/home-h2/.cache/aur-pin/built/pkg-a@2222/pkg-a-2-1-x86_64.pkg.tar.zst") == $'"'"'built\nbuilt'"'"' ]] && ! [[ -e $t/home-h1/.cache/aur-pin/built/old@1111 ]]'
 rm -f "$H/bootstrap.aur"
 rm -f "$t/home-h1/bootstrap.attn"
@@ -389,9 +391,9 @@ while time.time() < end:
         termios.tcsetattr(s, termios.TCSANOW, a); os.write(m, b"\r")
     if b"login password" in buf and "pw" not in sent: sent.add("pw"); time.sleep(0.3); os.write(m, b"pw-ok\r")
     if os.waitpid(pid, os.WNOHANG)[0]: 
-        time.sleep(0.2)
-        try: sys.stdout.write(os.read(m, 65536).decode(errors="replace"))
-        except OSError: pass
+        while select.select([m], [], [], 0.2)[0]:   # what is left, only while there is some: s is open here, so a bare read waits (150 s a run)
+            try: sys.stdout.write(os.read(m, 65536).decode(errors="replace"))
+            except OSError: break
         break
 EOF
 mkdir -p "$t/bin-slow"; printf '#!/bin/sh\nsleep 1\nexit 0\n' > "$t/bin-slow/ssh-add"
@@ -429,6 +431,7 @@ check "...the AUR pins moved IN the date commit"             'grep -q "^pkg-a 22
 check "...holds listed with the date version, NEWER flagged" 'grep -qE "^  h1 +held +installed .* 2026-10-09 has 3.0-1 +broke at 2.0-1 <- NEWER" <<<"$out" && grep -q "broke h1" <<<"$out"'
 rm -f "$t/ticket"; printf 'y\n' > "$t/answers"
 out=$(echo pw-ok | pf 2026-10-09 2>&1); rc=$?
+check "new kernels waiting on h1 and h2: the reboot is offered, y starts it (never asked 12-19 to 12-31)" 'grep -q "new kernel on h1 h2: reboot them now" <<<"$out" && [[ $(tail -1 <<<"$out") == *"fleet-reboot h1 h2" ]]'
 check "no newer day: nothing offered"                         '(( rc == 0 )) && grep -q "2026-10-09 is the newest day" <<<"$out" && ! grep -q "move the date" <<<"$out"'
 check "...and no AUR commit without a date (pins only counted)" '[[ $(git -C "$t/ab.git" log -1 --format=%s main -- pkglist-aur.txt) == packages:* ]] && grep -q "1 pin(s) ready; they move with the next archive date" <<<"$out"'
 check "no YubiKey: the passphrase fleet key"                  '! grep -q "fleet key: YubiKey" <<<"$out"'

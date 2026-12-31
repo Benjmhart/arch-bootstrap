@@ -757,20 +757,39 @@ repos_report() {
   return 0
 }
 
+# The ending of an fpush (Ben 2026-12-31, fleet 39: "quieter fpush ending"): after needs_start, attn's lines wait for one
+# "needs you" list at the very end, and `later`'s, which settle without Ben, go in a notes list below it. Only a call
+# written as `later` is a note: a line nobody sorted needs Ben. Without needs_start both print at once, as attention.
+later() { attn "$@"; }
+needs_start() {
+  NEEDS=() LATER=(); eval "attn_now() $(declare -f attn | tail -n +2)"
+  attn() { NEEDS+=("$*"); }
+  later() { LATER+=("$*"); }
+  _INT_WAS=$(trap -p INT); trap 'needs_show; _OPS_FAIL="stopped with Ctrl-C"; exit 130' INT   # Ctrl-C in a slow last step (what changed: up to 10 min) still shows them
+}
+needs_show() {
+  local l
+  attn() { attn_now "$@"; }; later() { attn "$@"; }; eval "${_INT_WAS:-trap - INT}"
+  echo; echo "=== needs you"
+  for l in "${NEEDS[@]}"; do attn "$l"; done
+  (( ${#NEEDS[@]} )) || echo "nothing"
+  (( ${#LATER[@]} )) || return 0
+  echo; echo "=== notes (nothing to do: these settle by themselves)"
+  for l in "${LATER[@]}"; do note "$l"; done
+}
+
 # attention_report: every "ATTENTION:" line the bootstrap printed on each machine this run, failed or not. A machine that
 # succeeds shows nothing else, so a problem it can only report (a deploy key GitHub never took, beast-arch 2026-10-21 to
 # 11-14) went unseen (Ben 2026-11-14: "i should have been alerted").
 attention_report() {
-  local h lines any=0
-  echo; echo "=== needs you (ATTENTION lines from each machine's run)"
-  for lines in "${OPS_WARN[@]}"; do any=1; attn "pre-flight: $lines"; done
+  local h lines
+  for lines in "${OPS_WARN[@]}"; do attn "pre-flight: $lines"; done
   for h in "$SELF" "${hosts[@]}"; do
     [[ -f $STATE/apply-$h.log ]] || continue
     lines=$(sed 's/\x1b\[[0-9;?]*[a-zA-Z]//g' "$STATE/apply-$h.log" | grep -o 'ATTENTION: .*' | sort -u)
     [[ -n $lines ]] || continue
-    any=1; while IFS= read -r l; do attn "$h: ${l#ATTENTION: }"; done <<<"$lines"
+    while IFS= read -r l; do attn "$h: ${l#ATTENTION: }"; done <<<"$lines"
   done
-  (( any )) || echo "nothing"
   return 0
 }
 
@@ -1087,7 +1106,8 @@ $PROBE"
     fi
     (( ${P[$h.free]:-0} >= 5 )) || note_ "$h: / has ${P[$h.free]}G free (bootstrap gate: 5G)"
     [[ -z ${P[$h.failed]// } ]] || note_ "$h: failed units: ${P[$h.failed]}"
-    [[ -z ${P[$h.broken]// } ]] || note_ "$h: LIBRARIES MISSING for ${P[$h.broken]}: sudo/login/ssh/pacman may fail (a half-done upgrade?). Do not reboot it; fix first"; NO_REBOOT+=("$h")
+    # braces: without them every host was in NO_REBOOT, so reboot_offer never asked (2026-12-19 to 12-31)
+    [[ -z ${P[$h.broken]// } ]] || { note_ "$h: LIBRARIES MISSING for ${P[$h.broken]}: sudo/login/ssh/pacman may fail (a half-done upgrade?). Do not reboot it; fix first"; NO_REBOOT+=("$h"); }
     printf '%-13s %-12s %-7s %-16s %-5s %-5s %s\n' "$h" "$sn" "${P[$h.herdr]:-none}" "$kern" "$desk" "${P[$h.free]}G" "${P[$h.failed]:--}"
     herdrs[${P[$h.herdr]:-none}]+="$h "
     for v in ${P[$h.plugins]}; do plug[${v%@*}]+="$h=${v#*@} "; done
@@ -1400,7 +1420,7 @@ after_checks() {
   while IFS=$'\t' read -r h w c <&4; do
     [[ -z $h || $h == \#* ]] && continue
     if pre_run "$h" "$c" >/dev/null; then r="ok"; ok "$h: $w"
-    else r="FAIL"; attn "$h: $w: not yet (kept for the next run)"; keep+="$h"$'\t'"$w"$'\t'"$c"$'\n'; fi
+    else r="FAIL"; later "$h: $w: not yet (kept for the next run)"; keep+="$h"$'\t'"$w"$'\t'"$c"$'\n'; fi
     printf '%s %s %s: %s\n' "$(date '+%F %T')" "$r" "$h" "$w" >> "$STATE/after-fpush.log"
   done 4< "$f"
   printf %s "$keep" > "$f"
@@ -1423,7 +1443,7 @@ reboot_offer() {
   IFS= read -r a < "$IN" 2>/dev/null || a=""
   [[ $a == [yY] ]] || { echo "not now: fleet-reboot ${hs[*]} when you like"; return 0; }
   [[ -z $m ]] || attn "$SELF also has a new kernel: reboot it yourself after this"
-  exec "$here/fleet-reboot" "${hs[@]}"
+  exec "${FLEET_REBOOT:-$here/fleet-reboot}" "${hs[@]}"
 }
 
 # Wait for the network before the first fetch: fpush is often typed the moment micro wakes, before wifi and DNS are
@@ -1462,11 +1482,14 @@ record_deploy() {  # record_deploy <kind> <started> <ab> <dot> <sec> [why: stopp
 # deploy, after every machine had applied). NOMAD_DONE: the arch-bootstrap head whose jobs `fleet jobs` last deployed.
 NOMAD_DONE=$STATE/nomad-deployed
 jobs_waiting() {  # end of fpush: how many job files this checkout has that `fleet jobs` has not deployed
-  local base n
+  local base n nn
   base=$(cat "$NOMAD_DONE" 2>/dev/null) && gitr ab cat-file -e "$base^{commit}" 2>/dev/null ||
     { note "nomad: jobs are deployed by fjobs now (fleet jobs): run it once"; return 0; }
   n=$(gitr ab diff --name-only "$base" HEAD -- infra/nomad/jobs | grep -c '\.nomad\.hcl$')
-  (( n )) && attn "nomad: $n job file(s) changed since the last fjobs (${base:0:7}): run fjobs to deploy them"
+  (( n )) || return 0
+  nn=$(new_nodes "$base" HEAD)   # chores/fjobs-auto deploys the rest within 20 min, never a new node
+  if [[ -n $nn ]]; then attn "nomad: $n job file(s) changed since the last fjobs (${base:0:7}), and may add tailnet node(s) $nn: run fjobs (your signature)"
+  else later "nomad: $n job file(s) changed since the last fjobs (${base:0:7}): fjobs-auto deploys them within 20 min"; fi
   return 0
 }
 
@@ -1640,6 +1663,7 @@ after)   # fleet push's last steps (reports, verify, nomad, the table), from the
   [[ -s $STATE/after.env ]] || die "fleet after: no $STATE/after.env (fleet push runs it)"
   # shellcheck disable=SC1091
   source "$STATE/after.env"
+  needs_start
   repos_report
   attention_report
   verify || true   # each machine as it is now (fleet 35); informs, never changes the push's result
@@ -1654,9 +1678,10 @@ after)   # fleet push's last steps (reports, verify, nomad, the table), from the
     for r in ab dot; do gitr "$r" fetch -q origin 2>/dev/null || continue
       n=$(gitr "$r" rev-list --count "${!r}..origin/$(branch "$r")" 2>/dev/null) && (( n > 0 )) && late+=" $(title "$r") $n,"
     done
-    [[ -n $late ]] && attn "pushed while this fpush ran, so not in it:${late%,} commit(s): fpush again to ship them"
+    [[ -n $late ]] && later "pushed while this fpush ran, so not in it:${late%,} commit(s): the next fpush ships them"
   fi
   after_checks
+  needs_show
   echo; "$here/dora" --days 30 --line 2>/dev/null || true
   if (( rc == 0 )); then _OPS_ATTN= finish "FPUSH OK -- every machine is at this snapshot"; reboot_offer
   else printf '%s!!!  ❌ FPUSH FAILED -- see the lines above; full logs: %s/apply-<machine>.log%s\n' "$_R" "$STATE" "$_0"; fi
