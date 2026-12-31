@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# tests/stuck-check -- a hung picom is restarted, a working one is not; an old touch and a lost launch are told once.
+set -u
+src=$(cd "$(dirname "$0")/.." && pwd); t=$(mktemp -d); trap 'kill $k 2>/dev/null; rm -rf "$t"' EXIT
+mkdir -p "$t"/{bin,home/bin,st/startx,proc/$$}; log=$t/st/startx/$(date +%F).log; : >"$log"
+sleep 60 & k=$!
+printf '#!/bin/sh\ncase "$*" in *picom*) echo %s;; *ssh-sk-helper*) cat %s/touch 2>/dev/null;; esac\n' $$ "$t" >"$t/bin/pgrep"
+printf '#!/bin/sh\necho x >>%s/restarted\n' "$t" >"$t/home/bin/compositor-start"; chmod +x "$t/bin/pgrep" "$t/home/bin/compositor-start"
+w() { echo "voluntary_ctxt_switches: $1" >"$t/proc/$$/status"; }
+f=0; want() { out=$(PATH="$t/bin:$PATH" HOME=$t/home XDG_STATE_HOME=$t/st PROC=$t/proc STUCK_WAIT=1 STUCK_TOUCH=0 bash "$src/chores/stuck-check/run.sh" 2>&1); rc=$?
+  (( rc == $2 )) && [[ $out == *"$3"* ]] && echo "pass  $1" || { echo "FAIL  $1 (rc $rc, want $2): $out"; f=1; }; }
+w 5; ( sleep 0.5; w 9 ) & want "working picom: quiet" 0 "nothing stuck"; wait %2 2>/dev/null
+[[ ! -e $t/restarted ]] && echo "pass  not restarted" || { echo "FAIL  restarted a working picom"; f=1; }
+want "hung picom: restarted" 75 "picom was hung"; [[ -e $t/restarted ]] || { echo "FAIL  no restart"; f=1; }
+mv "$t/bin/pgrep" "$t/bin/p"; printf '#!/bin/sh\ncase "$*" in *ssh-sk-helper*) cat %s/touch;; esac\n' "$t" >"$t/bin/pgrep"; chmod +x "$t/bin/pgrep"
+echo $k >"$t/touch"; want "old touch: told" 75 "YubiKey touch"; want "same touch: quiet" 0 "nothing stuck"
+: >"$t/touch"; echo 'xmonad: failed to create OS thread: x' >>"$log"; want "lost launch: told" 75 "1 today"; want "same count: quiet" 0 "nothing stuck"
+exit $f

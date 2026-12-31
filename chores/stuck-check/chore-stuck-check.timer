@@ -1,0 +1,11 @@
+[Unit]
+Description=Every 10 min: desktop programs that run but do nothing (arch-bootstrap chores/stuck-check)
+
+[Timer]
+OnBootSec=10min
+OnCalendar=*:0/10
+RandomizedDelaySec=60s
+Unit=chore@stuck-check.service
+
+[Install]
+WantedBy=timers.target
