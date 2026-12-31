@@ -1,0 +1,18 @@
+{
+  "created": "2026-12-31T00:00:00-05:00",
+  "updated": "2026-12-31T00:00:00-05:00",
+  "name": "070-reject-pingsender",
+  "description": "arch-bootstrap setup_opensnitch, 2026-12-31 (beast-arch 162): Firefox sends telemetry as it closes: never asks",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "reject",
+  "duration": "always",
+  "operator": {
+    "type": "regexp",
+    "operand": "process.path",
+    "sensitive": false,
+    "data": "^(/usr/lib/firefox/pingsender)$",
+    "list": []
+  }
+}

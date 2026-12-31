@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# tests/opensnitch (beast-arch 162): the rules are well formed and cover what must never be blocked, the switch from
+# learning mode happens once and only with a restarted UI, and the review chore lists what no rule of ours answered.
+cd "$(dirname "$0")/.." || exit 1
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; bad=0
+check() { if eval "$2"; then echo "pass  $1"; else echo "FAIL  $1"; bad=1; fi; }
+check "rules: name = file, the text copy of a list equals the list, allow has precedence, regexps compile, key connections match" 'python3 - <<"P"
+import json,glob,re,os
+R=[]
+for f in sorted(glob.glob("opensnitch/rules/*.json")):
+    r=json.load(open(f)); o=r["operator"]; R.append(r)
+    assert r["name"]+".json"==os.path.basename(f) and re.match(r"\d{3}-",r["name"]), f
+    assert r["enabled"] and r["action"] in ("allow","reject") and (r["precedence"] or r["action"]!="allow"), f
+    if o["type"]=="list": assert json.loads(o["data"])==o["list"], f
+    for x in o["list"] or [o]:
+        if x["type"]=="regexp": re.compile(x["data"])
+def first(**c):
+    for r in R:
+        o=r["operator"]
+        if all(x["type"]=="regexp" and re.search(x["data"],c.get(x["operand"],""),re.I) for x in (o["list"] or [o])): return r["name"],r["action"]
+def is_(want,path,ip,host,port):
+    got=first(**{"process.path":path,"dest.ip":ip,"dest.host":host,"dest.port":port}); assert got==want,(path,host,port,got)
+is_(("060-dns-public","allow"),"/usr/bin/adguardhome","9.9.9.9","dns.quad9.net","53")
+is_(("023-adguardhome","allow"),"/usr/bin/adguardhome","9.9.9.9","dns.quad9.net","443")
+is_(("030-browsers","allow"),"/opt/google/chrome/chrome","1.2.3.4","www.gstatic.com","443")
+is_(("070-reject-pingsender","reject"),"/usr/lib/firefox/pingsender","1.2.3.4","incoming.telemetry.mozilla.org","443")
+is_(("072-reject-flyctl-telemetry","reject"),"/home/ben/.fly/bin/flyctl","1.2.3.4","sentry.io","443")
+is_(("071-reject-cloud-metadata","reject"),"/usr/bin/nomad","169.254.169.254","","80")
+is_(None,"/home/ben/new-program","1.2.3.4","example.com","443")
+P'
+eval "$(sed -n '/^opensnitch_ui_asks() {/,/^}/p; /^setup_opensnitch() {/,/^}/p' bootstrap.sh)" || exit 1
+DRY_RUN=0; SCRIPT_DIR=$PWD; HOME=$t; ui=$t/.config/opensnitch/settings.conf; learn=$t/rules/999-learning-allow-all.json
+pacman() { :; }; pkill() { :; }; sleep() { :; }; run() { "$@"; }; ok() { :; }; did() { echo "$*" >>"$t/did"; }; warn() { echo "$*" >>"$t/warn"; }
+put_etc_file() { return 1; }; sudo() { case $1 in jq) return 0 ;; rm) command rm -f "${@:3}" ;; esac; }
+systemctl() { case $* in *LoadState*) echo "$load" ;; *is-active*) return "$active" ;; *start*) grep -c '^default_action=0' "$ui" >>"$t/started" ;; esac; }
+eval "$(declare -f setup_opensnitch | sed "s#/etc/opensnitchd/rules#$t/rules#g")"
+mkdir -p "$t/rules" "${ui%/*}"; touch "$learn"
+printf '[database]\nmax_days=2\n\n[global]\ndefault_action=1\ndefault_duration=6\ndefault_target=0\ndisable_popups=true\n\n[notifications]\nenabled=false\n' >"$ui"
+load=not-found active=0; setup_opensnitch
+check "no unit yet: learning mode stays, settings untouched" '[[ -e $learn && -s $t/warn ]] && grep -qx default_action=1 "$ui"'
+load=loaded active=3; setup_opensnitch
+check "the UI does not come up: learning mode stays" '[[ -e $learn ]]'
+load=loaded active=0; setup_opensnitch
+check "the switch: the UI started after the settings, the allow-all is gone" '[[ ! -e $learn && $(tail -1 "$t/started") == 1 ]]'
+check "settings: deny, 5 min, 30 s, pop-ups, all under [global]" '[[ $(sed -n "/^\[global\]/,/^\[notif/p" "$ui" | grep -cxE "default_action=0|default_duration=2|default_timeout=30|disable_popups=false") == 4 ]]'
+sed -i 's/^default_duration=2/default_duration=5/' "$ui"; setup_opensnitch
+check "a later run leaves Ben's settings alone" 'grep -qx default_duration=5 "$ui"'
+db=$t/.local/share/opensnitch/opensnitch.sqlite3; mkdir -p "${db%/*}" "$t/ops"
+sqlite3 "$db" "create table connections (time, process, dst_host, dst_ip, dst_port, protocol, rule);
+  insert into connections values ('2026-12-31 20:00','/usr/bin/a','a.example','1.1.1.1','443','tcp','030-browsers'),
+  ('2026-12-31 20:01','/usr/bin/b','b.example','1.1.1.2','443','tcp','deny-5m-simple-usr-bin-b'),
+  ('2026-12-31 20:02','/usr/bin/c','c.example','1.1.1.3','443','tcp','allow-always-simple-usr-bin-c')"
+env HOME="$t" OPS="$t/ops" XDG_STATE_HOME="$t/state" OPENSNITCH_REVIEW_SEND= bash chores/opensnitch-review/run.sh >/dev/null 2>&1
+check "the review lists the blocked and the answered one, with their rule, not ours" '[[ $(cut -f2,6 "$t"/ops/*-unmatched.tsv | tr "\t\n" ": ") == "/usr/bin/b:deny-5m-simple-usr-bin-b /usr/bin/c:allow-always-simple-usr-bin-c " ]]'
+exit $bad

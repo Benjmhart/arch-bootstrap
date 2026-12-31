@@ -20,17 +20,18 @@ new=$(sqlite3 -readonly -cmd '.timeout 30000' -separator $'\t' "$db" "
   group by 2,3,4,5 order by 1") || { echo "could not read $db"; exit 1; }
 added=$(awk -F'\t' 'FILENAME == ARGV[1] { k[$2 FS $3 FS $4 FS $5]; next } NF && !(($2 FS $3 FS $4 FS $5) in k)' "$seen" - <<<"$new" | tee -a "$seen" | grep -c .)
 total=$(grep -c . "$seen")
-# Staging (Ben 2026-12-24, beast-arch 162): rules sit above the last-resort 999-learning-allow-all, so a connection logged
-# under it matched no rule: it would prompt Ben once the allow-all goes. Folded daily into <host>-opensnitch-unmatched.tsv
-# (first time that run, program, destination, port, protocol); loopback and unknown programs kept, they would prompt too.
-fallback=999-learning-allow-all
+# Our own rules are named NNN-...; a connection logged under any other name was answered by Ben, or blocked for 5 minutes
+# because nobody answered (allow-/deny- and the duration are in the name). Folded daily into <host>-opensnitch-unmatched.tsv
+# (first time that run, program, destination, port, protocol, rule). Learning mode's allow-all (until 2026-12-31) counts too.
+# What opensnitchd drops while a prompt is already open is in no log.
+ours="(rule glob '[0-9][0-9][0-9]-*' and rule != '999-learning-allow-all')"
 unm=$ops/$(uname -n)-opensnitch-unmatched.tsv; touch "$unm"
 q() { sqlite3 -readonly -cmd '.timeout 30000' -separator $'\t' "$db" "$1"; }
 usince=$(cat "$state/unmatched-since" 2>/dev/null || echo 0)
-umax=$(q "select max(time) from connections where rule = '$fallback' and time > '$usince'") || { echo "could not read $db"; exit 1; }
+umax=$(q "select max(time) from connections where not $ours and time > '$usince'") || { echo "could not read $db"; exit 1; }
 if [[ -n $umax ]]; then
-  q "select min(time), coalesce(nullif(process,''), '(unknown)'), coalesce(nullif(dst_host,''), dst_ip), dst_port, protocol
-     from connections where rule = '$fallback' and time > '$usince' and time <= '$umax' group by 2,3,4,5 order by 1" >>"$unm" \
+  q "select min(time), coalesce(nullif(process,''), '(unknown)'), coalesce(nullif(dst_host,''), dst_ip), dst_port, protocol, rule
+     from connections where not $ours and time > '$usince' and time <= '$umax' group by 2,3,4,5,6 order by 1" >>"$unm" \
     || { echo "could not read $db"; exit 1; }
   echo "$umax" >"$state/unmatched-since"
 fi
@@ -38,16 +39,16 @@ fi
 last=$(cat "$state/last-sent" 2>/dev/null || echo 0)
 week=$(awk -F'\t' -v t="$last" '$1 > t' "$seen")
 ulast=$(cat "$state/unmatched-sent" 2>/dev/null || echo 0)
-wunm=$(awk -F'\t' -v t="$ulast" '$1 > t && !s[$2 FS $3 FS $4 FS $5]++' "$unm")
+wunm=$(awk -F'\t' -v t="$ulast" '$1 > t && !s[$2 FS $3 FS $4 FS $5 FS $6]++' "$unm")
 [[ -n $week || -n $wunm ]] || { echo "nothing new since the last review mail"; exit 0; }
-prompts=$(awk -F'\t' 'NR <= 200 { printf "  %s -> %s:%s/%s  (%s)\n", $2, $3, $4, $5, substr($1, 1, 16) }
+prompts=$(awk -F'\t' 'NR <= 200 { printf "  %s -> %s:%s/%s  (%s, %s)\n", $2, $3, $4, $5, substr($1, 1, 16), $6 }
   END { if (NR > 200) printf "  ... %d more in the file\n", NR - 200 }' <<<"$wunm")
 old=$(awk -F'\t' -v t="$last" '$1 <= t { print $2 }' "$seen" | sort -u)
 digest=$(awk -F'\t' '{ n[$2]++; if (n[$2] <= 8) s[$2] = s[$2] "    " $3 ":" $4 "/" $5 "\n" }
   END { for (p in n) printf "%s  (%d new destinations)\n%s", p, n[p], s[p] }' <<<"$week")
 newprogs=$(cut -f2 <<<"$week" | sort -u | comm -23 - <(printf '%s\n' "$old") | sed 's/^/  /')
-printf 'OpenSnitch on %s, new since %s (staging: rules in /etc/opensnitchd/rules, everything still allowed). Full list: %s\n\nWould prompt you (matched no rule, only %s): %d program/destination pairs since the last mail (%s)\n%s\n\nPrograms never seen before:\n%s\n\nNew destinations by program (first 8 each):\n%s\n\nReview: a rule for each expected "would prompt" pair, anything unexpected noted in beast-arch 162, then ack.\n' \
-  "$(uname -n)" "$( [[ $last == 0 ]] && echo the start || echo "$last")" "$seen" "$fallback" "$(grep -c . <<<"$wunm")" "$unm" \
+printf 'OpenSnitch on %s, new since %s. Full list: %s\n\nNo rule of ours matched: Ben answered, or it was blocked for lack of an answer (the rule name says which): %d since the last mail (%s)\n%s\n\nPrograms never seen before:\n%s\n\nNew destinations by program (first 8 each):\n%s\n\nReview: a rule in arch-bootstrap opensnitch/rules for each expected pair, anything unexpected noted in beast-arch 162, then ack.\n' \
+  "$(uname -n)" "$( [[ $last == 0 ]] && echo the start || echo "$last")" "$seen" "$(grep -c . <<<"$wunm")" "$unm" \
   "${prompts:-  (none)}" "${newprogs:-  (none)}" "$digest" \
   | "$inbox" send --to station-maintenance --subject "opensnitch review: $(uname -n), week to $(date +%F)" >/dev/null \
   || { echo "inbox send failed"; exit 1; }

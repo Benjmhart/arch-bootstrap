@@ -1,0 +1,33 @@
+{
+  "created": "2026-12-31T00:00:00-05:00",
+  "updated": "2026-12-31T00:00:00-05:00",
+  "name": "061-package-registries",
+  "description": "arch-bootstrap setup_opensnitch, 2026-12-31 (beast-arch 162): cargo, go and npm from any path (scratch toolchains, CI tool folders)",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "list",
+    "operand": "list",
+    "sensitive": false,
+    "data": "[{\"type\": \"regexp\", \"operand\": \"dest.host\", \"sensitive\": false, \"data\": \"^((index|static)\\\\.crates\\\\.io|(proxy|sum)\\\\.golang\\\\.org|registry\\\\.npmjs\\\\.org)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.port\", \"sensitive\": false, \"data\": \"^(443)$\", \"list\": []}]",
+    "list": [
+      {
+        "type": "regexp",
+        "operand": "dest.host",
+        "sensitive": false,
+        "data": "^((index|static)\\.crates\\.io|(proxy|sum)\\.golang\\.org|registry\\.npmjs\\.org)$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "dest.port",
+        "sensitive": false,
+        "data": "^(443)$",
+        "list": []
+      }
+    ]
+  }
+}

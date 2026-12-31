@@ -1,8 +1,8 @@
 {
   "created": "2026-12-24T00:00:00-05:00",
-  "updated": "2026-12-24T00:00:00-05:00",
+  "updated": "2026-12-31T00:00:00-05:00",
   "name": "032-qemu",
-  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-24 (beast-arch 162): testvm guests: mirrors, docker hub, tailscale STUN",
+  "description": "arch-bootstrap setup_opensnitch, staged 2026-12-24 (beast-arch 162): testvm guests: mirrors, docker hub, tailscale STUN; castiron's Android emulator",
   "enabled": true,
   "precedence": true,
   "nolog": false,
@@ -12,13 +12,13 @@
     "type": "list",
     "operand": "list",
     "sensitive": false,
-    "data": "[{\"type\": \"regexp\", \"operand\": \"process.path\", \"sensitive\": false, \"data\": \"^(/usr/bin/qemu-system-x86_64)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.port\", \"sensitive\": false, \"data\": \"^(80|123|443|3478)$\", \"list\": []}]",
+    "data": "[{\"type\": \"regexp\", \"operand\": \"process.path\", \"sensitive\": false, \"data\": \"^(/usr/bin/qemu-system-x86_64|/home/ben/\\\\.cache/castiron-android-emulator/emulator/qemu/linux-x86_64/qemu-system-x86_64(-headless)?)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.port\", \"sensitive\": false, \"data\": \"^(80|123|443|3478)$\", \"list\": []}]",
     "list": [
       {
         "type": "regexp",
         "operand": "process.path",
         "sensitive": false,
-        "data": "^(/usr/bin/qemu-system-x86_64)$",
+        "data": "^(/usr/bin/qemu-system-x86_64|/home/ben/\\.cache/castiron-android-emulator/emulator/qemu/linux-x86_64/qemu-system-x86_64(-headless)?)$",
         "list": []
       },
       {

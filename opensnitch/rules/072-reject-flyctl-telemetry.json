@@ -1,0 +1,33 @@
+{
+  "created": "2026-12-31T00:00:00-05:00",
+  "updated": "2026-12-31T00:00:00-05:00",
+  "name": "072-reject-flyctl-telemetry",
+  "description": "arch-bootstrap setup_opensnitch, 2026-12-31 (beast-arch 162): flyctl to Sentry and LaunchDarkly: never asks",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "reject",
+  "duration": "always",
+  "operator": {
+    "type": "list",
+    "operand": "list",
+    "sensitive": false,
+    "data": "[{\"type\": \"regexp\", \"operand\": \"process.path\", \"sensitive\": false, \"data\": \"^(/home/ben/\\\\.fly/bin/flyctl)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.host\", \"sensitive\": false, \"data\": \"^(.*\\\\.)?(sentry\\\\.io|launchdarkly\\\\.com)$\", \"list\": []}]",
+    "list": [
+      {
+        "type": "regexp",
+        "operand": "process.path",
+        "sensitive": false,
+        "data": "^(/home/ben/\\.fly/bin/flyctl)$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "dest.host",
+        "sensitive": false,
+        "data": "^(.*\\.)?(sentry\\.io|launchdarkly\\.com)$",
+        "list": []
+      }
+    ]
+  }
+}

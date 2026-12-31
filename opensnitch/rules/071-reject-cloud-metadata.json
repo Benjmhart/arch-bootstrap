@@ -1,0 +1,18 @@
+{
+  "created": "2026-12-31T00:00:00-05:00",
+  "updated": "2026-12-31T00:00:00-05:00",
+  "name": "071-reject-cloud-metadata",
+  "description": "arch-bootstrap setup_opensnitch, 2026-12-31 (beast-arch 162): the cloud metadata address does not exist here (nomad, SDKs probe it): never asks",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "reject",
+  "duration": "always",
+  "operator": {
+    "type": "regexp",
+    "operand": "dest.ip",
+    "sensitive": false,
+    "data": "^(169\\.254\\.169\\.254)$",
+    "list": []
+  }
+}

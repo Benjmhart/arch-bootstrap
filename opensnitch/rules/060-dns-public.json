@@ -1,0 +1,33 @@
+{
+  "created": "2026-12-31T00:00:00-05:00",
+  "updated": "2026-12-31T00:00:00-05:00",
+  "name": "060-dns-public",
+  "description": "arch-bootstrap setup_opensnitch, 2026-12-31 (beast-arch 162): plain DNS to the public resolvers: AdGuard Home finds its own upstreams this way (blocked, this host may lose DNS), scripts ask them when the home DNS is down",
+  "enabled": true,
+  "precedence": true,
+  "nolog": false,
+  "action": "allow",
+  "duration": "always",
+  "operator": {
+    "type": "list",
+    "operand": "list",
+    "sensitive": false,
+    "data": "[{\"type\": \"regexp\", \"operand\": \"dest.ip\", \"sensitive\": false, \"data\": \"^(1\\\\.1\\\\.1\\\\.1|1\\\\.0\\\\.0\\\\.1|9\\\\.9\\\\.9\\\\.9|149\\\\.112\\\\.112\\\\.112|8\\\\.8\\\\.8\\\\.8|8\\\\.8\\\\.4\\\\.4)$\", \"list\": []}, {\"type\": \"regexp\", \"operand\": \"dest.port\", \"sensitive\": false, \"data\": \"^(53)$\", \"list\": []}]",
+    "list": [
+      {
+        "type": "regexp",
+        "operand": "dest.ip",
+        "sensitive": false,
+        "data": "^(1\\.1\\.1\\.1|1\\.0\\.0\\.1|9\\.9\\.9\\.9|149\\.112\\.112\\.112|8\\.8\\.8\\.8|8\\.8\\.4\\.4)$",
+        "list": []
+      },
+      {
+        "type": "regexp",
+        "operand": "dest.port",
+        "sensitive": false,
+        "data": "^(53)$",
+        "list": []
+      }
+    ]
+  }
+}

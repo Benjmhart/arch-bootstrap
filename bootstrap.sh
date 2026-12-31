@@ -6958,12 +6958,25 @@ data_dir = \"/var/lib/castiron\"
 # login: ssh -L 3000:127.0.0.1:3000 media-center). It listens on this host's LAN and tailnet addresses, filled in at
 # seeding: systemd-resolved holds 127.0.0.53:53, so 0.0.0.0 fails (tried 2026-12-05). Started only after seeding: a first
 # start without a config opens the setup wizard to whoever reaches :3000. A changed address is reported, not rewritten.
-# OpenSnitch (PROFILES opensnitch; station-maintenance beast-arch 162, Ben 2026-12-16). Learning mode first: nothing is
-# blocked, every outbound connection is logged per program, and Ben builds rules from that before any deny.
+# OpenSnitch (PROFILES opensnitch; station-maintenance beast-arch 162, Ben 2026-12-16). opensnitch/rules/ allows what was
+# seen and expected in two weeks of learning mode; anything else asks Ben, and is blocked if he does not answer (2026-12-28).
 # - FlushConnsOnStart=false: the packaged true drops every open connection (agents' streams, ssh) when opensnitchd starts.
 # - The packaged DefaultAction is allow and QueueBypass true (traffic flows if the daemon dies): kept.
-# - The UI's own first-run defaults are a pop-up that DENIES on timeout, until restart: an unattended agent's connection
-#   would stay blocked. Seeded once (the UI rewrites this file): allow on timeout, no pop-ups. Ben turns pop-ups on later.
+# - An unanswered prompt blocks that program for 5 minutes, not longer: the same setting (default_duration) also fills the
+#   duration box when Ben answers himself, so a lasting yes means picking "forever". While one prompt is open, opensnitchd
+#   drops every other unmatched connection without logging it.
+# - With no UI running, opensnitchd falls back to its own DefaultAction: allow. So the UI is a unit that restarts (dotfiles).
+opensnitch_ui_asks() {   # <settings.conf>: pop-ups on, no answer = blocked for 5 min, UI restarted as its unit
+  local kv
+  [[ $(systemctl --user show -p LoadState --value opensnitch-ui.service) == loaded ]] || systemctl --user daemon-reload
+  [[ $(systemctl --user show -p LoadState --value opensnitch-ui.service) == loaded ]] || return 1
+  systemctl --user stop opensnitch-ui.service; pkill -u "$(id -u)" -x opensnitch-ui; sleep 1   # it writes its settings as it runs
+  for kv in default_action=0 default_duration=2 default_timeout=30 disable_popups=false; do
+    if grep -q "^${kv%=*}=" "$1"; then sed -i "s/^${kv%=*}=.*/$kv/" "$1"; else sed -i "/^\[global\]/a $kv" "$1"; fi
+  done
+  systemctl --user start opensnitch-ui.service; sleep 5
+  systemctl --user is-active --quiet opensnitch-ui.service
+}
 setup_opensnitch() {
   pacman -Qq opensnitch >/dev/null 2>&1 || return 0
   local f=/etc/opensnitchd/default-config.json tmp ui="$HOME/.config/opensnitch/settings.conf"
@@ -6976,9 +6989,9 @@ setup_opensnitch() {
   else ok "opensnitch: FlushConnsOnStart already off"; fi
   if [[ ! -e $ui ]]; then
     if (( ! DRY_RUN )); then
-      mkdir -p "${ui%/*}" && printf '[global]\ndefault_action=1\ndisable_popups=true\n' >"$ui"
+      mkdir -p "${ui%/*}" && printf '[global]\ndefault_action=0\ndefault_duration=2\ndefault_timeout=30\ndisable_popups=false\n' >"$ui"
     fi
-    did "opensnitch: UI seeded (allow on timeout, no pop-ups: $ui)"
+    did "opensnitch: UI seeded (asks; no answer blocks for 5 min: $ui)"
   fi
   # The UI's connection log defaults to an in-memory database: learning mode's record vanished at every restart (found
   # 2026-12-18, beast-arch 162). On disk instead, 30 days kept. Added once when the file has no database section yet.
@@ -7002,25 +7015,25 @@ setup_opensnitch() {
     (( DRY_RUN )) || sed -i 's/^max_days=30$/max_days=2/' "$ui"
     did "opensnitch: UI log kept 2 days ($ui; restart opensnitch-ui to apply)"
   fi
-  # Learning mode answers everything itself: without a rule, the UI still flashed a prompt and a notification for each new
-  # program ("annoying and disruptive", Ben 2026-12-19; disable_popups works only with a 0 s timeout, and even then it
-  # opens the dialog). So a permanent allow-all rule answers whatever no other rule does, and the daemon never asks.
-  # Staging (Ben 2026-12-24, beast-arch 162: "stage rules then switch to prompting me"): opensnitch/rules/ holds the
-  # per-program and per-network allow rules, each with precedence: in 1.7 the daemon walks rules by name and returns the
-  # first match that is a deny or has precedence, otherwise the LAST match, so without precedence the allow-all would be
-  # logged for everything. The allow-all is 999-learning-allow-all, no precedence: a connection is logged under it only
-  # when no rule above matched, and chores/opensnitch-review mails those as "would prompt you". At the switch (~12-31)
-  # 999 moves to `retired` and unmatched connections prompt Ben. A rule file no longer wanted goes in `retired` (deleted).
-  # The allow-all goes in before the old 000 one comes out: no instant without a catch-all rule, or the UI prompts.
-  local r retired="000-learning-allow-all.json"
+  # Rules: allow needs precedence (1.7 walks them by name and returns the first match that denies or has precedence, else
+  # the LAST match). A rule file no longer wanted goes in `retired` (deleted).
+  local r retired="000-learning-allow-all.json" learn=/etc/opensnitchd/rules/999-learning-allow-all.json
   for r in "$SCRIPT_DIR"/opensnitch/rules/*.json; do
     put_etc_file "/etc/opensnitchd/rules/${r##*/}" "$(<"$r")" "opensnitch rule ${r##*/}" || true
   done
   for r in $retired; do
     if [[ -e /etc/opensnitchd/rules/$r ]]; then run sudo rm -f "/etc/opensnitchd/rules/$r" && did "opensnitch: retired rule $r removed"; fi
   done
+  # The switch, once, while learning mode's allow-all is still there; after it, the UI's settings are Ben's. The UI hands
+  # opensnitchd its default action only when it connects, so it restarts BEFORE the allow-all goes.
+  if [[ -e $learn ]]; then
+    if (( DRY_RUN )); then did "opensnitch: would ask from now on (learning mode ends)"
+    elif opensnitch_ui_asks "$ui"; then
+      run sudo rm -f "$learn" && did "opensnitch: learning mode is over: a new kind of connection asks you, and is blocked for 5 min without an answer"
+    else warn "opensnitch: the UI did not restart as opensnitch-ui.service -- still in learning mode, the next run tries again"; fi
+  fi
   if ! systemctl is-enabled --quiet opensnitchd 2>/dev/null; then
-    run sudo systemctl enable --now opensnitchd && did "opensnitchd enabled and started (allow-all, logging)"
+    run sudo systemctl enable --now opensnitchd && did "opensnitchd enabled and started"
   else ok "opensnitchd already enabled"; fi
 }
 
