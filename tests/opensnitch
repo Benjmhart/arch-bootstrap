@@ -31,12 +31,17 @@ P'
 eval "$(sed -n '/^opensnitch_ui_asks() {/,/^}/p; /^setup_opensnitch() {/,/^}/p' bootstrap.sh)" || exit 1
 DRY_RUN=0; SCRIPT_DIR=$PWD; HOME=$t; ui=$t/.config/opensnitch/settings.conf; learn=$t/rules/999-learning-allow-all.json
 pacman() { :; }; pkill() { :; }; sleep() { :; }; run() { "$@"; }; ok() { :; }; did() { echo "$*" >>"$t/did"; }; warn() { echo "$*" >>"$t/warn"; }
-put_etc_file() { return 1; }; sudo() { case $1 in jq) return 0 ;; rm) command rm -f "${@:3}" ;; esac; }
+put_etc_file() { return 1; }; sudo() { case $1 in jq) return 0 ;; rm) command rm -f "${@:3}" ;; cp) command cp "${@:2}"; echo cp >>"$t/cp" ;; esac; }
+attention() { echo "$*" >>"$t/attention"; }
 systemctl() { case $* in *LoadState*) echo "$load" ;; *is-active*) return "$active" ;; *start*) grep -c '^default_action=0' "$ui" >>"$t/started" ;; esac; }
 eval "$(declare -f setup_opensnitch | sed "s#/etc/opensnitchd/rules#$t/rules#g")"
 mkdir -p "$t/rules" "${ui%/*}"; touch "$learn"
 printf '[database]\nmax_days=2\n\n[global]\ndefault_action=1\ndefault_duration=6\ndefault_target=0\ndisable_popups=true\n\n[notifications]\nenabled=false\n' >"$ui"
+cp opensnitch/rules/*.json "$t/rules/"; rm "$t/rules/052-scripting-443.json"; load=loaded active=0; setup_opensnitch
+check "a rule is missing: told, the allow-all stays" '[[ -e $learn ]] && grep -q 052-scripting-443 "$t/attention"'
+echo old >"$t/rules/052-scripting-443.json"; ino=$(stat -c %i "$t/rules/052-scripting-443.json"); rm "$t/warn"
 load=not-found active=0; setup_opensnitch
+check "a changed rule is written in place, not replaced (opensnitchd deletes a replaced one)" '[[ $(stat -c %i "$t/rules/052-scripting-443.json") == "$ino" && $(wc -l <"$t/cp") == 1 ]] && cmp -s opensnitch/rules/052-scripting-443.json "$t/rules/052-scripting-443.json"'
 check "no unit yet: learning mode stays, settings untouched" '[[ -e $learn && -s $t/warn ]] && grep -qx default_action=1 "$ui"'
 load=loaded active=3; setup_opensnitch
 check "the UI does not come up: learning mode stays" '[[ -e $learn ]]'

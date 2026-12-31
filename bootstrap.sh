@@ -7023,10 +7023,20 @@ setup_opensnitch() {
   fi
   # Rules: allow needs precedence (1.7 walks them by name and returns the first match that denies or has precedence, else
   # the LAST match). A rule file no longer wanted goes in `retired` (deleted).
-  local r retired="000-learning-allow-all.json" learn=/etc/opensnitchd/rules/999-learning-allow-all.json
+  local r retired="000-learning-allow-all.json" learn=/etc/opensnitchd/rules/999-learning-allow-all.json lost=""
+  # A changed rule is written in place (cp), never replaced (install, put_etc_file): 1.7.2 answers a file's removal by
+  # deleting that rule's file BY NAME, the new one with it. On 2026-12-31 four of six changed rules went that way, the
+  # allow-all after them, and browsers, python and curl were blocked on beast-arch, CI included.
   for r in "$SCRIPT_DIR"/opensnitch/rules/*.json; do
-    put_etc_file "/etc/opensnitchd/rules/${r##*/}" "$(<"$r")" "opensnitch rule ${r##*/}" || true
+    if [[ -e /etc/opensnitchd/rules/${r##*/} ]] && ! cmp -s "$r" "/etc/opensnitchd/rules/${r##*/}"; then
+      run sudo cp "$r" "/etc/opensnitchd/rules/${r##*/}" && did "opensnitch rule ${r##*/} updated"
+    else put_etc_file "/etc/opensnitchd/rules/${r##*/}" "$(<"$r")" "opensnitch rule ${r##*/}" || true; fi
   done
+  (( DRY_RUN )) || sleep 2   # let opensnitchd react before looking
+  for r in "$SCRIPT_DIR"/opensnitch/rules/*.json; do
+    (( DRY_RUN )) || [[ -e /etc/opensnitchd/rules/${r##*/} ]] || lost+=" ${r##*/}"
+  done
+  [[ -z $lost ]] || attention "opensnitch: rules missing after the update:$lost -- what they allow is asked about, then blocked"
   for r in $retired; do
     if [[ -e /etc/opensnitchd/rules/$r ]]; then run sudo rm -f "/etc/opensnitchd/rules/$r" && did "opensnitch: retired rule $r removed"; fi
   done
@@ -7034,6 +7044,7 @@ setup_opensnitch() {
   # opensnitchd its default action only when it connects, so it restarts BEFORE the allow-all goes.
   if [[ -e $learn ]]; then
     if (( DRY_RUN )); then did "opensnitch: would ask from now on (learning mode ends)"
+    elif [[ -n $lost ]]; then warn "opensnitch: still in learning mode until every rule is in place"
     elif opensnitch_ui_asks "$ui"; then
       run sudo rm -f "$learn" && did "opensnitch: learning mode is over: a new kind of connection asks you, and is blocked for 5 min without an answer"
     else warn "opensnitch: the UI did not restart as opensnitch-ui.service -- still in learning mode, the next run tries again"; fi
