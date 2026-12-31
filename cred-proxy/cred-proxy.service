@@ -1,0 +1,26 @@
+# Written by arch-bootstrap (setup_cred_proxy; fleet-control fleet 86). Programs call http://127.0.0.1:8786/deepseek/...
+# with the token in ~/.config/cred-proxy/token as their API key; the proxy puts the real key in. Its own user, so nothing
+# running as ben reads the key. --allow-domain is required: without one nono forwards to any host.
+[Unit]
+Description=Credentials proxy: adds API keys to agents' requests (nono)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/cred-proxy/deepseek
+
+[Service]
+DynamicUser=yes
+LoadCredential=deepseek:/etc/cred-proxy/deepseek
+LoadCredential=token:/etc/cred-proxy/token
+RuntimeDirectory=cred-proxy
+Environment=HOME=/run/cred-proxy
+ExecStart=/bin/sh -c 'NONO_PROXY_PASS=$$(cat "$$CREDENTIALS_DIRECTORY/token") exec /usr/local/lib/cred-proxy/nono proxy -v --port 8786 --profile /etc/cred-proxy.json --allow-domain api.deepseek.com --allow-endpoint "deepseek:POST:/chat/completions" --allow-endpoint "deepseek:POST:/v1/chat/completions" --allow-endpoint "deepseek:GET:/models"'
+Restart=on-failure
+RestartSec=5
+ProtectHome=yes
+ProtectProc=invisible
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

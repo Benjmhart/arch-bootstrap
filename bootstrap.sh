@@ -3125,21 +3125,25 @@ install_activitywatch() {   # SR&ED time records (Ben 2026-12-13; station-mainte
   rm -rf "$tmp"
 }
 
+NONO_VER=0.83.0 NONO_SUM=e3e659589a8cfc7676d228c7e0657288f86c8cee83dce3947c7debeccce45aab
+fetch_nono() {   # <dir>: the pinned nono, checked, as <dir>/nono
+  curl -fsSL -o "$1/nono.tgz" "https://github.com/nolabs-ai/nono/releases/download/v$NONO_VER/nono-v$NONO_VER-x86_64-unknown-linux-gnu.tar.gz" || return 1
+  echo "$NONO_SUM  $1/nono.tgz" | sha256sum -c --quiet || return 1
+  tar -xzf "$1/nono.tgz" -C "$1" nono
+}
 install_nono() {
   [[ $HOSTNAME_SHORT == beast-arch && $(uname -m) == x86_64 ]] || return 0
-  local ver=0.83.0 sum=e3e659589a8cfc7676d228c7e0657288f86c8cee83dce3947c7debeccce45aab tmp
-  local url="https://github.com/nolabs-ai/nono/releases/download/v$ver/nono-v$ver-x86_64-unknown-linux-gnu.tar.gz"
-  if [[ $("$HOME/.local/bin/nono" --version 2>/dev/null) == "nono $ver" ]]; then ok "nono $ver"; return 0; fi
+  local tmp
+  if [[ $("$HOME/.local/bin/nono" --version 2>/dev/null) == "nono $NONO_VER" ]]; then ok "nono $NONO_VER"; return 0; fi
   if (( DRY_RUN )); then
-    printf '%s  would run:%s install nono %s into ~/.local/bin (pinned sha256)\n' "$C_DIM" "$C_RESET" "$ver"
+    printf '%s  would run:%s install nono %s into ~/.local/bin (pinned sha256)\n' "$C_DIM" "$C_RESET" "$NONO_VER"
     return 0
   fi
   tmp=$(mktemp -d)
-  if curl -fsSL -o "$tmp/nono.tgz" "$url" && echo "$sum  $tmp/nono.tgz" | sha256sum -c --quiet \
-     && tar -xzf "$tmp/nono.tgz" -C "$tmp" nono && install -m755 "$tmp/nono" "$HOME/.local/bin/nono"; then
-    ok "nono $ver installed"
+  if fetch_nono "$tmp" && install -m755 "$tmp/nono" "$HOME/.local/bin/nono"; then
+    ok "nono $NONO_VER installed"
   else
-    warn "nono $ver: download failed or checksum mismatch"
+    warn "nono $NONO_VER: download failed or checksum mismatch"
   fi
   rm -rf "$tmp"
 }
@@ -7039,6 +7043,37 @@ setup_opensnitch() {
   else ok "opensnitchd already enabled"; fi
 }
 
+# The credentials proxy (fleet-control fleet 86; Ben 2026-12-31 "Prototype a small one"): nono as a service under its own
+# user puts the DeepSeek key into requests, so agents never hold it. Off until root puts the key in /etc/cred-proxy/deepseek.
+# Its nono is root's own copy: ~/.local/bin/nono can be replaced by anything running as ben.
+setup_cred_proxy() {
+  case $HOSTNAME_SHORT in beast-arch|media-center) ;; *) return 0 ;; esac
+  local bin=/usr/local/lib/cred-proxy/nono token=$HOME/.config/cred-proxy/token changed=0 tmp
+  if [[ $("$bin" --version 2>/dev/null) != "nono $NONO_VER" ]]; then
+    if (( DRY_RUN )); then info "(dry run) would install nono $NONO_VER for the credentials proxy"
+    else
+      tmp=$(mktemp -d)
+      if fetch_nono "$tmp" && run sudo install -D -o root -g root -m755 "$tmp/nono" "$bin"; then did "nono $NONO_VER for the credentials proxy"; changed=1
+      else warn "credentials proxy: nono $NONO_VER not installed (download or checksum)"; rm -rf "$tmp"; return 0; fi
+      rm -rf "$tmp"
+    fi
+  fi
+  if (( ! DRY_RUN )); then
+    [[ -s $token ]] || ( umask 077; mkdir -p "${token%/*}"; od -An -N24 -tx1 /dev/urandom | tr -d ' \n' > "$token" )
+    if ! sudo cmp -s "$token" /etc/cred-proxy/token; then
+      run sudo install -d -m700 /etc/cred-proxy && run sudo install -m600 "$token" /etc/cred-proxy/token && did "credentials proxy: its token" && changed=1
+    fi
+  fi
+  put_etc_file /etc/cred-proxy.json "$(<"$SCRIPT_DIR/cred-proxy/profile.json")" "credentials proxy: services" && changed=1
+  put_etc_file /etc/systemd/system/cred-proxy.service "$(<"$SCRIPT_DIR/cred-proxy/cred-proxy.service")" "credentials proxy unit" && changed=1
+  (( changed )) && run sudo systemctl daemon-reload
+  systemctl is-enabled --quiet cred-proxy.service 2>/dev/null || run sudo systemctl enable cred-proxy.service
+  if (( DRY_RUN )); then return 0; fi
+  if ! sudo test -s /etc/cred-proxy/deepseek; then info "credentials proxy: no key yet, so it stays off (/etc/cred-proxy/deepseek)"; return 0; fi
+  if (( changed )) || ! systemctl is-active --quiet cred-proxy.service; then run sudo systemctl restart cred-proxy.service; fi
+  systemctl is-active --quiet cred-proxy.service && ok "credentials proxy running" || warn "credentials proxy is not running"
+}
+
 setup_adguardhome() {
   pacman -Qq adguardhome >/dev/null 2>&1 || return 0
   local d=/var/lib/adguardhome f=/var/lib/adguardhome/AdGuardHome.yaml dev lan ts tmp
@@ -8456,6 +8491,7 @@ stage_services() {
   configure_earlyoom
   configure_ananicy
   setup_adguardhome
+  setup_cred_proxy
   setup_dns_vip
   setup_opensnitch
   configure_smartd

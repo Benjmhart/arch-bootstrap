@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# tests/cred-proxy: setup_cred_proxy stays off without a key and starts with one; where nono is installed, the shipped
+# profile and options are run against a fake DeepSeek (dummy key, loopback only, ~5 s).
+cd "$(dirname "$0")/.." || exit 1
+t=$(mktemp -d); trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$t"' EXIT; bad=0
+check() { if eval "$2"; then echo "pass  $1"; else echo "FAIL  $1"; bad=1; fi; }
+f=$(sed -n '/^setup_cred_proxy() {/,/^}/p' bootstrap.sh); eval "${f//\/usr\/local\/lib/$t/lib}"; eval "$(grep '^NONO_VER=' bootstrap.sh)"
+HOSTNAME_SHORT=media-center HOME=$t/home SCRIPT_DIR=$PWD DRY_RUN=0; mkdir -p "$HOME"
+fetch_nono() { printf '#!/bin/sh\necho "nono %s"\n' "$NONO_VER" > "$1/nono"; }
+run() { "$@"; }; ok() { :; }; did() { :; }; info() { echo "$*" >> "$t/info"; }; warn() { echo "warn: $*"; }
+sudo() { local a=("${@//\/etc\/cred-proxy/$t/etc}"); a=("${a[@]/#root/$(id -un)}"); "${a[@]}"; }
+put_etc_file() { [[ $(cat "$t/${1##*/}" 2>/dev/null) == "$2" ]] && return 1; printf '%s\n' "$2" > "$t/${1##*/}"; }
+systemctl() { case $1 in restart) echo x >> "$t/restarts"; touch "$t/active" ;; is-active) [[ -e $t/active ]] ;; is-enabled) return 1 ;; esac; }
+: > "$t/restarts"
+setup_cred_proxy
+check "no key: not started, and it says so" '[[ ! -s $t/restarts ]] && grep -q "no key yet" "$t/info"'
+check "the token is private and root has the same one" '[[ $(stat -c %a "$HOME/.config/cred-proxy/token") == 600 ]] && cmp -s "$HOME/.config/cred-proxy/token" "$t/etc/token"'
+echo k > "$t/etc/deepseek"; setup_cred_proxy; setup_cred_proxy
+check "with a key: started once, a second run changes nothing" '[[ $(wc -l < "$t/restarts") == 1 ]]'
+n=$(command -v nono || ls /usr/local/lib/cred-proxy/nono 2>/dev/null)
+if [[ -n $n ]]; then
+  python3 -c '
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(s):
+        s.rfile.read(int(s.headers.get("content-length") or 0)); b=(s.path+" "+str(s.headers.get("Authorization"))).encode()
+        s.send_response(200); s.send_header("content-length",str(len(b))); s.end_headers(); s.wfile.write(b)
+    do_GET=do_POST
+    def log_message(s,*a): pass
+http.server.HTTPServer(("127.0.0.1",18997),H).serve_forever()' &
+  printf dummy-key > "$t/key"
+  sed "s#https://api.deepseek.com#http://127.0.0.1:18997#; s#/run/credentials/cred-proxy.service/deepseek#$t/key#" cred-proxy/profile.json > "$t/p.json"
+  cmd=$(sed -n 's/^ExecStart=.*\(proxy -v .*\).$/\1/p' cred-proxy/cred-proxy.service)
+  cmd=${cmd/--port 8786/--port 18996}; cmd=${cmd/\/etc\/cred-proxy.json/$t\/p.json}; cmd=${cmd/--allow-domain api.deepseek.com/--allow-domain 127.0.0.1}
+  eval "HOME=$t/home NONO_PROXY_PASS=tok $n $cmd" > "$t/log" 2>&1 &
+  u=http://127.0.0.1:18996; for _ in {1..40}; do curl -s -o /dev/null $u && break; sleep 0.2; done
+  c() { curl -s -m 5 -w ' %{http_code}' "$@"; }
+  check "a chat request gets the key" '[[ $(c -d x -H "Authorization: Bearer tok" $u/deepseek/chat/completions) == "/chat/completions Bearer dummy-key 200" ]]'
+  check "a wrong token is refused" '[[ $(c -d x -H "Authorization: Bearer no" $u/deepseek/chat/completions) == *401 ]]'
+  check "another path is refused" '[[ $(c -H "Authorization: Bearer tok" $u/deepseek/user/balance) == *403 ]]'
+  check "another host is refused" '[[ $(curl -s -m 5 -o /dev/null -w "%{http_connect}" -x http://x:tok@127.0.0.1:18996 https://example.com/) == 403 ]]'
+  check "the key is not in its log" '! grep -q dummy-key "$t/log"'
+else echo "skip  the proxy itself: nono not installed here"; fi
+exit $bad
