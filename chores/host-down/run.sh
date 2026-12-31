@@ -19,15 +19,18 @@ if [[ $dns != unknown ]]; then
 fi
 hosts=${ALWAYS_ON_HOSTS:-beast-arch media-center surfboard}
 last=${XDG_STATE_HOME:-$HOME/.local/state}/chores/host-down.last
+# A host missing from the list (removed, or never let back in) is down too: surfboard was cut off for 2 h on 2026-12-30
+# and this said "none". All of them missing is this machine's own login: not judged.
 down=$(tailscale status --json | jq -r --arg h "$hosts" '
-  ($h | split(" ")) as $want | .Peer[] | (.DNSName | split(".")[0]) as $n | select($want | index($n)) |
-  select(.Online | not) |
-  select((.LastSeen | sub("\\.[0-9]+"; "") | fromdateiso8601) < (now - 600)) | $n' | sort | paste -sd' ')
+  ($h | split(" ")) as $want | [.Peer[] | {n: (.DNSName | split(".")[0]), Online, LastSeen} | select(.n as $n | $want | index($n))] as $have |
+  ($have[] | select(.Online | not) |
+    select((.LastSeen | sub("\\.[0-9]+"; "") | fromdateiso8601) < (now - 600)) | .n),
+  (if $have == [] then empty else ($want - [$have[].n])[] end)' | sort | paste -sd' ')
 was=$(cat "$last" 2>/dev/null || true)
 echo "$down" > "$last"
 if [[ $down != "$was" ]]; then
   back=$(comm -23 <(tr ' ' '\n' <<<"$was" | sort) <(tr ' ' '\n' <<<"$down" | sort) | paste -sd' ')
-  echo "off the tailnet 10+ min: ${down:-none}${back:+; back: $back}"
+  echo "off the tailnet 10+ min, or removed from it: ${down:-none}${back:+; back: $back}"
   exit 75
 fi
 (( rc )) && exit "$rc"

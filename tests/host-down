@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# tests/host-down -- the chore's DNS part: one holder is quiet, two or none notify once, the return notifies once.
+# tests/host-down -- DNS: one holder is quiet, two or none notify once, the return notifies once. Hosts: offline 10+ min or
+# missing from the tailnet notifies once, so does the return; all missing is not judged.
 set -u
 src=$(cd "$(dirname "$0")/.." && pwd); t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 mkdir -p "$t/ab/chores/host-down" "$t/ab/tools" "$t/bin" "$t/st/chores"; cp "$src/chores/host-down/run.sh" "$t/ab/chores/host-down/"
 printf '#!/bin/sh\ncat %s/dns\n' "$t" >"$t/ab/tools/dns-hosts"
-printf '#!/bin/sh\necho "{\\"Peer\\":{}}"\n' >"$t/bin/tailscale"; chmod +x "$t/ab/tools/dns-hosts" "$t/bin/tailscale"
+echo '{"Peer":{}}' >"$t/peers"; printf '#!/bin/sh\ncat %s/peers\n' "$t" >"$t/bin/tailscale"; chmod +x "$t/ab/tools/dns-hosts" "$t/bin/tailscale"
 f=0; want() { printf '%b' "$3" >"$t/dns"; out=$(PATH="$t/bin:$PATH" XDG_STATE_HOME="$t/st" DNS_RECHECK=0 bash "$t/ab/chores/host-down/run.sh" 2>&1); rc=$?
   (( rc == $2 )) && echo "pass  $1" || { echo "FAIL  $1 (rc $rc, want $2): $out"; f=1; }; }
 want "one holder: quiet" 0 'a holder\nb ready\n'
@@ -13,4 +14,18 @@ want "still two: quiet" 0 'a holder\nb holder\n'
 want "all unreachable (own network): not judged" 0 'a down\nb down\n'
 want "one again: notify" 75 'a holder\nb ready\n'
 want "none: notify" 75 'a down\nb not-ready\n'
+peer() { printf '"%s":{"DNSName":"%s.x.ts.net.","Online":%s,"LastSeen":"%s"}' "$1" "$1" "$2" "$3"; }
+old=2026-01-01T00:00:00.5Z; new=$(date -u +%FT%TZ)
+hosts() { local IFS=,; echo "{\"Peer\":{$*}}" >"$t/peers"; }
+b=$(peer beast-arch true $old) m=$(peer media-center true $old) s=$(peer surfboard true $old) d='a holder\n'
+says() { [[ $out == *"$1"* ]] && echo "pass    says: $1" || { echo "FAIL    wanted '$1' in: $out"; f=1; }; }
+want "DNS holder back: notify" 75 "$d"
+hosts "$b" "$m" "$s"; want "all online: quiet" 0 "$d"
+hosts "$b" "$m" "$(peer surfboard false "$new")"; want "offline just now: quiet" 0 "$d"
+hosts "$b" "$m" "$(peer surfboard false $old)"; want "offline 10+ min: notify" 75 "$d"; says "removed from it: surfboard"
+hosts "$b" "$m"; want "then removed: still down, quiet" 0 "$d"
+hosts "$b" "$m" "$s"; want "back: notify" 75 "$d"; says "back: surfboard"
+hosts "$b" "$m"; want "removed from the tailnet: notify" 75 "$d"; says "removed from it: surfboard"
+hosts "$b" "$m" "$s"; want "back in: notify" 75 "$d"
+echo '{"Peer":{}}' >"$t/peers"; want "all missing (own login): not judged" 0 "$d"
 exit $f
