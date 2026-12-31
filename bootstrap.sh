@@ -2480,13 +2480,15 @@ sys.exit(0 if all(os.path.exists(p) and open(p).read() == c for p, c in f.items(
 # stays as it is: `marketplace add` refuses a ref other than that entry's, and an entry unlike what was added hides the
 # marketplace (2.1.358). So it is added at the entry's ref once, then the checkout is moved to the pin, commit checked.
 install_browser_steering() {
-  local c=${CLAUDE_CONFIG_DIR:-$HOME/.claude} m p=browser-steering@browser-steering tag sha ref v
+  local c=${CLAUDE_CONFIG_DIR:-$HOME/.claude} m p=browser-steering@browser-steering tag sha ref was v
   have claude && have jq || return 0
   read -r _ _ tag sha < <(awk '$1 == "mkt:browser-steering"' "$SCRIPT_DIR/pins-micro.txt" 2>/dev/null) || true
   [[ -n ${sha:-} ]] || return 0
   m=$c/plugins/marketplaces/browser-steering
-  if [[ ! -d $m/.git ]]; then
-    ref=$(jq -r '.extraKnownMarketplaces["browser-steering"].source.ref // empty' "$c/settings.json" 2>/dev/null) || true
+  ref=$(jq -r '.extraKnownMarketplaces["browser-steering"].source.ref // empty' "$c/settings.json" 2>/dev/null) || true
+  was=$(jq -r '.["browser-steering"].source.ref // empty' "$c/plugins/known_marketplaces.json" 2>/dev/null) || true
+  # the entry's ref changed since the add: hidden, every update says "not found" (carbon + surfboard, 2026-12-31): add again
+  if [[ ! -d $m/.git || ( -n $ref && $was != "$ref" ) ]]; then
     run claude plugin marketplace add "Benjmhart/browser-steering#${ref:-$tag}" >/dev/null || { warn "browser-steering: marketplace not added -- next run"; return 0; }
   fi
   if [[ $(git -C "$m" rev-parse HEAD 2>/dev/null) != "$sha" ]]; then

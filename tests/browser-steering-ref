@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# install_browser_steering: a marketplace added at another ref than settings.json names is added again, then updated
+set -euo pipefail
+cd "$(dirname "$0")/.."; t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+eval "$(sed -n '/^install_browser_steering() {/,/^}$/p' bootstrap.sh)"
+export CLAUDE_CONFIG_DIR=$t; SCRIPT_DIR=$t DRY_RUN=0; mkdir -p "$t/plugins/marketplaces/browser-steering/.git"
+echo 'mkt:browser-steering url v2 newsha1234' > "$t/pins-micro.txt"
+echo '{"extraKnownMarketplaces":{"browser-steering":{"source":{"ref":"v2"}}}}' > "$t/settings.json"
+have() { :; }; run() { "$@"; }; ok() { echo "ok $*"; }; did() { echo "did $*"; }; warn() { echo "warn $*"; }; attention() { warn "$@"; }
+git() { echo newsha1234; }   # the checkout is at the pin already, as on carbon
+known() { echo "{\"browser-steering\":{\"source\":{\"ref\":\"$1\"}}}" > "$t/plugins/known_marketplaces.json"; }
+put() { echo "{\"plugins\":{\"browser-steering@browser-steering\":[{\"gitCommitSha\":\"$1\"}]}}" > "$t/plugins/installed_plugins.json"; }
+claude() {
+  echo "$*" >> "$t/calls"
+  case "$*" in *"marketplace add"*) known "${4##*#}" ;;
+    *) [[ $(jq -r '.["browser-steering"].source.ref' "$t/plugins/known_marketplaces.json") == v2 ]] || return 1; put newsha1234 ;; esac
+}
+is() { : > "$t/calls"; local o; o=$(install_browser_steering); [[ $o == $2 && $(wc -l < "$t/calls") == "$3" ]] || { echo "FAIL $1: '$o'"; cat "$t/calls"; exit 1; }; echo "ok $1"; }
+known v1; put oldsha1234; is "other ref: added again, updated" "did *at v2*" 2
+known v2; put oldsha1234; is "same ref: only updated" "did *at v2*" 1
+is "at the pin: left" "ok *" 0
