@@ -1052,6 +1052,9 @@ echo "plugins=$(herdr plugin list 2>/dev/null | grep -o "github:[^]]*" | sed "s|
 echo "kernel=$(uname -r)"
 echo "installed=$(pacman -Q linux 2>/dev/null | awk "{print \$2}" | sed "s/\.arch/-arch/")"
 echo "failed=$(systemctl --failed --plain --no-legend 2>/dev/null | awk "{print \$1}" | tr "\n" " ")$(systemctl --user --failed --plain --no-legend 2>/dev/null | awk "{print \"user:\" \$1}" | tr "\n" " ")"
+# A unit that dies and is restarted over and over is "activating", never "failed": herdr-inandout did it 200 times on
+# three hosts while the push of 2026-12-31 10:37 said OK. 3 restarts in 5 min; 30 h of journals on five hosts: only real loops reach it.
+echo "loop=$(journalctl --since "${LOOP_SINCE:-5 min ago}" --no-pager -q -o cat -g "Scheduled restart job" 2>/dev/null | awk "{sub(/:\$/, \"\", \$1); n[\$1]++} END {for (u in n) if (n[u] >= 3) printf \"%s(%dx) \", u, n[u]}")"
 echo "x=$(pgrep -x "xmonad.*|sway" >/dev/null && echo 1 || echo 0)"   # a desk: the WM starts the helpers (surfboard runs X for Steam only)
 echo "watch=$(pgrep -f "[q]ueues.py watch" >/dev/null && echo 1 || echo 0)"
 echo "oio=$(pgrep -f "[i]nandout.py daemon" >/dev/null && echo 1 || echo 0)"
@@ -1106,6 +1109,7 @@ $PROBE"
     fi
     (( ${P[$h.free]:-0} >= 5 )) || note_ "$h: / has ${P[$h.free]}G free (bootstrap gate: 5G)"
     [[ -z ${P[$h.failed]// } ]] || note_ "$h: failed units: ${P[$h.failed]}"
+    [[ -z ${P[$h.loop]// } ]] || note_ "$h: restarting over and over (last 5 min): ${P[$h.loop]}"
     # braces: without them every host was in NO_REBOOT, so reboot_offer never asked (2026-12-19 to 12-31)
     [[ -z ${P[$h.broken]// } ]] || { note_ "$h: LIBRARIES MISSING for ${P[$h.broken]}: sudo/login/ssh/pacman may fail (a half-done upgrade?). Do not reboot it; fix first"; NO_REBOOT+=("$h"); }
     printf '%-13s %-12s %-7s %-16s %-5s %-5s %s\n' "$h" "$sn" "${P[$h.herdr]:-none}" "$kern" "$desk" "${P[$h.free]}G" "${P[$h.failed]:--}"

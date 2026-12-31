@@ -35,4 +35,11 @@ ssh() { local h=; for h; do [[ $h == h[12] ]] && break; done; printf 'free=50\nk
 bash() { printf 'free=50\nkernel=1\ninstalled=1\n'; }
 attn() { :; }; verify >/dev/null
 check "verify: new kernels on h1 and h2, only the broken h2 is do-not-reboot" '[[ "${REBOOT_HOSTS[*]}" == "h1 h2" && "${NO_REBOOT[*]}" == h2 ]]'
+eval "$(sed -n '/^echo "loop=/p' tools/fleet | sed 's/^echo "loop=/loop() { echo "loop=/; s/$/; }/')"
+line='.service:_Scheduled_restart_job,'
+J="a$line a$line a$line b$line b$line"; out=$(journalctl() { for j in $J; do echo "${j//_/ }"; done; }; loop)
+check "verify's probe: 3 restarts in 5 min is a loop, 2 are not" '[[ $out == "loop=a.service(3x) " ]]'
+attn() { echo "ATT $*"; }; ssh() { printf 'free=50\nkernel=1\ninstalled=1\nloop=%s\n' 'x.service(9x) '; }; hosts=(h1)
+out=$(verify); rc=$?
+check "verify: a looping unit fails the push, and is named" '[[ $rc != 0 ]] && grep -q "ATT h1: restarting over and over.*x.service(9x)" <<<"$out"'
 exit $bad
