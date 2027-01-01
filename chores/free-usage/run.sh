@@ -60,8 +60,9 @@ if [[ -n $(key cloudflare) && -n $(key cloudflare-account) ]]; then
   else line cloudflare "${u:-?}" '?' "resets 00:00 UTC"; fi
 else line cloudflare '?' '?' '?'; fi
 
-# Kaggle: GPU and TPU hours this week.
-if command -v kaggle >/dev/null && q=$(timeout 60 kaggle quota -v </dev/null 2>/dev/null) && [[ $q == resource,* ]]; then
+# Kaggle: GPU and TPU hours this week. The CLI prints "Warning: ... outdated" on stdout before the CSV once a newer
+# release exists (`?` every day 2026-12-23 to 2027-01-01): read from the header line on.
+if command -v kaggle >/dev/null && q=$(timeout 60 kaggle quota -v </dev/null 2>/dev/null | sed -n '/^resource,/,$p') && [[ -n $q ]]; then
   while IFS=, read -r r u rem tot at; do line "kaggle:$r" "$u" "$rem of $tot" "resets $at"; done < <(tail -n +2 <<<"$q")
 else line kaggle '?' '?' '?'; fi
 
@@ -79,13 +80,13 @@ else line colab '?' '?' "? (colab-cli not signed in)"; fi
 
 # agy benches: 429 / RESOURCE_EXHAUSTED responses in the last 24h (glog lines carry MMDD HH:MM:SS; a JSON error body's
 # lines carry none, so they take the time of the glog line above them).
-# ponytail: no year in glog stamps, so the 24h window is off for the run on Jan 1.
-since=$(date -d '24 hours ago' '+%m%d %H:%M:%S')
+# No year in glog stamps: on Jan 1 the window wraps (1231 ... to 0101 ...), hence `s > e` below.
+since=$(date -d '24 hours ago' '+%m%d %H:%M:%S') now=$(date '+%m%d %H:%M:%S')
 for h in "$bench"/agy-*; do
   [[ -d $h/.gemini/antigravity-cli/log ]] || continue
-  c=$(cat "$h"/.gemini/antigravity-cli/log/*.log 2>/dev/null | awk -v s="$since" '
+  c=$(cat "$h"/.gemini/antigravity-cli/log/*.log 2>/dev/null | awk -v s="$since" -v e="$now" '
     /^[IWEF][0-9]{4} [0-9:.]+ / { t = substr($1, 2) " " substr($2, 1, 8) }
-    /RESOURCE_EXHAUSTED/ && t >= s { n++ } END { print n + 0 }')
+    /RESOURCE_EXHAUSTED/ && (s > e ? t >= s || t <= e : t >= s) { n++ } END { print n + 0 }')
   line "${h##*/}" "$c 429s in 24h" '?' '?'
 done
 

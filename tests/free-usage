@@ -32,4 +32,9 @@ check "every line has 4 fields"             '! grep -v -E "^[0-9T:-]+ [^|]+ \| [
 check "summary is the last line"            '[[ $(tail -1 <<<"$out") == *" sources logged to "*" unknown" ]]'
 check "live DB untouched"                   '[[ $(md5sum < "$b/free-llm/.local/share/opencode/opencode.db") == "$sum0" ]]'
 check "timer parses"                        'systemd-analyze calendar "$(sed -n "s/^OnCalendar=//p" "$d/free-usage/chore-free-usage.timer")" >/dev/null'
+# a newer Kaggle CLI exists: its warning comes first on stdout (the live log said `?` from 2026-12-23 to 2027-01-01)
+mkdir "$t/bin"; printf '#!/bin/sh\necho "Warning: Looks like you are using an outdated version"\necho resource,used,remaining,total,refreshes\necho GPU,15.04h,14.96h,30.00h,2027-01-02\n' > "$t/bin/kaggle"; chmod +x "$t/bin/kaggle"
+PATH=$t/bin:/usr/bin:/bin OPS=$t/ops2 BENCH_ROOT=$b "$d/free-usage/run.sh" >/dev/null
+check "kaggle read past its version warning" 'grep -q " kaggle:GPU | 15.04h | 14.96h of 30.00h | resets 2027-01-02$" "$t"/ops2/*-free-usage.log'
+check "only the CSV rows become lines"      '[[ $(grep -c " kaggle" "$t"/ops2/*-free-usage.log) == 1 ]]'
 echo "$pass passed, $fail failed"; (( fail == 0 ))
