@@ -210,8 +210,10 @@ for a in json.loads(sys.stdin.read())["result"]["agents"]:
       # Sent from station-maintenance, which owns this chore (beast-arch 134): from $HOME the sender was "ben", a mailbox
       # no agent reads, so "unread" notices about a repo with no Claude agent (google-automation is agy) went nowhere
       # and the nudges sat 8 days (Ben 2026-12-09: "messages shouldn't be allowed to go stale like this").
-      if (cd "$HOME/projects/station-maintenance" && "$ib" send --to "$r@$host" --sha "$(git -C "$d" rev-parse --short HEAD)" --subject "repo-hygiene: uncommitted or unpushed work ($(date +%F))" <<<"$msg" >/dev/null 2>&1)
-      then out "INBOX ${d/#$HOME/\~}: nudge sent"; (( prompted++ )); else out "INBOX-FAILED ${d/#$HOME/\~}"; fi
+      if err=$(cd "$HOME/projects/station-maintenance" && "$ib" send --to "$r@$host" --sha "$(git -C "$d" rev-parse --short HEAD)" --subject "repo-hygiene: uncommitted or unpushed work ($(date +%F))" <<<"$msg" 2>&1 >/dev/null)
+      then out "INBOX ${d/#$HOME/\~}: nudge sent"; (( prompted++ ))
+      # a repo whose agent Ben retired (inbox RETIRED) takes no mail: not a failure (contextify, nightly to 2027-01-01)
+      elif [[ $err != *"agent is discontinued"* ]]; then out "INBOX-FAILED ${d/#$HOME/\~}: ${err//$'\n'/ }"; fi
       continue
     fi
     if [[ -n ${REPO_HYGIENE_DRY:-} ]]; then out "WOULD-PROMPT ${d/#$HOME/\~}: agent $pane"; continue; fi

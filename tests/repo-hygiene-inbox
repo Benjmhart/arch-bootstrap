@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# chores/repo-hygiene: a retired repo's refused nudge is no failure; any other refusal is logged with its reason
+set -euo pipefail
+run=$(realpath "$(dirname "$0")/../chores/repo-hygiene/run.sh"); h=$(mktemp -d); trap 'rm -rf "$h"' EXIT
+export HOME=$h OPS=$h/ops GIT_CONFIG_GLOBAL=$h/gc
+sm=$h/projects/station-maintenance; mkdir -p "$h/ops" "$sm/bin" "$h/.local/bin"
+for r in retired broken fine; do git init -q -b main "$h/projects/$r"; touch "$h/projects/$r/new"; done
+printf '#!/bin/sh\necho "{\\"result\\":{\\"agents\\":[]}}"\n' >"$h/.local/bin/herdr"
+printf '#!/bin/sh\n' >"$h/.local/bin/agent-prompt"
+cat >"$sm/bin/inbox" <<'I'
+#!/bin/sh
+[ "$1" = send ] || exit 0
+case $3 in
+  retired@*) echo "inbox: retired's agent is discontinued (Ben): nothing was sent" >&2; exit 1 ;;
+  broken@*) echo "inbox: spool is full" >&2; exit 1 ;;
+esac
+I
+chmod +x "$sm/bin/inbox" "$h/.local/bin"/*
+bash "$run" >/dev/null || true
+ck() { if eval "$2"; then echo "ok $1"; else echo "FAIL $1"; cat "$h"/ops/*.log; exit 1; fi; }
+ck retired-is-quiet '! grep -q "^INBOX.*retired" "$h"/ops/*.log'
+ck failure-says-why 'grep -q "INBOX-FAILED ~/projects/broken: inbox: spool is full" "$h"/ops/*.log'
+ck sent 'grep -q "INBOX ~/projects/fine: nudge sent" "$h"/ops/*.log'
