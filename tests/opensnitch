@@ -24,6 +24,8 @@ is_(("060-dns-public","allow"),"/usr/bin/adguardhome","9.9.9.9","dns.quad9.net",
 is_(("023-adguardhome","allow"),"/usr/bin/adguardhome","9.9.9.9","dns.quad9.net","443")
 is_(("030-browsers","allow"),"/opt/google/chrome/chrome","1.2.3.4","www.gstatic.com","443")
 is_(("070-reject-pingsender","reject"),"/usr/lib/firefox/pingsender","1.2.3.4","incoming.telemetry.mozilla.org","443")
+is_(("057-fly","allow"),"/home/ben/.fly/bin/flyctl","1.2.3.4","ewr1.gateway.6pn.dev","443")
+is_(None,"/home/ben/new-program","1.2.3.4","ewr1.gateway.6pn.dev","443")
 is_(("072-reject-flyctl-telemetry","reject"),"/home/ben/.fly/bin/flyctl","1.2.3.4","sentry.io","443")
 is_(("071-reject-cloud-metadata","reject"),"/usr/bin/nomad","169.254.169.254","","80")
 is_(None,"/home/ben/new-program","1.2.3.4","example.com","443")
